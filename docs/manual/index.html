@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>onecat manual</title>
+<meta name="claude:search" content="A short software manual for onecat, a multi-band astronomical source detection package, and how it works with aperpy photometry and ABC-Kron total-flux corrections. One block diagram shows the data flow from PSF-matched images through SED-matched stacks, a purity threshold from negated data, SEP segmentation and injection tests, then tables list packages, output files, commands and tests.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a terse engineering manual for collaborators who will run and extend the code.
+   IDEA: the wiring diagram pinned inside an instrument rack door: what feeds what, then the label plate.
+   PICTURE: one block diagram of onecat between aperpy's images and aperpy's photometry, ABC-Kron beside it.
+   COLOUR and TYPE: steel panels, black ink, white ground, alarm red for the one new boundary; Inter Tight + Inter.
+   LAYOUT: title, diagram full width, then short sections with tables and commands. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16191c);--ink:light-dark(#0d0f10,#eef1f3);--panel:light-dark(#d5dbe0,#262c31);--line:light-dark(#9aa4ad,#4a535b);--muted:light-dark(#4b5560,#a9b3bc);--red:light-dark(#d81f14,#ff5a4e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,3.5vw,52px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1,h2{font-family:"Inter Tight",Inter,sans-serif;line-height:1.05;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,4.4vw,48px)}h2{font-size:24px;margin-bottom:10px}
+.tag{font-size:20px;color:var(--muted);margin:8px 0 0}
+p{max-width:70ch;margin:0 0 12px}
+.lede{font-size:17px;max-width:76ch;margin-top:14px}
+figure{margin:18px 0 0;background:var(--bg)}
+figure svg{width:100%;height:auto;display:block}
+figcaption{font-size:14px;color:var(--muted);margin-top:8px;max-width:90ch}
+.bx{fill:var(--panel);stroke:var(--line);stroke-width:1}
+.box-new{fill:var(--panel);stroke:var(--red);stroke-width:2}
+.frame{fill:none;stroke:var(--red);stroke-width:2}
+.lane{fill:none;stroke:var(--line);stroke-dasharray:4 4}
+.t{font:600 13px Inter,sans-serif;fill:currentColor}
+.s{font:12px Inter,sans-serif;fill:currentColor;opacity:.78}
+.h{font:700 16px "Inter Tight",Inter,sans-serif;fill:currentColor}
+.al{font:500 11.5px Inter,sans-serif;fill:currentColor;opacity:.85}
+.ar{stroke:currentColor;stroke-width:1.4;fill:none}
+.red{fill:var(--red)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:28px 48px}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600}
+code,pre{font:13.5px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+pre{background:var(--panel);padding:12px 14px;border-radius:6px;margin:0 0 12px}
+.note{border-left:3px solid var(--red);padding:2px 0 2px 14px;margin:14px 0}
+ul{margin:0 0 12px;padding-left:20px}li{margin:3px 0;max-width:72ch}
+.fine{font-size:13px;color:var(--muted)}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+@media(max-width:600px){figure .scroll svg{min-width:720px}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<section class="band">
+<h1>onecat manual</h1>
+<p class="tag">One catalog to rule them all.</p>
+<p class="lede">onecat makes the detection: SED-weighted stacks, the maximum over them, the threshold, the segmentation map and template bit map, a simple catalog, and the injection tests of every stack. aperpy measures the photometry on onecat's segmentation. ABC-Kron corrects the totals and takes its injections from onecat.</p>
+
+<figure>
+<div class="scroll"><svg viewBox="0 0 960 560" role="img" aria-label="Data flow: PSF-matched bands from aperpy go into onecat, which builds SED-matched stacks, takes their maximum, sets the threshold from the negated data, runs SEP once and writes the segmentation map, objects and catalog that aperpy reads for photometry; onecat.inject rebuilds every stack around injected sources for completeness, and ABC-Kron imports onecat.inject.">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+<!-- input -->
+<rect class="bx" x="10" y="196" width="160" height="76" rx="6"/>
+<text class="t" x="90" y="222" text-anchor="middle">PSF-matched bands</text>
+<text class="s" x="90" y="240" text-anchor="middle">science + weight</text>
+<text class="s" x="90" y="257" text-anchor="middle">aperpy convolve_images</text>
+<!-- onecat frame -->
+<rect class="frame" x="200" y="14" width="510" height="532" rx="10"/>
+<text class="h" x="218" y="40">onecat</text>
+<text class="s" x="282" y="40">detection, threshold, segmentation, catalog</text>
+<rect class="bx" x="220" y="62" width="210" height="58" rx="6"/>
+<text class="t" x="325" y="86" text-anchor="middle">SED bank</text>
+<text class="s" x="325" y="104" text-anchor="middle">4 SEDs + 17 lines (UDS)</text>
+<rect class="bx" x="480" y="62" width="210" height="58" rx="6"/>
+<text class="t" x="585" y="86" text-anchor="middle">Matched stack D_k</text>
+<text class="s" x="585" y="104" text-anchor="middle">one per SED</text>
+<rect class="bx" x="480" y="146" width="210" height="58" rx="6"/>
+<text class="t" x="585" y="170" text-anchor="middle">Smooth, ÷ σ_k, max over k</text>
+<text class="s" x="585" y="188" text-anchor="middle">G, winning SED, bit map</text>
+<rect class="box-new" x="220" y="146" width="210" height="58" rx="6"/>
+<text class="t" x="325" y="166" text-anchor="middle">Threshold</text>
+<text class="s" x="325" y="182" text-anchor="middle">negated data: ≤ 10% false</text>
+<text class="s" x="325" y="197" text-anchor="middle">in faintest ×2 (0.75 mag) bin</text>
+<rect class="bx" x="220" y="230" width="210" height="58" rx="6"/>
+<text class="t" x="325" y="254" text-anchor="middle">SEP once</text>
+<text class="s" x="325" y="272" text-anchor="middle">aperpy's DETECTION_PARAMS</text>
+<rect class="bx" x="480" y="230" width="210" height="58" rx="6"/>
+<text class="t" x="585" y="254" text-anchor="middle">Products</text>
+<text class="s" x="585" y="272" text-anchor="middle">segmap, objects, catalog</text>
+<path class="ar" d="M430,91 H476" marker-end="url(#a)"/>
+<text class="al" x="453" y="84" text-anchor="middle">weights</text>
+<path class="ar" d="M585,120 V142" marker-end="url(#a)"/>
+<path class="ar" d="M480,175 H434" marker-end="url(#a)"/>
+<text class="al" x="457" y="168" text-anchor="middle">G</text>
+<path class="ar" d="M325,204 V226" marker-end="url(#a)"/>
+<path class="ar" d="M430,259 H476" marker-end="url(#a)"/>
+<!-- inject lane -->
+<rect class="lane" x="214" y="318" width="476" height="214" rx="8"/>
+<text class="t" x="230" y="342">onecat.inject</text>
+<rect class="bx" x="230" y="358" width="200" height="58" rx="6"/>
+<text class="t" x="330" y="382" text-anchor="middle">Render sources</text>
+<text class="s" x="330" y="400" text-anchor="middle">ABC-Kron's renderer</text>
+<rect class="bx" x="230" y="448" width="200" height="58" rx="6"/>
+<text class="t" x="330" y="472" text-anchor="middle">Positions</text>
+<text class="s" x="330" y="490" text-anchor="middle">sky blocks, train/test</text>
+<rect class="bx" x="480" y="402" width="200" height="66" rx="6"/>
+<text class="t" x="580" y="426" text-anchor="middle">Completeness</text>
+<text class="s" x="580" y="444" text-anchor="middle">every stack,</text>
+<text class="s" x="580" y="459" text-anchor="middle">same injected pixels</text>
+<path class="ar" d="M430,387 H455 V420 H476" marker-end="url(#a)"/>
+<path class="ar" d="M430,477 H455 V450 H476" marker-end="url(#a)"/>
+<path class="ar" d="M325,288 V314" marker-end="url(#a)"/>
+<text class="al" x="335" y="306">same detection, rebuilt around each injection</text>
+<!-- input arrows -->
+<path class="ar" d="M170,234 H190 V91 H216" marker-end="url(#a)"/>
+<text class="al" x="186" y="150" text-anchor="end">strips</text>
+<!-- right column -->
+<rect class="bx" x="750" y="52" width="200" height="58" rx="6"/>
+<text class="t" x="850" y="76" text-anchor="middle">Release catalog</text>
+<text class="s" x="850" y="94" text-anchor="middle">totals, photo-z</text>
+<rect class="bx" x="750" y="210" width="200" height="76" rx="6"/>
+<text class="t" x="850" y="234" text-anchor="middle">aperpy</text>
+<text class="s" x="850" y="252" text-anchor="middle">photometry only:</text>
+<text class="s" x="850" y="268" text-anchor="middle">apertures, Kron, isophotal</text>
+<rect class="bx" x="750" y="402" width="200" height="76" rx="6"/>
+<text class="t" x="850" y="426" text-anchor="middle">ABC-Kron</text>
+<text class="s" x="850" y="444" text-anchor="middle">Kron total corrections;</text>
+<text class="s" x="850" y="460" text-anchor="middle">imports onecat.inject</text>
+<path class="ar" d="M690,259 H746" marker-end="url(#a)"/>
+<text class="al" x="718" y="252" text-anchor="middle">files</text>
+<path class="ar" d="M850,210 V114" marker-end="url(#a)"/>
+<path class="ar" d="M850,402 V290" marker-end="url(#a)"/>
+<text class="al" x="858" y="350">totals</text>
+<path class="ar" d="M750,435 H684" marker-end="url(#a)"/>
+</svg></div>
+<figcaption>Data flow. The red frame is onecat: it owns detection, the threshold, SEP and the injection tests. aperpy keeps the image preparation upstream and all photometry downstream, and reads onecat's segmentation map and objects instead of detecting again. Every stack in the study (max-matched, NIRCam opt stack, union of single bands, the stack of the injected SED) is a template bank run through the same detection code.</figcaption>
+</figure>
+</section>
+
+<section class="band">
+<div class="cols">
+<div>
+<h2>Packages</h2>
+<table class="stack">
+<thead><tr><th>Package</th><th>Owns</th><th>Where</th></tr></thead>
+<tbody>
+<tr><td>onecat</td><td>SED bank, matched stacks, G, threshold, SEP, segmentation and bit maps, one-aperture catalog, purity, injection (render, positions, completeness)</td><td><code>~/code/onecat</code>, local, no commits yet</td></tr>
+<tr><td>studies/detection</td><td>The detection study (v11–v15): injection runs, stamps, catalog quality, analytic tables. Its maps come from onecat; the release chi-mean and LW stack are kept as comparisons</td><td><code>onecat/studies/detection</code></td></tr>
+<tr><td>aperpy</td><td>Image preparation, photometry, totals, release catalog. Method <code>onecat</code> reads onecat's files</td><td>ivolabbe/aperpy, branch <code>feat/onecat-detection</code> (local commit 3957385, from upstream 9686bb6)</td></tr>
+<tr><td>ABC-Kron</td><td>Kron total-flux corrections; imports <code>onecat.inject</code></td><td>ivolabbe/abckron, branch <code>onecat-injection</code> (local commit 5f6df0a, from 0.6.1)</td></tr>
+</tbody></table>
+</div>
+<div>
+<h2>Files</h2>
+<p>For the detection image <code>&lt;name&gt;.fits</code> (aperpy: <code>catalogs/&lt;nick&gt;_onecat/&lt;nick&gt;_onecat.fits</code>):</p>
+<table class="stack">
+<thead><tr><th>File</th><th>Holds</th></tr></thead>
+<tbody>
+<tr><td><code>.fits</code></td><td>G, unit-normal; header DETTHR (threshold), KEFF, templates and σ_k</td></tr>
+<tr><td><code>_template.fits</code></td><td>Winning SED per pixel</td></tr>
+<tr><td><code>_flags.fits</code></td><td>Bit k where SED k alone passes its single-template threshold</td></tr>
+<tr><td><code>_segmap.fits</code></td><td>SEP labels 1..n = catalog rows</td></tr>
+<tr><td><code>_objects.fits</code></td><td>SEP's object table, unchanged (aperpy reads it)</td></tr>
+<tr><td><code>_cat.fits</code></td><td>Position, shape, det_snr, det_flag, det_template, one aperture per band (8 px, 0.32″)</td></tr>
+<tr><td><code>_purity.ecsv</code>, <code>_meta.json</code></td><td>Data and negated counts per det_snr bin; bank, noise factors, K_eff</td></tr>
+</tbody></table>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="cols">
+<div>
+<h2>How the threshold is set</h2>
+<p>SEP (Source Extractor in Python) marks pixels above a threshold, keeps groups of at least 3 connected pixels and splits blends (64 levels, contrast 10<sup>−5</sup>). G is already smoothed and has unit noise, so SEP runs without its filter and the threshold is in σ of G.</p>
+<p>The catalog threshold comes from the negated data. Every band is multiplied by −1 and detected the same way: real sources turn negative and drop out, while the noise, its pixel correlations and most artifacts stay. det_snr is the matched-filter S/N of the best template at the segment's peak, proportional to flux for a given SED. For a trial threshold t:</p>
+<pre>N_data(t) = data detections with     t ≤ det_snr &lt; 2t
+N_neg(t)  = negated detections with  t ≤ det_snr &lt; 2t
+f(t)      = N_neg(t) / N_data(t)
+t*        = smallest t with f(t) ≤ 0.10</pre>
+<p>In words, f(t) is the fraction of catalog entries in the faintest 0.75 mag above the limit that are expected to be spurious (2.5 log<sub>10</sub> 2 = 0.75 mag). A faint bin, not the whole catalog: a cumulative false fraction is diluted by the bright real sources. Positive-only artifacts (hot pixels, persistence) are missed and negative-only ones (over-subtracted halos) counted, so stamps and the equal-count test back it up.</p>
+<p>Comparing two detection images needs a common footing. Three ways, from most to least dependent on a noise model:</p>
+<ul>
+<li><b>White noise</b> (v11): thresholds that give each image the same number of detections in simulated white noise. Breaks for squared images such as the chi-mean.</li>
+<li><b>Colored noise</b> (v15): the same with the measured pixel correlations.</li>
+<li><b>Equal counts</b>: thresholds tuned until both catalogs hold the same number of sources, then the faintest 100 of each are inspected. No noise model.</li>
+</ul>
+</div>
+<div>
+<h2>Run it</h2>
+<p>In aperpy (branch <code>feat/onecat-detection</code>), set the method in the config and run the usual scripts:</p>
+<pre>DETECTION_GROUPS['ACS+WEBB']['method'] = 'onecat'
+python build_detection.py &lt;config dir&gt; ACS+WEBB   # calls onecat
+python source_extract.py &lt;config dir&gt; ACS+WEBB &lt;kernel&gt;</pre>
+<p>onecat alone, on an aperpy config:</p>
+<pre>onecat aperpy &lt;config dir&gt; ACS+WEBB --max-false 0.1 --aper-diam 8</pre>
+<p>In Python, a catalog and the completeness of several stacks on the same injections:</p>
+<pre>import onecat as oc
+run = oc.make_catalog(bands, bank, path="det.fits")
+opt = [oc.Template("nircam_opt", oc.nircam_1_5um_weights(bands.names))]
+stacks = {"max_matched": run.det,
+          "nircam_opt": oc.DetectionImage.build(bands, opt)}
+tab = oc.completeness(bands, stacks, psf, sed, mags, positions)</pre>
+<p class="fine">Each stack keeps its own threshold; set it from the negated data with <code>oc.purity_threshold</code>. SEP's settings come from the aperpy config's DETECTION_PARAMS; onecat replaces only the threshold. For science samples, the plan is to ship the completeness tables for every SED in the bank, plus <code>completeness()</code> for any other SED.</p>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="cols">
+<div>
+<h2>Tests</h2>
+<table class="stack">
+<thead><tr><th>Suite</th><th>Checks</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>onecat <code>tests/</code></td><td>Templates, stacks, G, purity, SEP, catalog files, aperture flux, completeness over two stacks, aperpy adapter and CLI</td><td>58 passed</td></tr>
+<tr><td>onecat <code>studies/detection/tests</code></td><td>Scripts compile; chi-means unit-normal in noise; colored noise; study bank rule; onecat and aperpy's max-matched code give the same G, σ_k and K_eff</td><td>26 passed</td></tr>
+<tr><td>ABC-Kron</td><td>Full suite plus the onecat link: same objects, positions, blocks and split as 0.6.1</td><td>112 passed, 103 skipped (need survey data)</td></tr>
+</tbody></table>
+<pre>cd ~/code/onecat &amp;&amp; uv run pytest            # both onecat suites
+cd ~/code/abckron-onecat &amp;&amp; pytest           # with onecat installed</pre>
+</div>
+<div>
+<h2>Not yet validated</h2>
+<ul>
+<li>The aperpy hook has not run end to end on survey data: it compiles, and onecat's tests check the files it reads.</li>
+<li>The study scripts now build their maps with onecat. On a mock they match aperpy's max-matched code (G within 2×10<sup>−4</sup>, σ_k and K_eff to 10<sup>−6</sup>, noise factors to 0.2%); a rerun of v15 on its saved positions on OzStar is the full check.</li>
+<li>onecat has no remote yet, so ABC-Kron's new dependency on <code>onecat</code> installs only from a local checkout.</li>
+</ul>
+</div>
+</div>
+<p class="fine">Status as of 2026-12-11.</p>
+</section>
+</body>
+</html>

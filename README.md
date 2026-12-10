@@ -1,0 +1,91 @@
+# onecat
+
+*One catalog to rule them all.*
+
+One detection image, one segmentation map, one catalog. onecat builds a multi-band detection image that is a matched
+filter for every SED in a bank of templates at once (max-matched), records which templates detect each source, and
+measures the purity of the detections on the negated data and their completeness by injection. Segmentation and
+deblending stay with SEP, in aperpy or your own pipeline.
+
+Phase 1 covers detection only; photometry and total fluxes stay in aperpy and ABC-Kron.
+
+## Install
+
+```bash
+pip install -e .            # numpy, scipy, astropy, scikit-image, sep 1.4.1
+pip install -e ".[test]"    # + pytest, ruff
+```
+
+## Input
+
+N bands on one pixel grid, PSF-matched to one band (F444W for MINERVA), each a background-subtracted science image
+and a weight (inverse variance) or rms image.
+
+## Use
+
+```python
+import onecat as oc
+
+bands = oc.Bands.from_fits({"f444w": ("f444w_sci.fits", "f444w_wht.fits"), ...})   # or Bands.from_arrays
+det = oc.DetectionImage.build(bands, oc.default_bank(bands.names))                 # DetectConfig: kernel, threshold
+oc.write_detection(det, "uds_onecat.fits")                                           # G, template map, flag map, meta
+
+seg = oc.segment(det.g, det.thresh_sigma)                    # SEP, no filter, MINERVA v1.4 settings
+cols = oc.detection_columns(seg.segmap, det, minarea=3)      # det_peak, det_snr, det_template, det_flag, use_det
+```
+
+With aperpy, set `DETECTION_GROUPS[<group>]['method'] = 'onecat'` and run aperpy as usual: `build_detection.py` calls
+`onecat.adapters.aperpy.build` (or run `onecat aperpy <config dir> <nickname>`), and `source_extract.py` runs SEP on
+the onecat image (no filter, threshold from the header) and adds the `det_*` columns.
+
+Purity and threshold:
+
+```python
+data, neg = oc.negated_snr(bands, det)                      # det_snr of the detections in the data and the negated data
+table = oc.purity_table(data, neg, det.thresh_flag, area_arcmin2=area)
+t = oc.threshold_for_purity(data, neg, det.thresh_flag, max_false=0.1)   # faint factor of two at most 10% false
+```
+
+Completeness:
+
+```python
+pos = oc.empty_positions(rng, seg.segmap, valid, n=220, margin=124)
+tab = oc.completeness(bands, det, psf, sed, mags, pos)       # sed: flux per band relative to the magnitude's band
+m50, width = oc.logistic_fit(tab["mag"], tab["detected"])
+```
+
+Total-magnitude image for ABC-Kron (flux stack of every band redward of 1 µm and its error):
+
+```python
+oc.write_total_image(bands, det, "uds_total.fits")           # also writes uds_total_err.fits
+```
+
+## What it writes
+
+| File | Content |
+|---|---|
+| `<name>.fits` | G, the unit-normal significance (float32); header KEFF, DETTHR (SEP threshold, σ), FLAGTHR, KERNFWHM, NTEMPL, TMPLnnn, SIGMnnn |
+| `<name>_template.fits` | index of the winning template per pixel (int16, −1 without data) |
+| `<name>_flags.fits` | flag map: bit k where template k alone is above its threshold |
+| `<name>_meta.json` | bands, templates and weights, noise factors, σ_k, K_eff, thresholds, kernel |
+
+Catalog columns (`detection_columns`): `det_peak` (peak of G, σ), `det_snr` (matched-filter S/N of the best template),
+`det_template`, `det_flag` (bit k: detected by template k alone), `use_det` (`det_snr` ≥ 5).
+
+## Default templates
+
+One emission line per band (in every band that contains it, flux density ∝ 1/bandwidth), flat f_ν, a quiescent galaxy
+at z = 3, a typical star-forming galaxy at z = 7 and a little red dot at z = 6 (band values in
+`src/onecat/data/shape_templates.json`, made by `scripts/make_shape_templates.py` from EAZY templates, the odyssey
+average LRD SED and the EAZY filter curves). Line templates only for non-HST bands (a line in a broad HST band adds a few percent to its flux;
+HST bands still count in the SEDs). Templates whose main band covers less than 10% of the footprint are dropped
+(`covered_bank`, `DetectConfig.min_coverage`); on MINERVA-UDS this gives 17 lines + 4 SEDs.
+
+## Tests
+
+```bash
+pytest            # 33 tests on mock images
+```
+
+Method: `docs/method.md`. Validation: `docs/validation.md`. Requirements and design: `docs/REQUIREMENTS.md`,
+`docs/DESIGN.md`.

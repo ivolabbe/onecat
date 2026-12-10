@@ -1,0 +1,98 @@
+"""onecat: one catalog to rule them all.
+
+One detection image, one segmentation map, one catalog.
+SED-matched multi-band detection (max-matched over a bank of SED templates), with the template bits needed to select
+and simulate a sample on one template after the fact, and the purity measured on the negated data.
+"""
+from onecat.bands import BAND_EDGES, Bands
+from onecat.catalog import detection_columns, template_flags
+from onecat.config import DetectConfig, SegmentConfig
+from onecat.detimage import DetectionImage, smoothed_max
+from onecat.inject import (
+                           InjectConfig,
+                           block_ids,
+                           completeness,
+                           empty_positions,
+                           logistic_fit,
+                           render_source,
+                           render_unit_pair,
+                           train_test_split,
+                           uniform_positions,
+)
+from onecat.io import read_detection, write_detection
+from onecat.noise import NoiseFactors, noise_factors, rescaled_rms, white_noise
+from onecat.pipeline import CatalogConfig, CatalogRun, aperture_photometry, make_catalog, purity_threshold
+from onecat.purity import calibrate_threshold, faint_false_fraction, negated_snr, purity_table, threshold_for_purity
+from onecat.segment import Segmentation, segment
+from onecat.select import template_selection
+from onecat.significance import flag_threshold, gaussian_kernel, gaussianize, snr_from_significance
+from onecat.stack import flux_stack, matched_stack
+from onecat.templates import (
+                           SHAPE_TEMPLATES,
+                           Template,
+                           continuum_templates,
+                           covered_bank,
+                           default_bank,
+                           identity_bank,
+                           line_templates,
+                           shape_templates,
+)
+from onecat.totals import nircam_1_5um_weights, total_image, write_total_image
+
+__version__ = "0.1.0.dev0"
+
+__all__ = [
+                           "BAND_EDGES",
+                           "SHAPE_TEMPLATES",
+                           "Bands",
+                           "CatalogConfig",
+                           "CatalogRun",
+                           "DetectConfig",
+                           "DetectionImage",
+                           "InjectConfig",
+                           "NoiseFactors",
+                           "SegmentConfig",
+                           "Segmentation",
+                           "Template",
+                           "aperture_photometry",
+                           "block_ids",
+                           "calibrate_threshold",
+                           "completeness",
+                           "continuum_templates",
+                           "covered_bank",
+                           "default_bank",
+                           "detection_columns",
+                           "empty_positions",
+                           "faint_false_fraction",
+                           "flag_threshold",
+                           "flux_stack",
+                           "gaussian_kernel",
+                           "gaussianize",
+                           "identity_bank",
+                           "line_templates",
+                           "logistic_fit",
+                           "make_catalog",
+                           "matched_stack",
+                           "negated_snr",
+                           "nircam_1_5um_weights",
+                           "noise_factors",
+                           "purity_table",
+                           "purity_threshold",
+                           "read_detection",
+                           "render_source",
+                           "render_unit_pair",
+                           "rescaled_rms",
+                           "segment",
+                           "shape_templates",
+                           "smoothed_max",
+                           "snr_from_significance",
+                           "template_flags",
+                           "template_selection",
+                           "threshold_for_purity",
+                           "total_image",
+                           "train_test_split",
+                           "uniform_positions",
+                           "white_noise",
+                           "write_detection",
+                           "write_total_image",
+]

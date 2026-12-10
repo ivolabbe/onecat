@@ -1,0 +1,153 @@
+# onecat: design
+
+Status: draft 1 (2026-12-10). Implements `REQUIREMENTS.md` (references F*, P*, D*, J*, V*, N* are to that document).
+
+## Principles
+
+- Pure functions on arrays at the core; files only in `io.py` and the `Bands` reader. No global state, no work at
+  import, no config module: settings are frozen dataclasses passed explicitly.
+- One code path for small and large images: every image is processed in strips of rows with a margin of the kernel
+  half-width; an in-memory image is a single strip.
+- One meaning per name: `D_k` the matched stack of template k, `S_k` its smoothed, noise-normalized image, `S_max` the
+  maximum over k, `G` the unit-normal significance of `S_max`. Thresholds on `G` are in σ; single-template thresholds
+  are on `S_k`.
+- Not a copy of aperpy (N1a): algorithms are reimplemented and checked against aperpy's numbers in tests.
+
+## Package layout
+
+```
+src/onecat/
+  __init__.py        public API
+  config.py          DetectConfig (kernel, threshold, strips), SegmentConfig (SEP settings, MINERVA v1.4)
+  bands.py           band edges; Bands: science and weights from arrays or memory-mapped FITS, read in strips/windows
+  noise.py           weight-region noise factors, rescaled rms (F1); clipped white noise (P5)
+  templates.py       Template; line, flat and shape templates; default_bank, covered_bank (F4); data/shape_templates.json
+  stack.py           matched stack D and flux stack F (F2)
+  significance.py    kernel, smoothing, K_eff, gaussianize and its inverse, flag threshold (F3, F5, F6)
+  detimage.py        DetectionImage.build: strips -> G, winning template, flag map (F5, F7, F12); negated and
+                     like= builds (P1); single-template image S_X (F10)
+  segment.py         SEP on G (no filter), for simulations and purity (F8)
+  catalog.py         detection_columns from a segmentation map (F9)
+  select.py          single-template selection test (F10)
+  purity.py          negated detections, purity table, threshold from purity, equal-purity calibration (P1-P5)
+  inject.py          renderer, empty positions, completeness, logistic fit (J1-J5)
+  totals.py          total-magnitude image for ABC-Kron
+  io.py              write_detection / read_detection (F13)
+  adapters/aperpy.py aperpy drop-in (A1)
+  cli.py             `onecat aperpy`
+scripts/             make_shape_templates.py (band values of the shapes)
+validation/          uds_section.py (V9, on OzStar)
+tests/               pytest on mock images
+```
+
+## Data flow
+
+```
+Bands (arrays or FITS) ──noise.py──> rms per band
+        │
+        ├─ templates.default_bank(names) ──> bank (K templates)
+        │
+        └─ detimage.DetectionImage.build(bands, bank, DetectConfig)
+              pass 1: noise factors per band (whole image, one band at a time)
+              pass 2: sigma_k and K_eff on a fixed global pixel grid
+              pass 3: per strip: S_k for every k -> S_max, winning k, flag bits
+              -> G = gaussianize(S_max, K_eff)
+                    │
+                    ├─ SEP (aperpy, or segment.segment) ──> segmentation map
+                    │        └─ catalog.detection_columns(segmap, det) ──> det_peak, det_snr, det_template, det_flag, use_det
+                    │
+                    ├─ purity: DetectionImage.build(bands, negate=True, meta=data meta) -> segment -> purity table
+                    │
+                    └─ inject.run: add rendered sources to band windows -> rebuild G in the window with the same
+                       meta -> segment -> match -> completeness
+```
+
+## Key types
+
+```python
+@dataclass(frozen=True)
+class DetectConfig:
+    kernel_fwhm: float = 3.5          # px; one Gaussian for every template
+    thresh_sigma: float = 4.0         # catalog threshold on G, in sigma (~ the MINERVA release threshold on UDS)
+    n_regions: int = 3                # weight regions for the noise factors
+    strip_rows: int = 1024
+    grid_pixels: float = 1e6          # size of the global sampling grid for sigma_k and K_eff
+    use_snr: float = 5.0
+
+@dataclass(frozen=True)
+class SegmentConfig:
+    minarea: int = 3
+    deblend_nthresh: int = 64
+    deblend_cont: float = 1e-5
+    clean: bool = False
+    clean_param: float = 1.0
+
+@dataclass
+class DetectionImage:
+    g: np.ndarray                     # unit-normal significance (float32)
+    kmax: np.ndarray                  # winning template index (int16, -1 without data)
+    bits: np.ndarray                  # flag map (int32 or int64)
+    bank: list[Template]
+    sigmas: np.ndarray                # smoothed noise of each template
+    k_eff: float
+    thresh_sigma: float               # catalog threshold on G
+    thresh_flag: float                # single-template threshold on S_k
+    noise_factors: dict[str, ...]     # per band, for the negated build and injections
+```
+
+Public API (sketch):
+
+```python
+import onecat as oc
+
+bands = oc.Bands.from_fits({"f444w": ("f444w_sci.fits", "f444w_wht.fits"), ...})   # or Bands.from_arrays
+bank = oc.default_bank(bands.names)
+det = oc.DetectionImage.build(bands, bank, oc.DetectConfig())
+seg = oc.segment(det.g, det.thresh_sigma, oc.SegmentConfig(backend="sep"))
+cat = oc.detection_catalog(seg, det, wcs=bands.wcs)
+oc.write_detection(det, seg, cat, "out/uds")                 # G, template, flag map, segmap, catalog
+
+neg = oc.DetectionImage.build(bands, bank, cfg, negate=True, like=det)
+table = oc.purity_table(cat, oc.detection_catalog(oc.segment(neg.g, det.thresh_sigma), neg), area=bands.area)
+t = oc.threshold_for_purity(table, max_false=0.1)
+```
+
+## Decisions
+
+- **Strips always.** The full-mosaic path (F12) is the only path; tests check that the strip size does not change
+  the result (V3).
+- **det_template and det_snr at the peak pixel** of the segment in G (the pixel that made the detection), not at the
+  centroid.
+- **Segmentation** is SEP's, in aperpy; onecat repeats the same call (no filter, threshold on G in σ) only for its
+  simulations and the purity test.
+- **Negated and injection builds reuse the data's meta** (noise factors, sigma_k, K_eff, thresholds), so they are
+  the same detection experiment with only the science pixels changed.
+- **Injection windows**: the rebuild in a window is exact because every S_k is linear; the window has a margin of the
+  kernel half-width plus the source extent.
+- **Renderer**: onecat's own unit-total Sersic renderer with the interface of ABC-Kron's `render_source`
+  (`psf, shape, x, y, re_pix, n, q, theta`), so the two can later merge into one injection package.
+- **aperpy drop-in**: onecat writes G at aperpy's detection-image path with the threshold in its header; aperpy's
+  SEP call runs on it without a filter and `onecat.detection_columns` adds the det_* columns (A1-A3).
+- **Dependencies**: numpy, scipy, astropy, scikit-image (multi-Otsu), sep 1.4.1.
+
+## Tests (mapping to V*)
+
+| Test module | Checks |
+|---|---|
+| test_noise.py | V1: factors recover known noise per region; equal to aperpy's numbers on a seeded mock |
+| test_significance.py | V2: G unit-normal on noise, K_eff in [1, K]; gaussianize inverse and tail |
+| test_detimage.py | V3: strips equal one block; V5: line and LRD sources pick their templates |
+| test_catalog.py, test_select.py | V4: flags inside the catalog; det_flag equals the single-template test |
+| test_purity.py | V7: negated fraction consistent with 1 on symmetric noise; falls with det_snr with sources |
+| test_inject.py | V8: m50 against the matched-filter prediction; J7 pair designs |
+| test_aperpy.py | V12: aperpy catalog from onecat outputs equals aperpy's own SEP run (needs aperpy installed) |
+| test_uds.py (slow) | V9: reproduces maxmatched_test v11 m50 within 0.02 mag (needs the UDS section) |
+
+## Milestones
+
+1. Core images: `bands`, `noise`, `templates`, `stack`, `significance`, `detimage` (V1, V2, V3, V5).
+2. Catalog: `segment`, `catalog`, `select`, `io` (V4, V6).
+2a. aperpy drop-in: `adapters/aperpy.py`, `onecat aperpy`, the switch in aperpy's `source_extract.py` (V12), `docs/aperpy.md`.
+3. Purity: negated build, `purity` (V7).
+4. Injections: `inject/*`, completeness and theory check (V8); UDS validation on OzStar (V9, V10); `docs/validation.md`.
+5. Phase 1b: deblending (D1) with the pair tests (J7, V7a).

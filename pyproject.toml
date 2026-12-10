@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "onecat"
+version = "0.1.0.dev0"
+description = "One catalog to rule them all: SED-matched multi-band detection with measured purity and completeness"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "astropy>=5.3",
+    "scikit-image>=0.21",
+    "sep==1.4.1",            # as aperpy
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7", "ruff", "matplotlib>=3.7"]
+plots = ["matplotlib>=3.7"]
+
+[project.scripts]
+onecat = "onecat.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+onecat = ["data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "studies/detection/tests"]
+addopts = "-m 'not slow'"
+markers = ["slow: long tests or tests that need survey data (run with -m slow)"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint.isort]
+known-local-folder = ["conftest"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["DetectConfig", "SegmentConfig", "InjectConfig", "CatalogConfig", "onecat.pipeline.CatalogConfig", "onecat.config.DetectConfig", "onecat.config.SegmentConfig", "onecat.inject.InjectConfig"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/onecat/inject/render.py" = ["RUF007"]   # moved unchanged from ABC-Kron

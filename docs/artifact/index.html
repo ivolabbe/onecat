@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>onecat detection method</title>
+<meta name="claude:search" content="Explainer of the onecat detection method for JWST imaging catalogs: SED-weighted optimal stacks of the bands, their pixel-wise maximum, the Gaussianization that restores unit-normal noise, and what the search over templates costs and gains. A diagram of a four-band example with one medium band inside a broad band, a tail-probability chart and short tables, in the style of a methods figure page.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a methods note for the MINERVA team, the companion of the detection-images page
+   IDEA a filter-and-template sheet: the bands on a wavelength axis, each SED a row of weights feeding one detection
+   PICTURE the four-band example drawn as the mechanism: filters, five SED rows, max, Gaussianize, SEP once
+   COLOUR ice ground and ink of the detection page; blue for single stacks, green for the max-matched image, pink accent
+   TYPE Space Grotesk 500/700 for titles, equations and figures + Inter for text
+   LAYOUT laptop: title and lead across, mechanism two thirds with key figures beside; phone: title, mechanism, figures */
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#e3f2f7);--mute:light-dark(#3d5964,#9fbcc6);--panel:light-dark(#ffffff,#0c2a35);--rule:light-dark(#b9d3dc,#24505f);--acc:light-dark(#d1135f,#ff4f8e);--one:light-dark(#257de0,#338ced);--mm:light-dark(#00a383,#00b894);--fil:light-dark(#e9f3f7,#123644);--div-pos:light-dark(#1f63c0,#3a7fd9);--div-neg:light-dark(#c0392b,#d9503f);--div-mid:light-dark(#eeeded,#383835)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.num,.eq{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.02em}
+h1{font-size:clamp(28px,3.4vw,40px);line-height:1.08;font-weight:700;margin:0 0 14px;text-wrap:balance;max-width:30ch}
+h2{font-size:24px;line-height:1.15;margin:0 0 12px;font-weight:700;text-wrap:balance}
+p,li{max-width:72ch}
+p{margin:0 0 12px}
+.band{padding:clamp(26px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.lead{font-size:18px;max-width:78ch}
+.top{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:24px;margin-top:22px}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:16px}
+.fig{position:relative;min-height:400px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+#tail{min-height:330px}
+svg text{font:14px Inter,system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.cap{font-size:14px;color:var(--mute);margin:10px 0 14px;max-width:none}
+.flow{font-size:15px;margin:10px 0 0;max-width:none}
+.keys{display:grid;gap:12px;align-content:start}
+.key{border-top:1px solid var(--rule);padding-top:8px}
+.key .num{font-size:24px;line-height:1.1;font-weight:700;white-space:nowrap}
+.key .lab{font-size:14px;color:var(--mute)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:start}
+.alt{background:var(--panel)}
+.eq{font-size:20px;margin:14px 0;overflow-x:auto;white-space:nowrap}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:6px 0 14px}
+th,td{padding:7px 10px;border-bottom:1px solid var(--rule);text-align:left}
+th{font-weight:600;font-size:14px;color:var(--mute)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td b{color:var(--mm)}
+td.dlt{font-weight:600}
+table.grid{border-collapse:separate;border-spacing:3px;width:auto;min-width:100%}
+.grid th{border:0;text-align:center;font-weight:500;font-size:13px;color:var(--mute);vertical-align:bottom;padding:4px 3px}
+.grid td.row{text-align:right;color:var(--ink);font-size:15px;white-space:nowrap;border:0;padding-right:10px}
+.grid td.dlt{text-align:center;border:0;padding:10px 4px;min-width:56px;font-size:14px}
+
+.grid tfoot td{border:0;text-align:center;font-size:13px;color:var(--mute);padding-top:6px}
+.tt{font-size:15px;margin:4px 0 8px;max-width:none}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.quad{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+@media(max-width:700px){.quad{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#retro{min-height:420px!important}}
+.flowrow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:14px;align-items:center;max-width:920px;margin:6px 0 16px}
+.box{background:var(--panel);border:2px solid var(--rule);border-radius:8px;padding:14px;font-size:15px}
+.box.mm{border-color:var(--mm)}
+.arr{font-size:28px;color:var(--mute)}
+@media(max-width:600px){.flowrow{grid-template-columns:minmax(0,1fr)}.arr{justify-self:center;transform:rotate(90deg)}}
+.scroll{overflow-x:auto}
+ul{padding-left:20px;margin:0 0 12px}
+li{margin-bottom:6px}
+code{font-size:14px;overflow-wrap:anywhere}
+.foot{font-size:14px;color:var(--mute)}
+@media(max-width:900px){.top,.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 5px}.eq{font-size:17px}.lead{font-size:17px}}
+</style>
+</head>
+<body>
+<section class="band"><div class="wrap">
+<h1>onecat detects on one image: the union of all single-SED detections</h1>
+<p class="lead">Each SED k gets its own optimal linear stack of the bands. The detection image G is the Gaussianized pixel-wise maximum over the K stacks, so detecting on G is the union of the K single-SED detections, merged at the pixel level before SEP runs once: one segmentation map, one catalog. At 5σ the search costs 0.05&nbsp;mag with 4 bands and 0.10&nbsp;mag with the UDS bank (17 lines + 4 SEDs), per pixel, for a source that a single stack was built for, and gains 0.75–1.6&nbsp;mag for the sources it was not built for. The bug-free chi-mean pays 0.38&nbsp;mag for every source in the 21 bands of the UDS test section.</p>
+<div class="top">
+<div class="panel">
+<div class="fig" id="mech"><svg role="img" aria-label="Four bands on a wavelength axis, five SED templates as rows of band weights, feeding a pixel maximum, the Gaussianization and one SEP run"></svg></div>
+<p class="flow" id="flowtxt" hidden>Five S/N maps → maximum over k → Gaussianize (K<sub>eff</sub>&nbsp;=&nbsp;3.8) → G → SEP once → one catalog with <code>det_flag</code> bits.</p>
+<p class="cap">The four-band example: F277W, F356W and F444W, with the medium band F410M inside F444W. Each row is one SED template, bar height its weight in that band. A line in F410M also falls in F444W, with weight 0.43 (the bandwidth ratio), so there is no F410M-only template. Equal depth in all bands.</p>
+</div>
+<div class="keys">
+<div class="key"><div class="num">K = 5, K<sub>eff</sub> = 3.8</div><div class="lab">four lines and a flat f<sub>ν</sub> continuum; the maps share noise, so the maximum acts like 3.8 independent draws</div></div>
+<div class="key"><div class="num">0.05 mag</div><div class="lab">the cost of the search: threshold 5 on G asks S/N 5.25 of each map instead of 5</div></div>
+<div class="key"><div class="num">0.46 mag</div><div class="lab">what a flat f<sub>ν</sub> stack alone loses on a line in F410M</div></div>
+<div class="key"><div class="num">0.75 mag</div><div class="lab">what it loses on a line in F444W only</div></div>
+<div class="key"><div class="num">0</div><div class="lab">what it loses on a flat f<sub>ν</sub> source; max-matched pays 0.05 on every source</div></div>
+</div>
+</div>
+</div></section>
+
+<section class="band alt"><div class="wrap two">
+<div>
+<h2>Each detection map is the optimal stack for one SED</h2>
+<p>A template is an SED: the relative flux t<sub>kb</sub> in each band b. Its matched-filter stack weights each band by expected signal over variance:</p>
+<p class="eq">D<sub>k</sub> = Σ<sub>b</sub> t<sub>kb</sub> f<sub>b</sub>/σ<sub>b</sub>² &nbsp;/&nbsp; √(Σ<sub>b</sub> t<sub>kb</sub>²/σ<sub>b</sub>²)</p>
+<p>D<sub>k</sub> is the S/N of a source with SED k, the highest any linear combination of the bands reaches for that SED. A line in one band is an SED like any other, with weight zero in every band that does not contain it. The bands are PSF-matched to F444W; each D<sub>k</sub> is smoothed with the 3.5&nbsp;px Gaussian and divided by its measured noise, giving the S/N map S<sub>k</sub>.</p>
+<p>Default bank: a line in each band (a line in a medium band also counts in its broad band), flat f<sub>ν</sub>, a quiescent galaxy at z&nbsp;=&nbsp;3, a star-forming galaxy at z&nbsp;=&nbsp;7 (EW Hβ+[O&nbsp;III] = 800&nbsp;Å) and a little red dot at z&nbsp;=&nbsp;6.</p>
+</div>
+<div>
+<h2>The pixel maximum is the union of the single-SED detections</h2>
+<p class="eq">S<sub>max</sub> = max<sub>k</sub> S<sub>k</sub></p>
+<p>The maximum keeps, at each pixel, the SED that fits best. A pixel passes a threshold on the maximum exactly when it passes in at least one S<sub>k</sub>, so thresholding the maximum is the union of the K single-SED detections. The union is formed at the pixel level, before segmentation: SEP runs once and gives one segmentation map, one deblending and one catalog. There are no two catalogs to cross-match, with their different segments, centroids and deblends, and no merge rules.</p>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap two">
+<div>
+<h2>Gaussianization corrects the noise for the maximum over K draws</h2>
+<p>In pure noise each S<sub>k</sub> is N(0,1). The maximum is not: noise gets K chances to fluctuate upward, so the maximum sits higher and has a fatter upper tail. For K independent maps, P(S<sub>max</sub>&nbsp;&lt;&nbsp;s) = Φ(s)<sup>K</sup>. The Gaussianization relabels each value of S<sub>max</sub> as the single-map significance with the same tail probability:</p>
+<p class="eq">G = Φ<sup>−1</sup>( Φ(S<sub>max</sub>)<sup>K<sub>eff</sub></sup> )</p>
+<p>G is N(0,1) again, so a threshold t on G has the false rate per pixel of one stack at t, and SEP, <code>det_snr</code> and the threshold work as for any S/N map. The transform is monotonic: it is the same as keeping S<sub>max</sub> and raising each map's threshold to t′ = Φ<sup>−1</sup>(Φ(t)<sup>1/K<sub>eff</sub></sup>).</p>
+<ul>
+<li><b>K<sub>eff</sub>, not K.</b> The maps share noise (the flat f<sub>ν</sub> stack contains every band), so the maximum behaves like fewer independent draws: 3.8 of 5 here, 14.3 of 21 for the UDS bank (17 line templates and 4 SEDs). For K independent maps the median m of the maximum obeys Φ(m)<sup>K</sup> = 1/2, so onecat measures K<sub>eff</sub> = ln(1/2) / ln Φ(m), with m the median of max<sub>k</sub>(−S<sub>k</sub>), which sources do not reach (m = 0.97 in the example), and assumes the Φ<sup>K<sub>eff</sub></sup> shape holds into the tail.</li>
+<li><b>Per pixel, not per object.</b> The correction holds for the false rate per pixel. SEP counts objects, and the maximum of several maps can hold more separate noise peaks per area than one map. Purity is therefore measured on the negated data (below), never assumed.</li>
+</ul>
+</div>
+<div class="panel">
+<div class="fig" id="tail"><svg role="img" aria-label="Tail probability per noise pixel against threshold, for one stack and for the maximum of K_eff = 3.8 and 10 maps"></svg></div>
+<p class="cap">Tail probability per noise pixel. At the same false rate, threshold 5 on one stack corresponds to 5.25 on the maximum of K<sub>eff</sub>&nbsp;=&nbsp;3.8 maps (the four-band example) and 5.49 for K<sub>eff</sub>&nbsp;=&nbsp;14.3 (the UDS bank: 17 line templates and 4 SEDs). G puts both back on the gray curve.</p>
+</div>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+<h2>At 5σ the search costs 0.05–0.10 mag and gains 0.75–1.6 mag</h2>
+<div class="two">
+<div>
+<p><b>Cost.</b> t is the threshold a single stack would use, in σ (5σ: a false rate of 2.9×10<sup>−7</sup> per noise pixel). K is the number of templates; K<sub>eff</sub> is the number of independent maps whose maximum has the same noise distribution, smaller than K because templates share noise. At the same false rate each map needs a threshold t′, with Φ(t′)<sup>K<sub>eff</sub></sup> = Φ(t): the tail per map shrinks by K<sub>eff</sub>, and since the Gaussian tail falls as e<sup>−t²/2</sup>, roughly</p>
+<p class="eq">t′² ≈ t² + 2&nbsp;ln&nbsp;K<sub>eff</sub></p>
+<p>The cost is 2.5&nbsp;log<sub>10</sub>(t′/t)&nbsp;mag. It grows with ln&nbsp;K<sub>eff</sub> and shrinks with t. At the 5σ of a science sample it is 0.05&nbsp;mag for 4 bands and 0.10&nbsp;mag for the UDS bank; the lower thresholds of a deeper catalog serve the completeness simulations.</p>
+<div class="scroll"><table>
+<thead><tr><th rowspan="2">Bank</th><th class="n" rowspan="2">K<sub>eff</sub></th><th class="n" colspan="3" style="text-align:center">cost (mag) at threshold t</th></tr>
+<tr><th class="n">4σ</th><th class="n">5σ</th><th class="n">6σ</th></tr></thead>
+<tbody>
+<tr><td>one stack</td><td class="n">1</td><td class="n">0</td><td class="n">0</td><td class="n">0</td></tr>
+<tr><td>4 bands, 5 SEDs</td><td class="n">3.8</td><td class="n">0.08</td><td class="n"><b>0.05</b></td><td class="n">0.04</td></tr>
+<tr><td>UDS bank: 4 SEDs + 17 lines</td><td class="n">14.3</td><td class="n">0.15</td><td class="n"><b>0.10</b></td><td class="n">0.07</td></tr>
+</tbody></table></div>
+
+</div>
+<div>
+<p><b>Gain.</b> A single stack loses S/N on every source whose SED it was not built for: a line in one of N bands, seen in the flat f<sub>ν</sub> stack of all N, keeps 1/√N of its S/N (0.75&nbsp;mag lost for 4 bands, 1.6&nbsp;mag for 20). The maximum keeps the full S/N of every SED in the bank, for the cost on the left.</p>
+<p>Measured on mocks: white noise of equal depth, each scheme at the threshold that gives 20 false objects per image, then injections into the bank's maximum and into the stack built for the source's own SED.</p>
+<div class="scroll"><table>
+<thead><tr><th>Bank</th><th class="n">K<sub>eff</sub></th><th class="n">t</th><th class="n">theory</th><th class="n">flat f<sub>ν</sub> source</th><th class="n">line source</th></tr></thead>
+<tbody>
+<tr><td>4 bands, 5 SEDs</td><td class="n">3.9</td><td class="n">3.9σ</td><td class="n">0.09 mag</td><td class="n">0.10 mag</td><td class="n">0.08 mag</td></tr>
+<tr><td>24 bands, 26 SEDs (mock)</td><td class="n">21.8</td><td class="n">3.6σ</td><td class="n">0.19 mag</td><td class="n">0.24 mag</td><td class="n">0.28 mag</td></tr>
+</tbody></table></div>
+<p class="cap">The mocks run at a lower threshold, 3.6–3.9σ (20 false objects per image), where every cost is larger than at 5σ: compare each row with its theory column, not with the 5σ table. The per-pixel theory holds for four bands. For the large bank, counting objects instead of pixels adds 0.05–0.09&nbsp;mag: the maximum of 22 maps holds more separate noise peaks per area. K<sub>eff</sub> of the 26 templates on 24 bands of equal depth is 22; the 9.9 measured on the UDS section is lower, which still needs explaining.</p>
+</div>
+</div>
+<p class="tt">How much deeper than the bug-free chi-mean (each band smoothed before combining)? Magnitude at 50% completeness, + deeper; same false rate per pixel for every image; the depths of the UDS injection section (21 bands), 5σ.</p>
+<div class="scroll"><table class="grid">
+<thead><tr><th></th><th>flat f<sub>ν</sub></th><th>LRD<br>A2744-QSO1</th><th>quiescent<br>z = 3</th><th>continuum<br>z = 8</th><th>catalog<br>population</th><th>one line<br>(F335M, in F356W)</th><th>two lines<br>([O III], Hα; z = 6.5)</th><th>random<br>SED</th></tr></thead>
+<tbody>
+<tr><td class="row">Best possible (oracle)</td><td class="dlt" data-v="0.382">+0.38</td><td class="dlt" data-v="0.382">+0.38</td><td class="dlt" data-v="0.382">+0.38</td><td class="dlt" data-v="0.382">+0.38</td><td class="dlt" data-v="0.382">+0.38</td><td class="dlt" data-v="0.382">+0.38</td><td class="dlt" data-v="0.382">+0.38</td><td class="dlt" data-v="0.382">+0.38</td></tr>
+<tr><td class="row">Max-matched (4 SEDs + 17 lines)</td><td class="dlt" data-v="0.280">+0.28</td><td class="dlt" data-v="0.173">+0.17</td><td class="dlt" data-v="0.280">+0.28</td><td class="dlt" data-v="0.239">+0.24</td><td class="dlt" data-v="0.237">+0.24</td><td class="dlt" data-v="0.280">+0.28</td><td class="dlt" data-v="0.216">+0.22</td><td class="dlt" data-v="0.135">+0.14</td></tr>
+<tr><td class="row">NIRCam opt stack (flat f<sub>ν</sub> &gt; 1&nbsp;µm)</td><td class="dlt" data-v="0.309">+0.31</td><td class="dlt" data-v="0.047">+0.05</td><td class="dlt" data-v="0.312">+0.31</td><td class="dlt" data-v="0.380">+0.38</td><td class="dlt" data-v="0.328">+0.33</td><td class="dlt" data-v="-0.327">−0.33</td><td class="dlt" data-v="-0.421">−0.42</td><td class="dlt" data-v="0.153">+0.15</td></tr>
+<tr><td class="row">Positive-only chi-mean</td><td class="dlt" data-v="0.182">+0.18</td><td class="dlt" data-v="0.128">+0.13</td><td class="dlt" data-v="0.145">+0.14</td><td class="dlt" data-v="0.159">+0.16</td><td class="dlt" data-v="0.171">+0.17</td><td class="dlt" data-v="0.074">+0.07</td><td class="dlt" data-v="0.085">+0.09</td><td class="dlt" data-v="0.160">+0.16</td></tr>
+<tr><td class="row">LW stack (release)</td><td class="dlt" data-v="-0.216">−0.22</td><td class="dlt" data-v="-0.231">−0.23</td><td class="dlt" data-v="-0.024">−0.02</td><td class="dlt" data-v="-0.132">−0.13</td><td class="dlt" data-v="-0.207">−0.21</td><td class="dlt" data-v="-1.150">−1.15</td><td class="dlt" data-v="-0.509">−0.51</td><td class="dlt" data-v="-0.372">−0.37</td></tr>
+<tr><td class="row">Union of single bands</td><td class="dlt" data-v="-0.626">−0.63</td><td class="dlt" data-v="-0.294">−0.29</td><td class="dlt" data-v="-0.448">−0.45</td><td class="dlt" data-v="-0.544">−0.54</td><td class="dlt" data-v="-0.526">−0.53</td><td class="dlt" data-v="0.180">+0.18</td><td class="dlt" data-v="-0.034">−0.03</td><td class="dlt" data-v="-0.378">−0.38</td></tr>
+<tr><td class="row">Chi-mean, smoothed first</td><td class="dlt" data-v="0">0</td><td class="dlt" data-v="0">0</td><td class="dlt" data-v="0">0</td><td class="dlt" data-v="0">0</td><td class="dlt" data-v="0">0</td><td class="dlt" data-v="0">0</td><td class="dlt" data-v="0">0</td><td class="dlt" data-v="0">0</td></tr>
+<tr><td class="row">Chi-mean (release)</td><td class="dlt" data-v="-0.674">−0.67</td><td class="dlt" data-v="-0.674">−0.67</td><td class="dlt" data-v="-0.674">−0.67</td><td class="dlt" data-v="-0.674">−0.67</td><td class="dlt" data-v="-0.674">−0.67</td><td class="dlt" data-v="-0.674">−0.67</td><td class="dlt" data-v="-0.674">−0.67</td><td class="dlt" data-v="-0.674">−0.67</td></tr>
+</tbody>
+<tfoot><tr><td></td><td colspan="5">science classes</td><td colspan="3">adversarial</td></tr></tfoot>
+</table></div>
+<p class="cap">Best possible (oracle): the stack weighted by the source's own SED, the best any detection image can do; in practice a separate catalog optimized for each science case, detected on the stack built for that case's SED. Per pixel, one-sided 5σ false-alarm rate; depths: median v1.2 SUPER catalog errors; analytic for every image except the release chi-mean (aperpy: each band squared unsmoothed, combined, then smoothed by SEP). The release chi-mean squares the unsmoothed pixels of each band, combines them and lets SEP smooth afterwards; its loss against the chi-mean smoothed first needs pixels and is a semi-analytic estimate here, 0.67&nbsp;mag for every SED (independent white pixels, PSF FWHM 3&nbsp;px, r<sub>e</sub>&nbsp;=&nbsp;1.75&nbsp;px; 0.5–0.76&nbsp;mag for PSF FWHM 2–4&nbsp;px). Measured on UDS (run v12, real noise), max-matched is 0.29–0.59&nbsp;mag deeper than the release chi-mean, so the estimate is likely high. Run v14 simulates every image, the release chi-mean included, with the same pixels, injections and calibration, on white noise and on the data. One line: in F335M (also in F356W, which contains it); two lines: [O III]+H&beta; and H&alpha; of a strong emitter at z&nbsp;=&nbsp;6.5 (3&nbsp;:&nbsp;1), in F356W+F360M and F444W+F480M. Catalog: the mean over 20 v1.2 sources with S/N(F444W) 10–100; random: the mean over 20 SEDs uniform in 0–1 per band. NIRCam opt stack: every NIRCam band redward of F090W, inverse-variance weighted: optimal for a source flat in f<sub>ν</sub> there, such as a z&nbsp;≳&nbsp;7 continuum. Max-matched: 4 SEDs (flat f<sub>ν</sub>, quiescent z&nbsp;=&nbsp;3, star-forming z&nbsp;=&nbsp;7, LRD z&nbsp;=&nbsp;6) plus one line template per NIRCam band covering more than 10% of the field: 17, since a line at the center of F356W or F360M falls in both; the same over the whole UDS field (F335M and F480M cover 16%) and in the test section. A line in a broad HST band adds only a few percent to its flux, so HST bands get no line template; they still count in the four SEDs. K<sub>eff</sub>&nbsp;=&nbsp;14.3. "never": no flux in that image's bands. Scripts <code>analytic/wren_table.py</code>, <code>analytic/release_chi.py</code>.</p>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Worked example: four bands, one medium band inside a broad band</h2>
+<p>The five SEDs of the figure at the top, equal depth in all bands, threshold 5σ. With K<sub>eff</sub>&nbsp;=&nbsp;3.8 the maximum asks S/N 5.25 of each map instead of 5: every source pays 0.05&nbsp;mag. In return each source is detected through its own SED: a flat f<sub>ν</sub> stack alone would lose 0.46&nbsp;mag on a line in F410M and 0.75&nbsp;mag on a line in F444W only.</p>
+<p>The F410M line adds its two bands with matched weights (1 and 0.43), 9% more S/N than F410M alone. A faint F410M emitter sets only the F410M-line bit; a bright flat f<sub>ν</sub> source sets the flat f<sub>ν</sub> bit and several others.</p>
+</div></section>
+
+<section class="band alt"><div class="wrap two">
+<div>
+<h2>One bit per SED, one simulation per sample</h2>
+<p><code>det_template</code> is the SED that wins at the source's peak. <code>det_flag</code> has bit k set when at least minarea pixels of the source's segment pass t′ in S<sub>k</sub>. A sample is a cut on the bits, for example the flat f<sub>ν</sub> bit: detected in the flat f<sub>ν</sub> stack, alone or with others.</p>
+<p>Completeness of a sample, for example "flat f<sub>ν</sub> bit set": inject fake sources with a flat f<sub>ν</sub> SED into the band images, rebuild G around each fake, run SEP exactly as for the real catalog, and count a fake as recovered when SEP returns an object at its position that carries the flat f<sub>ν</sub> bit. That is one simulation per sample, and a cheap one: each D<sub>k</sub> is linear in flux, so G is rebuilt only in a window around each fake, large enough to hold any neighbor the fake can blend with (320&nbsp;px, the stamp ABC-Kron uses).</p>
+<p>Skipping SEP is tempting (just check that the flat f<sub>ν</sub> S/N map has enough pixels above threshold at the fake's position) but overestimates completeness. A fake next to a brighter galaxy then counts as detected, while SEP merges it into the galaxy's segment and the catalog has no entry for it. On UDS this shortcut puts the 50% limit 0.23–0.29&nbsp;mag too faint.</p>
+</div>
+<div class="panel">
+<div class="fig" id="inj" style="min-height:270px"><svg role="img" aria-label="Two injection windows: an isolated fake with its own segment, and a fake merged into the segment of a brighter galaxy"></svg></div>
+<div class="pair"><p class="cap"><b>Isolated.</b> SEP returns its own object at the position, with the flat f<sub>ν</sub> bit: recovered.</p><p class="cap"><b>Next to a brighter galaxy.</b> SEP merges the fake into the galaxy's segment, so the catalog has no entry for it: missed. The shortcut counts it as detected.</p></div>
+</div>
+</div></section>
+
+<section class="band alt" style="padding-top:0"><div class="wrap">
+<div class="panel">
+<div class="fig" id="retro" style="min-height:250px"><svg role="img" aria-label="Four panels: one catalog with SED bits, the selected z = 7 sample, its detection map S_z7 rebuilt from the bands, and its completeness from injections"></svg></div>
+<div class="quad"><p class="cap"><b>1. One catalog.</b> SEP on G; each source carries a bit per SED it passes in (blue: z&nbsp;=&nbsp;7 stack, gray: flat f<sub>ν</sub>, pink: a line, amber: a shape).</p>
+<p class="cap"><b>2. Select after the fact.</b> The sample "z&nbsp;=&nbsp;7 bit set": every source detected in the z&nbsp;=&nbsp;7 stack, alone or with other SEDs.</p>
+<p class="cap"><b>3. Its own detection map.</b> S<sub>z7</sub>, the z&nbsp;=&nbsp;7 stack, rebuilt from the bands (linear); the bit means at least minarea pixels above t′ (yellow).</p>
+<p class="cap"><b>4. One simulation.</b> Inject z&nbsp;=&nbsp;7 fakes, rebuild G around each, run SEP, require the z&nbsp;=&nbsp;7 bit: the sample's completeness.</p></div>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap two">
+<div>
+<h2>The threshold comes from the negated data</h2>
+<p>Negating every band keeps the real correlated noise and artifacts and turns every source negative, so detections on the negated data are false. onecat sets the threshold so that they are at most about 10% of the detections in the faintest factor of two in <code>det_snr</code>, detects somewhat deeper than a science sample needs, and sets <code>use_det</code> where <code>det_snr</code>&nbsp;≥&nbsp;5. Purity per sample is measured the same way. This needs a signed detection image: the chi-mean is sign-blind, so its false rate cannot be measured.</p>
+</div>
+<div class="panel">
+<div class="fig" id="neg" style="min-height:330px"><svg role="img" aria-label="Detections per det_snr bin in the UDS data and in the negated data, with the threshold where the false fraction in the faintest factor of two is 10 percent"></svg></div>
+<p class="cap">UDS section (5.8&nbsp;arcmin²), onecat default bank: detections per bin of <code>det_snr</code> in the data and in the negated data (validation v01). The false fraction in the faintest factor of two falls to 10% at <code>det_snr</code>&nbsp;=&nbsp;4.22 (G&nbsp;=&nbsp;3.67σ); <code>use_det</code> marks <code>det_snr</code>&nbsp;≥&nbsp;5. Negated detections above <code>det_snr</code>&nbsp;≈&nbsp;12 (1–13% per bin) are artifacts around bright sources.</p>
+</div>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+<h2>What onecat does now</h2>
+<div class="flowrow"><div class="box mm"><b>onecat</b><br>G, the winning-template map and the flag maps; K<sub>eff</sub> and the thresholds in the header</div><div class="arr">→</div><div class="box"><b>aperpy</b><br>SEP segmentation and deblending (MINERVA v1.4 parameters), photometry, ABC-Kron totals, <code>det_*</code> columns</div></div>
+<p>Phase 1 writes G, the winning-template map and the flag maps, with K<sub>eff</sub> and the thresholds in the header. aperpy keeps segmentation and deblending (SEP with the MINERVA v1.4 parameters), photometry and ABC-Kron totals, and adds the <code>det_*</code> columns.</p>
+</div></section>
+
+<section class="band"><div class="wrap">
+<p class="foot">Example numbers: Gaussian noise of equal depth in all bands, threshold 5, K<sub>eff</sub> from 2 million noise draws; F410M/F444W bandwidth ratio 0.43. UDS numbers: <code>maxmatched_test/v11</code> and <code>onecat_validation/v01</code> on OzStar, 2026-12-11.</p>
+</div></section>
+
+<script>
+{
+const F = [{n: 'F277W', a: 2.416, b: 3.127}, {n: 'F356W', a: 3.140, b: 3.980}, {n: 'F444W', a: 3.880, b: 4.986}, {n: 'F410M', a: 3.865, b: 4.301, mb: 1}];
+const T = [{n: 'line in F277W', s: 'F277W line', w: [1, 0, 0, 0]}, {n: 'line in F356W', s: 'F356W line', w: [0, 1, 0, 0]},
+  {n: 'line in F410M (+F444W)', s: 'F410M line', w: [0, 0, 0.43, 1]}, {n: 'line in F444W only', s: 'F444W line', w: [0, 0, 1, 0]},
+  {n: 'flat f<tspan dy="4" font-size="13">ν</tspan>', s: 'flat fν', w: [1, 1, 1, 1]}];
+const mech = document.querySelector('#mech svg');
+const flowTxt = document.getElementById('flowtxt');
+const drawMech = () => {
+  const W = mech.clientWidth, H = mech.clientHeight;
+  if (!W || !H) return;
+  const narrow = W < 520, flow = W >= 640 ? Math.round(W * 0.31) : 0;
+  flowTxt.hidden = flow > 0;
+  const labW = narrow ? 92 : 178, x0 = labW, x1 = W - flow - 14;
+  const X = l => x0 + (l - 2.3) / (5.1 - 2.3) * (x1 - x0);
+  const top = 92, rowH = (H - top - 6) / T.length;
+  let s = '';
+  for (const f of F) {
+    const y = f.mb ? 38 : 28, h = f.mb ? 22 : 32;
+    s += `<rect x="${X(f.a)}" y="${y}" width="${X(f.b) - X(f.a)}" height="${h}" rx="3" fill="${f.mb ? 'var(--rule)' : 'var(--fil)'}" stroke="var(--mute)" stroke-width="1"/>`;
+    s += `<text x="${(X(f.a) + X(f.b)) / 2}" y="${f.mb ? 78 : 20}" text-anchor="middle">${f.n}</text>`;
+  }
+  s += `<text x="${x0 - 10}" y="49" text-anchor="end" style="fill:var(--mute)">${narrow ? 'bands' : 'bands, 2.3–5.1 µm'}</text>`;
+  T.forEach((t, i) => {
+    const y0 = top + i * rowH, base = y0 + rowH - 6, hmax = rowH - 14, ym = y0 + rowH / 2;
+    s += `<line x1="${x0}" x2="${x1}" y1="${base}" y2="${base}" stroke="var(--rule)"/>`;
+    [2, 0, 1, 3].forEach(j => {
+      const f = F[j], w = t.w[j];
+      if (w > 0) s += `<rect x="${X(f.a) + 1}" y="${base - w * hmax}" width="${X(f.b) - X(f.a) - 2}" height="${w * hmax}" fill="${i === T.length - 1 ? 'var(--one)' : 'var(--acc)'}" opacity="${f.mb ? 1 : 0.75}"/>`;
+    });
+    s += `<text x="${x0 - 10}" y="${ym + 5}" text-anchor="end">${narrow ? t.s : t.n}</text>`;
+    const hx = W - flow + 22, hy = top + 2.5 * rowH - 70;
+    if (flow) s += `<path d="M${x1 + 4},${ym} C${x1 + 24},${ym} ${hx - 22},${hy} ${hx},${hy}" fill="none" stroke="var(--mute)" stroke-width="1.2"/>`;
+  });
+  if (flow) {
+    const bx = W - flow + 40, bw = flow - 44, mid = top + 2.5 * rowH;
+    s += `<path d="M${bx - 18},${mid - 70} H${bx - 2} m-6,-5 l6,5 l-6,5" fill="none" stroke="var(--mute)" stroke-width="1.5"/>`;
+    const boxes = [['max over k', 'var(--mm)'], ['Gaussianize, K<tspan dy="4" font-size="13">eff</tspan><tspan dy="-4"> = 3.8</tspan>', 'var(--mm)'], ['SEP once: one catalog', 'var(--ink)']];
+    boxes.forEach(([lab, col], j) => {
+      const y = mid - 92 + j * 66;
+      s += `<rect x="${bx}" y="${y}" width="${bw}" height="44" rx="6" fill="var(--panel)" stroke="${col}" stroke-width="2"/>`;
+      s += `<text x="${bx + bw / 2}" y="${y + 27}" text-anchor="middle">${lab}</text>`;
+      if (j < 2) s += `<path d="M${bx + bw / 2},${y + 46} v18 m-5,-7 l5,7 l5,-7" fill="none" stroke="var(--mute)" stroke-width="1.5"/>`;
+    });
+    s += `<text x="${bx + bw / 2}" y="${mid + 106}" text-anchor="middle" style="fill:var(--mute)">det_flag: one bit per SED</text>`;
+  }
+  mech.innerHTML = s;
+};
+const roMech = new ResizeObserver(drawMech);
+roMech.observe(mech);
+
+const erfc = x => {
+  const z = Math.abs(x), t = 1 / (1 + 0.5 * z);
+  const r = t * Math.exp(-z * z - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))));
+  return x >= 0 ? r : 2 - r;
+};
+const Q = s => 0.5 * erfc(s / Math.SQRT2);
+const Qmax = (s, k) => -Math.expm1(k * Math.log1p(-Q(s)));
+const cross = (p, k) => { let lo = 0, hi = 8; for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (Qmax(m, k) > p) lo = m; else hi = m; } return hi; };
+const tail = document.querySelector('#tail svg');
+const drawTail = () => {
+  const W = tail.clientWidth, H = tail.clientHeight;
+  if (!W || !H) return;
+  const m = {l: 52, r: 16, t: 14, b: 40};
+  const X = v => m.l + (v - 3) / (6 - 3) * (W - m.l - m.r), Y = lp => m.t + (lp + 1.5) / (-10 + 1.5) * (H - m.t - m.b);
+  const curves = [{k: 1, lab: 'one stack', col: 'var(--mute)', d: ''}, {k: 3.8, lab: 'max, K<tspan dy="4" font-size="13">eff</tspan><tspan dy="-4"> 3.8</tspan>', col: 'var(--acc)', d: ''}, {k: 14.3, lab: 'max, K<tspan dy="4" font-size="13">eff</tspan><tspan dy="-4"> 14.3</tspan>', col: 'var(--mm)', d: '6 4'}];
+  let s = '';
+  for (let e = -2; e >= -8; e -= 2) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(e)}" y2="${Y(e)}" stroke="var(--rule)"/><text x="${m.l - 8}" y="${Y(e) + 5}" text-anchor="end">1e${e}</text>`;
+  for (let v = 3; v <= 6; v += 1) s += `<text x="${X(v)}" y="${H - m.b + 22}" text-anchor="middle">${v}</text>`;
+  s += `<text x="${(m.l + W - m.r) / 2}" y="${H - 4}" text-anchor="middle" style="fill:var(--mute)">threshold (σ of one map)</text>`;
+  const p4 = Q(5);
+  s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(Math.log10(p4))}" y2="${Y(Math.log10(p4))}" stroke="var(--ink)" stroke-dasharray="2 4"/>`;
+  curves.forEach((c, j) => {
+    let d = '';
+    for (let v = 3; v <= 6.0001; v += 0.02) d += (d ? 'L' : 'M') + X(v).toFixed(1) + ',' + Y(Math.log10(Qmax(v, c.k))).toFixed(1);
+    s += `<path d="${d}" fill="none" stroke="${c.col}" stroke-width="2.2" ${c.d ? `stroke-dasharray="${c.d}"` : ''}/>`;
+    const tc = cross(p4, c.k);
+    s += `<circle cx="${X(tc)}" cy="${Y(Math.log10(p4))}" r="4.5" fill="${c.col}"/><text x="${X(tc)}" y="${Y(Math.log10(p4)) + 22 + 17 * j}" text-anchor="middle" style="font-weight:600;fill:${c.col}">${tc.toFixed(2)}</text>`;
+    s += `<text x="${m.l + 10}" y="${H - m.b - 12 - 20 * j}" style="fill:${c.col};font-weight:600">${c.lab}</text>`;
+  });
+  s += `<text x="${X(3.05)}" y="${Y(Math.log10(p4)) - 8}">same false rate as 5σ</text>`;
+  tail.innerHTML = s;
+};
+const roTail = new ResizeObserver(drawTail);
+roTail.observe(tail);
+const inj = document.querySelector('#inj svg');
+const drawInj = () => {
+  const W = inj.clientWidth, H = inj.clientHeight;
+  if (!W || !H) return;
+  const gap = 16, pw = (W - gap) / 2, z = Math.min(pw, H - 4), Y0 = (H - z) / 2;
+  let s = `<defs><radialGradient id="gal"><stop offset="0" stop-color="var(--ink)" stop-opacity="0.9"/><stop offset="1" stop-color="var(--ink)" stop-opacity="0"/></radialGradient></defs>`;
+  [0, 1].forEach(p => {
+    const ox = p * (pw + gap) + (pw - z) / 2, P = (u, v) => [ox + u * z, Y0 + v * z];
+    s += `<rect x="${ox}" y="${Y0}" width="${z}" height="${z}" rx="6" fill="var(--fil)" stroke="var(--mute)" stroke-dasharray="5 4"/>`;
+    s += `<text x="${ox + 8}" y="${Y0 + 20}" style="fill:var(--mute);stroke:var(--fil)">320 px window</text>`;
+    const [gx, gy] = P(0.63, 0.58);
+    s += `<ellipse cx="${gx}" cy="${gy}" rx="${0.21 * z}" ry="${0.14 * z}" fill="url(#gal)"/>`;
+    s += `<text x="${gx}" y="${Y0 + 0.88 * z}" text-anchor="middle" style="stroke:var(--fil)">brighter galaxy</text>`;
+    if (p === 0) {
+      s += `<ellipse cx="${gx}" cy="${gy}" rx="${0.27 * z}" ry="${0.19 * z}" fill="none" stroke="#f5c400" stroke-width="2.2"/>`;
+      const [fx, fy] = P(0.25, 0.33);
+      s += `<circle cx="${fx}" cy="${fy}" r="${0.06 * z}" fill="none" stroke="#f5c400" stroke-width="2.2"/><circle cx="${fx}" cy="${fy}" r="${0.026 * z}" fill="var(--acc)"/>`;
+      s += `<text x="${fx + 0.08 * z}" y="${fy + 5}" style="stroke:var(--fil)">fake</text>`;
+      if (z >= 230) s += `<text x="${ox + 8}" y="${Y0 + z - 10}" style="fill:var(--mm);stroke:var(--fil);font-weight:600">recovered</text>`;
+    } else {
+      const [cx, cy] = P(0.60, 0.56);
+      s += `<ellipse cx="${cx}" cy="${cy}" rx="${0.31 * z}" ry="${0.22 * z}" fill="none" stroke="#f5c400" stroke-width="2.2"/>`;
+      const [fx, fy] = P(0.40, 0.50);
+      s += `<circle cx="${fx}" cy="${fy}" r="${0.026 * z}" fill="var(--acc)"/>`;
+      s += `<line x1="${ox + 0.27 * z}" y1="${fy}" x2="${fx - 0.035 * z}" y2="${fy}" stroke="var(--mute)"/><text x="${ox + 0.25 * z}" y="${fy + 5}" text-anchor="end" style="stroke:var(--fil)">fake</text>`;
+      if (z >= 230) s += `<text x="${ox + 8}" y="${Y0 + z - 10}" style="fill:var(--div-neg);stroke:var(--fil);font-weight:600">missed by SEP</text>`;
+    }
+  });
+  inj.innerHTML = s;
+};
+const roInj = new ResizeObserver(drawInj);
+roInj.observe(inj);
+
+const NEG = {lo: [3.07, 3.651, 4.342, 5.164, 6.141, 7.302, 8.684, 10.327, 12.281, 14.605, 17.368, 20.654],
+  hi: [3.651, 4.342, 5.164, 6.141, 7.302, 8.684, 10.327, 12.281, 14.605, 17.368, 20.654, 24.562],
+  data: [18224, 8848, 2693, 1238, 799, 672, 490, 411, 355, 359, 317, 265], neg: [11617, 3429, 335, 45, 10, 9, 8, 12, 46, 31, 24, 23]};
+const neg = document.querySelector('#neg svg');
+const drawNeg = () => {
+  const W = neg.clientWidth, H = neg.clientHeight;
+  if (!W || !H) return;
+  const m = {l: 56, r: 14, t: 40, b: 42};
+  const X = v => m.l + Math.log(v / 3) / Math.log(25 / 3) * (W - m.l - m.r), Y = n => m.t + (1 - Math.log10(Math.max(n, 1)) / 4.5) * (H - m.t - m.b);
+  const t = 4.22;
+  let s = `<rect x="${X(t)}" y="${m.t}" width="${X(2 * t) - X(t)}" height="${H - m.t - m.b}" fill="var(--mm)" opacity="0.13"/>`;
+  for (const e of [1, 10, 100, 1000, 10000]) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(e)}" y2="${Y(e)}" stroke="var(--rule)"/><text x="${m.l - 8}" y="${Y(e) + 5}" text-anchor="end">${e >= 1000 ? e / 1000 + 'k' : e}</text>`;
+  for (const v of (W < 520 ? [3, 5, 10, 20] : [3, 4, 5, 7, 10, 15, 20])) s += `<text x="${X(v)}" y="${H - m.b + 20}" text-anchor="middle">${v}</text>`;
+  s += `<text x="${(m.l + W - m.r) / 2}" y="${H - 4}" text-anchor="middle" style="fill:var(--mute)">det_snr</text>`;
+  NEG.lo.forEach((lo, i) => {
+    const x0 = X(lo) + 1, w = X(NEG.hi[i]) - X(lo) - 2;
+    s += `<rect x="${x0}" y="${Y(NEG.data[i])}" width="${w}" height="${Y(1) - Y(NEG.data[i])}" fill="var(--one)" opacity="0.35"/>`;
+    s += `<rect x="${x0 + w * 0.2}" y="${Y(NEG.neg[i])}" width="${w * 0.6}" height="${Y(1) - Y(NEG.neg[i])}" fill="var(--div-neg)"/>`;
+  });
+  s += `<line x1="${X(t)}" x2="${X(t)}" y1="${m.t - 6}" y2="${H - m.b}" stroke="var(--ink)" stroke-width="2"/>`;
+  s += `<line x1="${X(5)}" x2="${X(5)}" y1="${m.t + 30}" y2="${H - m.b}" stroke="var(--ink)" stroke-dasharray="4 4"/>`;
+  s += `<text x="${X(t) - 6}" y="${m.t - 12}" text-anchor="end">threshold</text><text x="${X(2 * t) - 6}" y="${m.t + 18}" text-anchor="end" style="fill:var(--mm);font-weight:600">faintest ×2: 10% false</text>`;
+  s += `<text x="${X(5) + 6}" y="${m.t + 44}">use_det</text>`;
+  s += `<rect x="${W - m.r - 150}" y="${m.t - 30}" width="12" height="12" fill="var(--one)" opacity="0.35"/><text x="${W - m.r - 132}" y="${m.t - 19}">data</text>`;
+  s += `<rect x="${W - m.r - 86}" y="${m.t - 30}" width="12" height="12" fill="var(--div-neg)"/><text x="${W - m.r - 68}" y="${m.t - 19}">negated</text>`;
+  neg.innerHTML = s;
+};
+const roNeg = new ResizeObserver(drawNeg);
+roNeg.observe(neg);
+const retro = document.querySelector('#retro svg');
+const SRC = [[0.22, 0.26, 0.07, 'zf'], [0.56, 0.2, 0.045, 'l'], [0.76, 0.46, 0.08, 'zfs'], [0.32, 0.6, 0.04, 'z'],
+  [0.6, 0.72, 0.055, 'lz'], [0.86, 0.82, 0.035, 'l'], [0.14, 0.84, 0.05, 'f']];
+const BITC = {z: 'var(--one)', f: 'var(--mute)', l: 'var(--acc)', s: '#e0a100'};
+const drawRetro = () => {
+  const W = retro.clientWidth, H = retro.clientHeight;
+  if (!W || !H) return;
+  const four = W >= 700, cols = four ? 4 : 2, rows = four ? 1 : 2, gap = 16;
+  const z = Math.min((W - gap * (cols - 1)) / cols, (H - gap * (rows - 1)) / rows);
+  let s = `<defs><radialGradient id="src"><stop offset="0" stop-color="var(--ink)" stop-opacity="0.85"/><stop offset="1" stop-color="var(--ink)" stop-opacity="0"/></radialGradient>
+    <radialGradient id="srcz"><stop offset="0" stop-color="var(--one)" stop-opacity="0.95"/><stop offset="1" stop-color="var(--one)" stop-opacity="0"/></radialGradient></defs>`;
+  let seed = 7;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let k = 0; k < 4; k++) {
+    const ox = (k % cols) * (z + gap) + (W - cols * z - (cols - 1) * gap) / 2, oy = Math.floor(k / cols) * (z + gap) + (H - rows * z - (rows - 1) * gap) / 2;
+    const P = (u, v) => [ox + u * z, oy + v * z];
+    s += `<rect x="${ox}" y="${oy}" width="${z}" height="${z}" rx="6" fill="var(--fil)" stroke="var(--rule)"/>`;
+    if (k === 3) {
+      const m = {l: 0.14, r: 0.06, t: 0.1, b: 0.16}, X = u => ox + (m.l + u * (1 - m.l - m.r)) * z, Y = v => oy + (m.t + (1 - v) * (1 - m.t - m.b)) * z;
+      let d = '';
+      for (let i = 0; i <= 60; i++) { const u = i / 60; d += (i ? 'L' : 'M') + X(u).toFixed(1) + ',' + Y(1 / (1 + Math.exp((u - 0.62) / 0.07))).toFixed(1); }
+      s += `<line x1="${X(0)}" x2="${X(1)}" y1="${Y(0.5)}" y2="${Y(0.5)}" stroke="var(--mute)" stroke-dasharray="3 3"/>`;
+      s += `<line x1="${X(0)}" x2="${X(1)}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--mute)"/><line x1="${X(0)}" x2="${X(0)}" y1="${Y(0)}" y2="${Y(1)}" stroke="var(--mute)"/>`;
+      s += `<path d="${d}" fill="none" stroke="var(--one)" stroke-width="2.5"/><circle cx="${X(0.62)}" cy="${Y(0.5)}" r="4" fill="var(--one)"/>`;
+      s += `<text x="${X(0.64) + 6}" y="${Y(0.5) - 8}" style="stroke:var(--fil)">50%</text>`;
+      s += `<text x="${X(0.5)}" y="${oy + z - 6}" text-anchor="middle" style="fill:var(--mute);stroke:var(--fil)">magnitude</text>`;
+      s += `<text x="${ox + 8}" y="${oy + 18}" style="fill:var(--mute);stroke:var(--fil)">completeness</text>`;
+      continue;
+    }
+    if (k === 2) { seed = 11; for (let i = 0; i < 160; i++) { const [a, b] = P(0.03 + 0.94 * rnd(), 0.03 + 0.94 * rnd()); s += `<circle cx="${a}" cy="${b}" r="${1 + 1.6 * rnd()}" fill="var(--mute)" opacity="${0.12 + 0.2 * rnd()}"/>`; } }
+    for (const [u, v, r, bits] of SRC) {
+      const [cx, cy] = P(u, v), R = r * z, hasZ = bits.includes('z');
+      if (k === 2) {
+        if (hasZ) s += `<circle cx="${cx}" cy="${cy}" r="${R * 1.6}" fill="url(#srcz)"/><circle cx="${cx}" cy="${cy}" r="${R * 1.05}" fill="none" stroke="#f5c400" stroke-width="2"/>`;
+        else if (bits.includes('f')) s += `<circle cx="${cx}" cy="${cy}" r="${R * 1.2}" fill="url(#srcz)" opacity="0.35"/>`;
+        continue;
+      }
+      const dim = k === 1 && !hasZ;
+      s += `<circle cx="${cx}" cy="${cy}" r="${R * 1.6}" fill="url(#src)" opacity="${dim ? 0.25 : 1}"/>`;
+      if (k === 1 && hasZ) s += `<circle cx="${cx}" cy="${cy}" r="${R * 1.25}" fill="none" stroke="var(--one)" stroke-width="2.2"/>`;
+      [...bits].forEach((b, j) => { s += `<rect x="${cx + R * 1.1 + j * 9}" y="${cy - R - 8}" width="7" height="7" rx="1.5" fill="${BITC[b]}" opacity="${dim ? 0.3 : 1}"/>`; });
+    }
+    const lab = z >= 200 ? ['catalog from G', 'z = 7 bit set', 'S<tspan dy="4" font-size="12">z7</tspan><tspan dy="-4"> from the bands</tspan>'][k] : ['catalog', 'z = 7 bit', 'S<tspan dy="4" font-size="12">z7</tspan>'][k];
+    s += `<text x="${ox + 8}" y="${oy + z - 8}" style="fill:var(--mute);stroke:var(--fil)">${lab}</text>`;
+  }
+  retro.innerHTML = s;
+};
+const roRetro = new ResizeObserver(drawRetro);
+roRetro.observe(retro);
+
+
+for (const td of document.querySelectorAll('td.dlt')) {
+  const v = parseFloat(td.dataset.v), q = Math.min(1, Math.abs(v) / (v >= 0 ? 0.36 : 0.64)) ** 0.75;
+  if (!isFinite(v)) { td.style.color = 'var(--mute)'; td.style.fontWeight = '400'; continue; }
+  td.style.background = `color-mix(in oklab, var(${v >= 0 ? '--div-pos' : '--div-neg'}) ${Math.round(100 * q)}%, var(--div-mid))`;
+  td.style.color = q > 0.6 ? '#fff' : 'var(--ink)';
+}
+}
+</script>
+</body>
+</html>
