@@ -123,6 +123,7 @@ MATCH_BAND = "f444w"
 PRESMOOTHED = ("max_matched", "nircam_opt", "chi_smooth", "chi_pos", "union")
 ORIG = ("chi_mean", "max_matched", "nircam_opt", "lw_stack")   # the images that choose the empty positions (v01-v12)
 CHI_SMOOTH = os.environ.get("MM_CHI_SMOOTH", "0") == "1"      # add the chi-means smoothed before combining (v13)
+CHI_POS_REL = os.environ.get("MM_CHI_POS_REL", "0") == "1"   # v17: aperpy main's positive-only chi-mean (unsmoothed)
 CHISIG = []                                                   # smoothed S/N noise per band, measured on the data (main)
 UNION = os.environ.get("MM_UNION", "0") == "1"                # add the union of single bands (v13)
 UN = {}                                                       # its template rows, K_eff and sigma_k (main)
@@ -320,17 +321,28 @@ def calibrate_false_fraction(img, neg, meth, target: float, k_eff: float, lo: fl
     return hi
 
 
-def chi_mean(scis, rmss):
+def chi_mean(scis, rmss, positive=False):
+    """The release chi-mean (aperpy scaled_chi_mean): each band's unsmoothed S/N squared, summed, sqrt, standardized
+    with the noise moments for the number of covered bands; SEP smooths afterwards. positive: each band's S/N clipped
+    at 0 before squaring (aperpy main ff13c26, positive_only=True; binomial chi moments)."""
     chi2 = np.zeros(scis[0].shape, np.float32)
     n = np.zeros(scis[0].shape, np.int16)
     for s, r in zip(scis, rmss):
         ok = np.isfinite(r)
-        chi2 += np.where(ok, (s / np.where(ok, r, 1)) ** 2, 0).astype(np.float32)
+        z = np.where(ok, s / np.where(ok, r, 1), 0)
+        if positive:
+            z = np.maximum(z, 0)
+        chi2 += (z * z).astype(np.float32)
         n += ok
-    mu = np.zeros_like(chi2)
+    mu, sd = np.zeros_like(chi2), np.ones_like(chi2)
     for k in np.unique(n[n > 0]):
-        mu[n == k] = chidist.stats(df=int(k), moments="m")
-    out = np.where(n > 0, (np.sqrt(chi2) - mu) / np.sqrt(np.where(n > 0, n - mu ** 2, 1)), 0)
+        if positive:
+            m1, m2 = chi_moments(int(k), True)
+            mu[n == k], sd[n == k] = m1, np.sqrt(m2 - m1 ** 2)
+        else:
+            m1 = chidist.stats(df=int(k), moments="m")
+            mu[n == k], sd[n == k] = m1, np.sqrt(k - m1 ** 2)
+    out = np.where(n > 0, (np.sqrt(chi2) - mu) / sd, 0)
     return out.astype(np.float32)
 
 
@@ -485,6 +497,8 @@ def main() -> None:
         if CHI_SMOOTH:
             snr = smoothed_snr(sc, rr, CHISIG)
             out.update(chi_smooth=chi_mean_smoothed(snr), chi_pos=chi_mean_smoothed(snr, positive=True))
+        if CHI_POS_REL:
+            out["chi_pos_release"] = chi_mean(sc, rr, positive=True)
         if UNION:
             out["union"] = max_matched_arrays(scm, rrm, UN["W"], KERNEL, DET["thresh"], UN["k_eff"], UN["sigmas"], MM["sigma_ref"])[0]
         return out
@@ -712,6 +726,7 @@ def main() -> None:
         for meth, lab, col, ls in (("nircam_opt", "NIRCam opt stack (prop)", "#257de0", "-"), ("max_matched", "Max-matched EL (prop)", "#00b894", "-"),
                                    ("chi_mean", "Chi-mean (cur)", "#ec4647", "--"), ("lw_stack", "LW stack (cur)", "#f2a600", "--"),
                                    ("chi_smooth", "Chi-mean smoothed first", "#8e44ad", ":"), ("chi_pos", "Positive chi-mean, smoothed", "#7f8c8d", ":"),
+                                   ("chi_pos_release", "Positive chi-mean (aperpy main)", "#e67e22", "--"),
                                    ("union", "Union of single bands", "#555555", "-."), ("oracle", "Best possible (own-SED stack)", "#000000", "-")):
             if meth not in r["completeness"]:
                 continue

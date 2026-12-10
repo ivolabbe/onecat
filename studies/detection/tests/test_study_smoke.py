@@ -79,15 +79,15 @@ def test_noise_kernel_recovers_the_pixel_correlation(mi):
     assert np.corrcoef(w[:, 1:].ravel(), w[:, :-1].ravel())[0, 1] == pytest.approx(2 / 3, abs=0.03)
 
 
-@pytest.mark.parametrize("which", ["release", "smoothed", "positive"])
+@pytest.mark.parametrize("which", ["release", "release_positive", "smoothed", "positive"])
 def test_chi_means_are_unit_normal_in_noise(mi, which):
     """All three chi-means are rescaled to zero mean and unit variance in pure noise (21 bands)."""
     rng = np.random.default_rng(3)
     n, shape = 21, (256, 256)
     rmss = [np.ones(shape, np.float32) for _ in range(n)]
     scis = [rng.normal(size=shape).astype(np.float32) for _ in range(n)]
-    if which == "release":
-        img = mi.chi_mean(scis, rmss)
+    if which.startswith("release"):
+        img = mi.chi_mean(scis, rmss, positive=which == "release_positive")
     else:
         sig = [1.0] * n
         snr = mi.smoothed_snr(scis, rmss, sig)
