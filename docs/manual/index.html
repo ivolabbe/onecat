@@ -143,10 +143,10 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
 <table class="stack">
 <thead><tr><th>Package</th><th>Owns</th><th>Where</th></tr></thead>
 <tbody>
-<tr><td>onecat</td><td>SED bank, matched stacks, G, threshold, SEP, segmentation and bit maps, one-aperture catalog, purity, injection (render, positions, completeness)</td><td><code>~/code/onecat</code>, local, no commits yet</td></tr>
+<tr><td>onecat</td><td>SED bank, matched stacks, G, threshold, SEP, segmentation and bit maps, one-aperture catalog, purity, injection (render, positions, completeness), catalog quality tests</td><td><a href="https://github.com/ivolabbe/onecat">github.com/ivolabbe/onecat</a> (public, main)</td></tr>
 <tr><td>studies/detection</td><td>The detection study (v11–v15): injection runs, stamps, catalog quality, analytic tables. Its maps come from onecat; the release chi-mean and LW stack are kept as comparisons</td><td><code>onecat/studies/detection</code></td></tr>
 <tr><td>aperpy</td><td>Image preparation, photometry, totals, release catalog. Method <code>onecat</code> reads onecat's files</td><td>ivolabbe/aperpy, branch <code>feat/onecat-detection</code> (local commit 3957385, from upstream 9686bb6)</td></tr>
-<tr><td>ABC-Kron</td><td>Kron total-flux corrections; imports <code>onecat.inject</code></td><td>ivolabbe/abckron, branch <code>onecat-injection</code> (local commit 5f6df0a, from 0.6.1)</td></tr>
+<tr><td>ABC-Kron</td><td>Kron total-flux corrections; imports <code>onecat.inject</code></td><td>ivolabbe/abckron, branch <code>onecat-injection</code> (local commits, from 0.6.1)</td></tr>
 </tbody></table>
 </div>
 <div>
@@ -200,6 +200,10 @@ opt = [oc.Template("nircam_opt", oc.nircam_1_5um_weights(bands.names))]
 stacks = {"max_matched": run.det,
           "nircam_opt": oc.DetectionImage.build(bands, opt)}
 tab = oc.completeness(bands, stacks, psf, sed, mags, positions)</pre>
+<p>Quality tests near the limit (stack S/N, sign test, strongest band; the faintest 100 as stamp sheets with SEDs; other catalogs compared at equal count):</p>
+<pre>from onecat.qa import qa_report
+qa_report(bands, run.det.g, run.segmap, run.catalog, "qa/", run.det.noise,
+          others={"release chi-mean": (release_cat, "peak")})</pre>
 <p class="fine">Each stack keeps its own threshold; set it from the negated data with <code>oc.purity_threshold</code>. SEP's settings come from the aperpy config's DETECTION_PARAMS; onecat replaces only the threshold. For science samples, the plan is to ship the completeness tables for every SED in the bank, plus <code>completeness()</code> for any other SED.</p>
 </div>
 </div>
@@ -212,7 +216,7 @@ tab = oc.completeness(bands, stacks, psf, sed, mags, positions)</pre>
 <table class="stack">
 <thead><tr><th>Suite</th><th>Checks</th><th>Result</th></tr></thead>
 <tbody>
-<tr><td>onecat <code>tests/</code></td><td>Templates, stacks, G, purity, SEP, catalog files, aperture flux, completeness over two stacks, aperpy adapter and CLI</td><td>58 passed</td></tr>
+<tr><td>onecat <code>tests/</code></td><td>Templates, stacks, G, purity, SEP, catalog files, aperture flux, completeness over two stacks, quality statistics and stamps, aperpy adapter and CLI</td><td>61 passed</td></tr>
 <tr><td>onecat <code>studies/detection/tests</code></td><td>Scripts compile; chi-means unit-normal in noise; colored noise; study bank rule; onecat and aperpy's max-matched code give the same G, σ_k and K_eff</td><td>26 passed</td></tr>
 <tr><td>ABC-Kron</td><td>Full suite plus the onecat link: same objects, positions, blocks and split as 0.6.1</td><td>112 passed, 103 skipped (need survey data)</td></tr>
 </tbody></table>
@@ -224,7 +228,6 @@ cd ~/code/abckron-onecat &amp;&amp; pytest           # with onecat installed</pr
 <ul>
 <li>The aperpy hook has not run end to end on survey data: it compiles, and onecat's tests check the files it reads.</li>
 <li>The study scripts now build their maps with onecat. On a mock they match aperpy's max-matched code (G within 2×10<sup>−4</sup>, σ_k and K_eff to 10<sup>−6</sup>, noise factors to 0.2%); a rerun of v15 on its saved positions on OzStar is the full check.</li>
-<li>onecat has no remote yet, so ABC-Kron's new dependency on <code>onecat</code> installs only from a local checkout.</li>
 </ul>
 </div>
 </div>
