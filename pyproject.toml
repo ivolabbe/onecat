@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "onecat"
 version = "0.1.0.dev0"
 description = "One catalog to rule them all: SED-matched multi-band detection with measured purity and completeness"
+license = { text = "MIT" }
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
