@@ -5,7 +5,7 @@
 # aperpy's config_example.py.
 import glob
 import os
-from typing import OrderedDict
+from collections import OrderedDict
 
 import astropy.units as u
 import numpy as np
@@ -20,8 +20,8 @@ OVERWRITE = False
 
 ### GENERAL
 KERNELS = {'f444w': 'regularization'}
-DETECTION_PARAMS = dict(thresh=1.2, minarea=3, kernelfwhm=3.5, deblend_nthresh=64, deblend_cont=1e-5,
-                        clean_param=1.0, clean=False)       # MINERVA release; onecat sets its own threshold
+DETECTION_PARAMS = {'thresh': 1.2, 'minarea': 3, 'kernelfwhm': 3.5, 'deblend_nthresh': 64, 'deblend_cont': 1e-5,
+                    'clean_param': 1.0, 'clean': False}     # MINERVA release; onecat sets its own threshold
 PHOT_APER = [0.2, 0.32, 0.48, 0.7, 1.0, 1.4]               # ABC-Kron's apertures (it needs their point-source floors)
 PHOT_AUTOPARAMS = 2.5, 1.0
 PHOT_FLUXRADIUS = 0.5, 0.6
@@ -67,7 +67,7 @@ TRANSLATE_FNAME = None
 ### MEDIAN FILTERING, BACKGROUNDS (not used: the mock has no background)
 IS_CLUSTER = False
 FILTER_SIZE, MED_CENTERS, MED_SIZE, BLOCK_SIZE = 5, SkyCoord(34.4 * u.deg, -5.2 * u.deg), 1.3 * u.arcmin, 4
-BACKPARAMS = dict(bw=128, bh=128, fw=3, fh=3, maskthresh=1, fthresh=0.)
+BACKPARAMS = {'bw': 128, 'bh': 128, 'fw': 3, 'fh': 3, 'maskthresh': 1, 'fthresh': 0.}
 BACKTYPE = 'var'
 
 ### FILTERS
