@@ -1,4 +1,4 @@
-"""Injection: rendering (ABC-Kron's pixel-integrated renderer), placement (positions, sky blocks, train/test split) and
+"""Injection: rendering (pixel-integrated Sersic profiles convolved with the PSF; moved here from ABC-Kron 0.6.1), placement (positions, sky blocks, train/test split) and
 completeness by injection through the full detection chain."""
 from onecat.inject.completeness import InjectConfig, completeness, logistic_fit
 from onecat.inject.design import block_ids, empty_positions, n_block_columns, train_test_split, uniform_positions

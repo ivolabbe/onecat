@@ -7,7 +7,7 @@ detection's det_flag gives the completeness of a sample selected on one template
 Several stacks (named DetectionImages: max-matched, a single matched stack, the union of single bands, the stack of
 the injected SED) are tested on the same injected pixels.
 
-Sources are rendered with ABC-Kron's pixel-integrated renderer (onecat.inject.render); positions come from
+Sources are rendered with onecat.inject.render (pixel-integrated Sersic convolved with the PSF); positions come from
 onecat.inject.design.
 """
 from __future__ import annotations

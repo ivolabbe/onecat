@@ -4,10 +4,13 @@
 
 One detection image, one segmentation map, one catalog. onecat builds a multi-band detection image that is a matched
 filter for every SED in a bank of templates at once (max-matched), records which templates detect each source, and
-measures the purity of the detections on the negated data and their completeness by injection. Segmentation and
-deblending stay with SEP, in aperpy or your own pipeline.
+measures the purity of the detections on the negated data and their completeness by injection. It runs SEP once on
+the detection image and writes the segmentation map, the per-SED bit map and a simple one-aperture catalog; the full
+photometry and total fluxes stay in aperpy and ABC-Kron, which read onecat's products.
 
-Phase 1 covers detection only; photometry and total fluxes stay in aperpy and ABC-Kron.
+![One catalog, samples selected after the fact by their SED bits, and one simulation per sample](docs/img/select_after_the_fact.png)
+
+Manual with the data flow of onecat, aperpy and ABC-Kron: [docs/manual/index.html](docs/manual/index.html).
 
 ## Install
 

@@ -13,7 +13,7 @@
    PICTURE: one block diagram of onecat between aperpy's images and aperpy's photometry, ABC-Kron beside it.
    COLOUR and TYPE: steel panels, black ink, white ground, alarm red for the one new boundary; Inter Tight + Inter.
    LAYOUT: title, diagram full width, then short sections with tables and commands. */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16191c);--ink:light-dark(#0d0f10,#eef1f3);--panel:light-dark(#d5dbe0,#262c31);--line:light-dark(#9aa4ad,#4a535b);--muted:light-dark(#4b5560,#a9b3bc);--red:light-dark(#d81f14,#ff5a4e)}
+:root{color-scheme:light dark;--one:light-dark(#257de0,#4a9af0);--acc:light-dark(#d1135f,#ff4f8e);--fil:light-dark(#eef2f5,#1f2428);--rule:light-dark(#c3ccd4,#3a434b);--mute:light-dark(#4b5560,#a9b3bc);--bg:light-dark(#ffffff,#16191c);--ink:light-dark(#0d0f10,#eef1f3);--panel:light-dark(#d5dbe0,#262c31);--line:light-dark(#9aa4ad,#4a535b);--muted:light-dark(#4b5560,#a9b3bc);--red:light-dark(#d81f14,#ff5a4e)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
@@ -36,6 +36,12 @@ figcaption{font-size:14px;color:var(--muted);margin-top:8px;max-width:90ch}
 .al{font:500 11.5px Inter,sans-serif;fill:currentColor;opacity:.85}
 .ar{stroke:currentColor;stroke-width:1.4;fill:none}
 .red{fill:var(--red)}
+.panel{border:1px solid var(--rule);border-radius:6px;padding:16px;margin-top:14px}
+.fig{position:relative}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+#retro svg text{font:14px Inter,system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.quad{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.cap{font-size:14px;color:var(--muted);margin:10px 0 0;max-width:none}
+@media(max-width:700px){.quad{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#retro{min-height:420px!important}}
 .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:28px 48px}
 table{border-collapse:collapse;width:100%;font-size:14.5px}
 th,td{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--line);vertical-align:top}
@@ -46,7 +52,7 @@ pre{background:var(--panel);padding:12px 14px;border-radius:6px;margin:0 0 12px}
 ul{margin:0 0 12px;padding-left:20px}li{margin:3px 0;max-width:72ch}
 .fine{font-size:13px;color:var(--muted)}
 pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
-@media(max-width:600px){figure .scroll svg{min-width:720px}}
+@media(max-width:600px){figure .scroll svg{min-width:760px}}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
 <body>
@@ -56,84 +62,111 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
 <p class="lede">onecat makes the detection: SED-weighted stacks, the maximum over them, the threshold, the segmentation map and template bit map, a simple catalog, and the injection tests of every stack. aperpy measures the photometry on onecat's segmentation. ABC-Kron corrects the totals and takes its injections from onecat.</p>
 
 <figure>
-<div class="scroll"><svg viewBox="0 0 960 560" role="img" aria-label="Data flow: PSF-matched bands from aperpy go into onecat, which builds SED-matched stacks, takes their maximum, sets the threshold from the negated data, runs SEP once and writes the segmentation map, objects and catalog that aperpy reads for photometry; onecat.inject rebuilds every stack around injected sources for completeness, and ABC-Kron imports onecat.inject.">
+<div class="scroll"><svg viewBox="0 0 960 790" role="img" aria-label="onecat data flow. Catalog steps 1 to 7 from the PSF-matched bands and weight maps: matched stack per SED, smoothing, maximum over SEDs with the bit map, threshold from the negated data, one SEP run on G, det_flag per source, products. onecat.inject chooses positions, renders and injects fakes, repeats steps 1 to 6 for each of four stacks and gives completeness per stack and per SED bit; onecat.qa checks the products. aperpy measures photometry on onecat's segmentation, ABC-Kron corrects totals and imports onecat.inject, and both feed the release catalog.">
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
-<!-- input -->
-<rect class="bx" x="10" y="196" width="160" height="76" rx="6"/>
-<text class="t" x="90" y="222" text-anchor="middle">PSF-matched bands</text>
-<text class="s" x="90" y="240" text-anchor="middle">science + weight</text>
-<text class="s" x="90" y="257" text-anchor="middle">aperpy convolve_images</text>
-<!-- onecat frame -->
-<rect class="frame" x="200" y="14" width="510" height="532" rx="10"/>
-<text class="h" x="218" y="40">onecat</text>
-<text class="s" x="282" y="40">detection, threshold, segmentation, catalog</text>
-<rect class="bx" x="220" y="62" width="210" height="58" rx="6"/>
-<text class="t" x="325" y="86" text-anchor="middle">SED bank</text>
-<text class="s" x="325" y="104" text-anchor="middle">4 SEDs + 17 lines (UDS)</text>
-<rect class="bx" x="480" y="62" width="210" height="58" rx="6"/>
-<text class="t" x="585" y="86" text-anchor="middle">Matched stack D_k</text>
-<text class="s" x="585" y="104" text-anchor="middle">one per SED</text>
-<rect class="bx" x="480" y="146" width="210" height="58" rx="6"/>
-<text class="t" x="585" y="170" text-anchor="middle">Smooth, ÷ σ_k, max over k</text>
-<text class="s" x="585" y="188" text-anchor="middle">G, winning SED, bit map</text>
-<rect class="box-new" x="220" y="146" width="210" height="58" rx="6"/>
-<text class="t" x="325" y="166" text-anchor="middle">Threshold</text>
-<text class="s" x="325" y="182" text-anchor="middle">negated data: ≤ 10% false</text>
-<text class="s" x="325" y="197" text-anchor="middle">in faintest ×2 (0.75 mag) bin</text>
-<rect class="bx" x="220" y="230" width="210" height="58" rx="6"/>
-<text class="t" x="325" y="254" text-anchor="middle">SEP once</text>
-<text class="s" x="325" y="272" text-anchor="middle">aperpy's DETECTION_PARAMS</text>
-<rect class="bx" x="480" y="230" width="210" height="58" rx="6"/>
-<text class="t" x="585" y="254" text-anchor="middle">Products</text>
-<text class="s" x="585" y="272" text-anchor="middle">segmap, objects, catalog</text>
-<path class="ar" d="M430,91 H476" marker-end="url(#a)"/>
-<text class="al" x="453" y="84" text-anchor="middle">weights</text>
-<path class="ar" d="M585,120 V142" marker-end="url(#a)"/>
-<path class="ar" d="M480,175 H434" marker-end="url(#a)"/>
-<text class="al" x="457" y="168" text-anchor="middle">G</text>
-<path class="ar" d="M325,204 V226" marker-end="url(#a)"/>
-<path class="ar" d="M430,259 H476" marker-end="url(#a)"/>
-<!-- inject lane -->
-<rect class="lane" x="214" y="318" width="476" height="214" rx="8"/>
-<text class="t" x="230" y="342">onecat.inject</text>
-<rect class="bx" x="230" y="358" width="200" height="58" rx="6"/>
-<text class="t" x="330" y="382" text-anchor="middle">Render sources</text>
-<text class="s" x="330" y="400" text-anchor="middle">ABC-Kron's renderer</text>
-<rect class="bx" x="230" y="448" width="200" height="58" rx="6"/>
-<text class="t" x="330" y="472" text-anchor="middle">Positions</text>
-<text class="s" x="330" y="490" text-anchor="middle">sky blocks, train/test</text>
-<rect class="bx" x="480" y="402" width="200" height="66" rx="6"/>
-<text class="t" x="580" y="426" text-anchor="middle">Completeness</text>
-<text class="s" x="580" y="444" text-anchor="middle">every stack,</text>
-<text class="s" x="580" y="459" text-anchor="middle">same injected pixels</text>
-<path class="ar" d="M430,387 H455 V420 H476" marker-end="url(#a)"/>
-<path class="ar" d="M430,477 H455 V450 H476" marker-end="url(#a)"/>
-<path class="ar" d="M325,288 V314" marker-end="url(#a)"/>
-<text class="al" x="335" y="306">same detection, rebuilt around each injection</text>
-<!-- input arrows -->
-<path class="ar" d="M170,234 H190 V91 H216" marker-end="url(#a)"/>
-<text class="al" x="186" y="150" text-anchor="end">strips</text>
-<!-- right column -->
-<rect class="bx" x="750" y="52" width="200" height="58" rx="6"/>
-<text class="t" x="850" y="76" text-anchor="middle">Release catalog</text>
-<text class="s" x="850" y="94" text-anchor="middle">totals, photo-z</text>
-<rect class="bx" x="750" y="210" width="200" height="76" rx="6"/>
-<text class="t" x="850" y="234" text-anchor="middle">aperpy</text>
-<text class="s" x="850" y="252" text-anchor="middle">photometry only:</text>
-<text class="s" x="850" y="268" text-anchor="middle">apertures, Kron, isophotal</text>
-<rect class="bx" x="750" y="402" width="200" height="76" rx="6"/>
-<text class="t" x="850" y="426" text-anchor="middle">ABC-Kron</text>
-<text class="s" x="850" y="444" text-anchor="middle">Kron total corrections;</text>
-<text class="s" x="850" y="460" text-anchor="middle">imports onecat.inject</text>
-<path class="ar" d="M690,259 H746" marker-end="url(#a)"/>
-<text class="al" x="718" y="252" text-anchor="middle">files</text>
-<path class="ar" d="M850,210 V114" marker-end="url(#a)"/>
-<path class="ar" d="M850,402 V290" marker-end="url(#a)"/>
-<text class="al" x="858" y="350">totals</text>
-<path class="ar" d="M750,435 H684" marker-end="url(#a)"/>
+<rect class="bx" x="220" y="8" width="250" height="48" rx="6"/>
+<text class="t" x="345" y="28" text-anchor="middle">PSF-matched bands + weight maps</text>
+<text class="s" x="345" y="45" text-anchor="middle">aperpy convolve_images</text>
+<path class="ar" d="M345,56 V96" marker-end="url(#a)"/>
+<rect class="frame" x="200" y="66" width="570" height="590" rx="10"/>
+<text class="h" x="500" y="90">onecat</text>
+<text class="s" x="564" y="90">one catalog to rule them all</text>
+<rect class="bx" x="220" y="100" width="250" height="52" rx="6"/>
+<text class="t" x="345" y="121" text-anchor="middle">1  Matched stack per SED</text>
+<text class="s" x="345" y="139" text-anchor="middle">D_k; band weights from 1/wht</text>
+<rect class="bx" x="220" y="178" width="250" height="52" rx="6"/>
+<text class="t" x="345" y="199" text-anchor="middle">2  Smooth</text>
+<text class="s" x="345" y="217" text-anchor="middle">S_k = (K ∗ D_k) / ‖K‖₂</text>
+<rect class="bx" x="220" y="256" width="250" height="52" rx="6"/>
+<text class="t" x="345" y="277" text-anchor="middle">3  Max over SEDs</text>
+<text class="s" x="345" y="295" text-anchor="middle">G, winning SED; bit k where S_k ≥ t′</text>
+<rect class="box-new" x="220" y="334" width="250" height="60" rx="6"/>
+<text class="t" x="345" y="354" text-anchor="middle">4  Threshold</text>
+<text class="s" x="345" y="371" text-anchor="middle">negated bands through steps 1–3:</text>
+<text class="s" x="345" y="386" text-anchor="middle">≤ 10% false in the faintest ×2</text>
+<rect class="bx" x="220" y="420" width="250" height="52" rx="6"/>
+<text class="t" x="345" y="441" text-anchor="middle">5  SEP once on G</text>
+<text class="s" x="345" y="459" text-anchor="middle">aperpy's DETECTION_PARAMS</text>
+<rect class="bx" x="220" y="498" width="250" height="52" rx="6"/>
+<text class="t" x="345" y="519" text-anchor="middle">6  det_flag per source</text>
+<text class="s" x="345" y="537" text-anchor="middle">bit k if ≥ 3 segment pixels carry it</text>
+<rect class="bx" x="220" y="576" width="250" height="60" rx="6"/>
+<text class="t" x="345" y="596" text-anchor="middle">7  Products</text>
+<text class="s" x="345" y="613" text-anchor="middle">G, _template, _flags,</text>
+<text class="s" x="345" y="628" text-anchor="middle">_segmap, _objects, _cat</text>
+<path class="ar" d="M345,152 V174" marker-end="url(#a)"/>
+<path class="ar" d="M345,230 V252" marker-end="url(#a)"/>
+<path class="ar" d="M345,308 V330" marker-end="url(#a)"/>
+<path class="ar" d="M345,394 V416" marker-end="url(#a)"/>
+<path class="ar" d="M345,472 V494" marker-end="url(#a)"/>
+<path class="ar" d="M345,550 V572" marker-end="url(#a)"/>
+<rect class="lane" x="500" y="104" width="256" height="448" rx="8"/>
+<text class="t" x="514" y="126">onecat.inject: completeness</text>
+<rect class="bx" x="516" y="140" width="224" height="48" rx="6"/>
+<text class="t" x="628" y="160" text-anchor="middle">a  Positions</text>
+<text class="s" x="628" y="177" text-anchor="middle">uniform; sky blocks, train/test</text>
+<rect class="bx" x="516" y="206" width="224" height="48" rx="6"/>
+<text class="t" x="628" y="226" text-anchor="middle">b  Render fakes</text>
+<text class="s" x="628" y="243" text-anchor="middle">Sérsic × PSF, pixel-integrated</text>
+<rect class="bx" x="516" y="272" width="224" height="48" rx="6"/>
+<text class="t" x="628" y="292" text-anchor="middle">c  Inject</text>
+<text class="s" x="628" y="309" text-anchor="middle">into the bands, 320 px window</text>
+<rect class="bx" x="528" y="338" width="212" height="88" rx="6"/>
+<rect class="bx" x="522" y="344" width="212" height="88" rx="6"/>
+<rect class="bx" x="516" y="350" width="212" height="88" rx="6"/>
+<text class="t" x="622" y="369" text-anchor="middle">d  Each stack: steps 1–6</text>
+<text class="s" x="622" y="386" text-anchor="middle">max-matched, NIRCam opt,</text>
+<text class="s" x="622" y="401" text-anchor="middle">union of bands, oracle;</text>
+<text class="s" x="622" y="416" text-anchor="middle">match ≤ 2.5 px, keep det_flag</text>
+<rect class="bx" x="516" y="464" width="224" height="72" rx="6"/>
+<text class="t" x="628" y="484" text-anchor="middle">e  Completeness</text>
+<text class="s" x="628" y="501" text-anchor="middle">C_s(m): recovered, per stack</text>
+<text class="s" x="628" y="516" text-anchor="middle">C_k(m): recovered with bit k,</text>
+<text class="s" x="628" y="530" text-anchor="middle">the sample cut on SED k</text>
+<path class="ar" d="M628,188 V202" marker-end="url(#a)"/>
+<path class="ar" d="M628,254 V268" marker-end="url(#a)"/>
+<path class="ar" d="M622,320 V346" marker-end="url(#a)"/>
+<path class="ar" d="M622,438 V460" marker-end="url(#a)"/>
+<path class="ar" d="M470,380 H512" marker-end="url(#a)"/>
+<text class="al" x="485" y="372" text-anchor="middle">same</text>
+<rect class="bx" x="516" y="572" width="224" height="64" rx="6"/>
+<text class="t" x="628" y="592" text-anchor="middle">onecat.qa</text>
+<text class="s" x="628" y="609" text-anchor="middle">stamps of the faintest 100,</text>
+<text class="s" x="628" y="624" text-anchor="middle">catalog statistics, equal counts</text>
+<path class="ar" d="M470,606 H512" marker-end="url(#a)"/>
+<rect class="bx" x="220" y="676" width="250" height="68" rx="6"/>
+<text class="t" x="345" y="697" text-anchor="middle">aperpy: photometry only</text>
+<text class="s" x="345" y="714" text-anchor="middle">on _segmap and _objects,</text>
+<text class="s" x="345" y="729" text-anchor="middle">det_* columns from _cat</text>
+<rect class="bx" x="516" y="676" width="224" height="68" rx="6"/>
+<text class="t" x="628" y="701" text-anchor="middle">Release catalog</text>
+<text class="s" x="628" y="719" text-anchor="middle">fluxes, totals, photo-z</text>
+<rect class="bx" x="790" y="350" width="160" height="88" rx="6"/>
+<text class="t" x="870" y="374" text-anchor="middle">ABC-Kron</text>
+<text class="s" x="870" y="392" text-anchor="middle">Kron total</text>
+<text class="s" x="870" y="407" text-anchor="middle">corrections; imports</text>
+<text class="s" x="870" y="422" text-anchor="middle">onecat.inject</text>
+<path class="ar" d="M345,636 V672" marker-end="url(#a)"/>
+<text class="al" x="355" y="668">files</text>
+<path class="ar" d="M470,710 H512" marker-end="url(#a)"/>
+<path class="ar" d="M790,394 H744" marker-end="url(#a)"/>
+<path class="ar" d="M870,438 V764 H345 V748" marker-end="url(#a)"/>
+<text class="al" x="600" y="778" text-anchor="middle">total-flux corrections</text>
 </svg></div>
-<figcaption>Data flow. The red frame is onecat: it owns detection, the threshold, SEP and the injection tests. aperpy keeps the image preparation upstream and all photometry downstream, and reads onecat's segmentation map and objects instead of detecting again. Every stack in the study (max-matched, NIRCam opt stack, union of single bands, the stack of the injected SED) is a template bank run through the same detection code.</figcaption>
+<figcaption>Data flow. The red frame is onecat. Steps 1–7 make the catalog: noise comes from the weight maps (no noise is measured on the data), so every S<sub>k</sub> has unit noise and the SEDs compete fairly in the maximum. Within one catalog the SEDs share one SEP run on G: bit k marks pixels where S<sub>k</sub> alone reaches t′ (the catalog threshold for one SED), and det_flag has bit k when at least 3 pixels of the source's segment carry it. Separate SEP runs are made on the negated data (step 4) and on every stack of the completeness test (step d), each at its own threshold. aperpy reads onecat's segmentation map and objects instead of detecting again.</figcaption>
 </figure>
+</section>
+
+<section class="band">
+<h2>One bit per SED, one simulation per sample</h2>
+<p><code>det_template</code> is the SED that wins at the source's peak. <code>det_flag</code> has bit k set when at least 3 pixels (minarea) of the source's segment reach t′ in S<sub>k</sub>. A sample is a cut on the bits, and its completeness is one injection run that requires the same bit.</p>
+<div class="panel">
+<div class="fig" id="retro" style="min-height:250px"><svg role="img" aria-label="Four panels: one catalog with SED bits, the selected z = 7 sample, its detection map S_z7 rebuilt from the bands, and its completeness from injections"></svg></div>
+<div class="quad"><p class="cap"><b>1. One catalog.</b> SEP on G; each source carries a bit per SED it passes in (blue: z&nbsp;=&nbsp;7 stack, gray: flat f<sub>ν</sub>, pink: a line, amber: a shape).</p>
+<p class="cap"><b>2. Select after the fact.</b> The sample "z&nbsp;=&nbsp;7 bit set": every source detected in the z&nbsp;=&nbsp;7 stack, alone or with other SEDs.</p>
+<p class="cap"><b>3. Its own detection map.</b> S<sub>z7</sub>, the z&nbsp;=&nbsp;7 stack, rebuilt from the bands (linear); the bit means at least minarea pixels above t′ (yellow).</p>
+<p class="cap"><b>4. One simulation.</b> Inject z&nbsp;=&nbsp;7 fakes, rebuild G around each, run SEP, require the z&nbsp;=&nbsp;7 bit: the sample's completeness.</p></div>
+</div>
 </section>
 
 <section class="band">
@@ -233,5 +266,56 @@ cd ~/code/abckron-onecat &amp;&amp; pytest           # with onecat installed</pr
 </div>
 <p class="fine">Status as of 2026-12-11.</p>
 </section>
+<script>{
+const retro = document.querySelector('#retro svg');
+const SRC = [[0.22, 0.26, 0.07, 'zf'], [0.56, 0.2, 0.045, 'l'], [0.76, 0.46, 0.08, 'zfs'], [0.32, 0.6, 0.04, 'z'],
+  [0.6, 0.72, 0.055, 'lz'], [0.86, 0.82, 0.035, 'l'], [0.14, 0.84, 0.05, 'f']];
+const BITC = {z: 'var(--one)', f: 'var(--mute)', l: 'var(--acc)', s: '#e0a100'};
+const drawRetro = () => {
+  const W = retro.clientWidth, H = retro.clientHeight;
+  if (!W || !H) return;
+  const four = W >= 700, cols = four ? 4 : 2, rows = four ? 1 : 2, gap = 16;
+  const z = Math.min((W - gap * (cols - 1)) / cols, (H - gap * (rows - 1)) / rows);
+  let s = `<defs><radialGradient id="src"><stop offset="0" stop-color="var(--ink)" stop-opacity="0.85"/><stop offset="1" stop-color="var(--ink)" stop-opacity="0"/></radialGradient>
+    <radialGradient id="srcz"><stop offset="0" stop-color="var(--one)" stop-opacity="0.95"/><stop offset="1" stop-color="var(--one)" stop-opacity="0"/></radialGradient></defs>`;
+  let seed = 7;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (let k = 0; k < 4; k++) {
+    const ox = (k % cols) * (z + gap) + (W - cols * z - (cols - 1) * gap) / 2, oy = Math.floor(k / cols) * (z + gap) + (H - rows * z - (rows - 1) * gap) / 2;
+    const P = (u, v) => [ox + u * z, oy + v * z];
+    s += `<rect x="${ox}" y="${oy}" width="${z}" height="${z}" rx="6" fill="var(--fil)" stroke="var(--rule)"/>`;
+    if (k === 3) {
+      const m = {l: 0.14, r: 0.06, t: 0.1, b: 0.16}, X = u => ox + (m.l + u * (1 - m.l - m.r)) * z, Y = v => oy + (m.t + (1 - v) * (1 - m.t - m.b)) * z;
+      let d = '';
+      for (let i = 0; i <= 60; i++) { const u = i / 60; d += (i ? 'L' : 'M') + X(u).toFixed(1) + ',' + Y(1 / (1 + Math.exp((u - 0.62) / 0.07))).toFixed(1); }
+      s += `<line x1="${X(0)}" x2="${X(1)}" y1="${Y(0.5)}" y2="${Y(0.5)}" stroke="var(--mute)" stroke-dasharray="3 3"/>`;
+      s += `<line x1="${X(0)}" x2="${X(1)}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--mute)"/><line x1="${X(0)}" x2="${X(0)}" y1="${Y(0)}" y2="${Y(1)}" stroke="var(--mute)"/>`;
+      s += `<path d="${d}" fill="none" stroke="var(--one)" stroke-width="2.5"/><circle cx="${X(0.62)}" cy="${Y(0.5)}" r="4" fill="var(--one)"/>`;
+      s += `<text x="${X(0.64) + 6}" y="${Y(0.5) - 8}" style="stroke:var(--fil)">50%</text>`;
+      s += `<text x="${X(0.5)}" y="${oy + z - 6}" text-anchor="middle" style="fill:var(--mute);stroke:var(--fil)">magnitude</text>`;
+      s += `<text x="${ox + 8}" y="${oy + 18}" style="fill:var(--mute);stroke:var(--fil)">completeness</text>`;
+      continue;
+    }
+    if (k === 2) { seed = 11; for (let i = 0; i < 160; i++) { const [a, b] = P(0.03 + 0.94 * rnd(), 0.03 + 0.94 * rnd()); s += `<circle cx="${a}" cy="${b}" r="${1 + 1.6 * rnd()}" fill="var(--mute)" opacity="${0.12 + 0.2 * rnd()}"/>`; } }
+    for (const [u, v, r, bits] of SRC) {
+      const [cx, cy] = P(u, v), R = r * z, hasZ = bits.includes('z');
+      if (k === 2) {
+        if (hasZ) s += `<circle cx="${cx}" cy="${cy}" r="${R * 1.6}" fill="url(#srcz)"/><circle cx="${cx}" cy="${cy}" r="${R * 1.05}" fill="none" stroke="#f5c400" stroke-width="2"/>`;
+        else if (bits.includes('f')) s += `<circle cx="${cx}" cy="${cy}" r="${R * 1.2}" fill="url(#srcz)" opacity="0.35"/>`;
+        continue;
+      }
+      const dim = k === 1 && !hasZ;
+      s += `<circle cx="${cx}" cy="${cy}" r="${R * 1.6}" fill="url(#src)" opacity="${dim ? 0.25 : 1}"/>`;
+      if (k === 1 && hasZ) s += `<circle cx="${cx}" cy="${cy}" r="${R * 1.25}" fill="none" stroke="var(--one)" stroke-width="2.2"/>`;
+      [...bits].forEach((b, j) => { s += `<rect x="${cx + R * 1.1 + j * 9}" y="${cy - R - 8}" width="7" height="7" rx="1.5" fill="${BITC[b]}" opacity="${dim ? 0.3 : 1}"/>`; });
+    }
+    const lab = z >= 200 ? ['catalog from G', 'z = 7 bit set', 'S<tspan dy="4" font-size="12">z7</tspan><tspan dy="-4"> from the bands</tspan>'][k] : ['catalog', 'z = 7 bit', 'S<tspan dy="4" font-size="12">z7</tspan>'][k];
+    s += `<text x="${ox + 8}" y="${oy + z - 8}" style="fill:var(--mute);stroke:var(--fil)">${lab}</text>`;
+  }
+  retro.innerHTML = s;
+};
+const roRetro = new ResizeObserver(drawRetro);
+roRetro.observe(retro);
+}</script>
 </body>
 </html>
