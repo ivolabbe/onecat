@@ -43,7 +43,8 @@ def smoothed_template(scis, rmss, row, kernel, sigma: float = 1.0) -> np.ndarray
 
 
 def template_noise(scis, rmss, weights, kernel, step: int = 3) -> np.ndarray:
-    """sigma_k: 3-sigma-clipped standard deviation of each smoothed template image, every step-th pixel."""
+    """sigma_k: 3-sigma-clipped standard deviation of each smoothed template image, every step-th pixel (aperpy's
+    definition, kept to reproduce v11-v15; onecat itself now takes sigma_k = ||K||_2 from the weight maps)."""
     return np.array([robust_sigma(smoothed_template(scis, rmss, w, kernel)[::step, ::step]) for w in np.atleast_2d(weights)])
 
 

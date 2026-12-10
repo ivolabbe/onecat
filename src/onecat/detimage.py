@@ -1,13 +1,15 @@
 """The max-matched detection image: G, the winning template and the flag map, built in strips.
 
-Pass 1 measures each band's noise factors (one band at a time, whole image). Pass 2 measures the smoothed noise sigma_k
-of every template and K_eff on a fixed global grid of pixels, so the result does not depend on the strip size.
-Pass 3 builds S_k for every template in strips of rows (each read with a margin of the kernel half-width, so the
+Noise comes from the weight maps (rms = 1/sqrt(wht)), never from the data: each D_k then has unit variance, so
+sigma_k = ||K||_2 for every template, and K_eff follows from the template correlations at the weight maps' inverse
+variances, sampled on a fixed global grid of pixels. (Noise measured on the data counts faint sources below the limit as
+noise, and more so for broad templates; on MINERVA-UDS that cost max-matched 0.37 mag on continuum sources.) The build
+then makes S_k for every template in strips of rows S_k for every template in strips of rows (each read with a margin of the kernel half-width, so the
 smoothing is exact), and keeps S_max, the winning template and the flag bits (bit k where S_k >= the single-template
 threshold).
 
-A negated build (negate=True) or a build on injected or simulated images (like=<data image>) reuses the noise
-factors, sigma_k, K_eff and thresholds of the data image: the same detection experiment with other science pixels.
+A negated build (negate=True) or a build on injected or simulated images (like=<data image>) reuses the
+sigma_k, K_eff and thresholds of the data image: the same detection experiment with other science pixels.
 """
 from __future__ import annotations
 
@@ -19,8 +21,15 @@ import numpy as np
 
 from onecat.bands import Bands
 from onecat.config import DetectConfig
-from onecat.noise import NoiseFactors, noise_factors, rescaled_rms
-from onecat.significance import effective_templates, flag_threshold, gaussian_kernel, gaussianize, robust_sigma, smooth
+from onecat.noise import NoiseFactors, rescaled_rms
+from onecat.significance import (
+    effective_templates_weights,
+    flag_threshold,
+    gaussian_kernel,
+    gaussianize,
+    kernel_norm,
+    smooth,
+)
 from onecat.stack import matched_stack
 from onecat.templates import Template
 
@@ -86,7 +95,7 @@ class DetectionImage:
             raise ValueError("like= must have the same bands and templates")
         kernel = gaussian_kernel(cfg.kernel_fwhm if like is None else like.kernel_fwhm)
         if like is None:
-            noise = [_band_noise(bands, i, cfg.n_regions) for i in range(len(bands.names))]
+            noise = [NoiseFactors(thresholds=np.array([]), factors=np.array([1.0])) for _ in bands.names]   # weight maps
             sigmas, k_eff = _sigmas_and_k_eff(bands, bank, noise, kernel, cfg)
             thresh_sigma = cfg.thresh_sigma
         else:
@@ -113,18 +122,6 @@ class DetectionImage:
         for out, inner, scis, rmss in strips(bands, self.noise, strip_rows, kernel, -1.0 if negate else 1.0):
             out_img[out] = smooth(matched_stack(scis, rmss, self.bank[k].weights), kernel)[inner] / self.sigmas[k]
         return out_img
-
-
-def _band_noise(bands: Bands, i: int, n_regions: int, min_pixels: int = 1000) -> NoiseFactors:
-    sci, wht = bands.read_band(i)
-    n_good = int(np.count_nonzero(wht > 0))
-    if n_good < min_pixels:
-        log.warning("%s: %d pixels with data, too few to measure the noise: factor 1 (the band adds nothing here)",
-                    bands.names[i], n_good)
-        return NoiseFactors(thresholds=np.array([]), factors=np.array([1.0]))
-    nf = noise_factors(sci, wht, n_regions)
-    log.info("%s: noise factors %s", bands.names[i], np.round(nf.factors, 3).tolist())
-    return nf
 
 
 def strips(bands: Bands, noise: Sequence[NoiseFactors], strip_rows: int, kernel: np.ndarray,
@@ -181,15 +178,18 @@ def smoothed_max(scis: Sequence[np.ndarray], rmss: Sequence[np.ndarray], weights
 
 def _sigmas_and_k_eff(bands: Bands, bank: Sequence[Template], noise: Sequence[NoiseFactors], kernel: np.ndarray,
                       cfg: DetectConfig) -> tuple[np.ndarray, float]:
-    """sigma_k of every template and K_eff, on a fixed global grid (every step-th row and column)."""
+    """sigma_k = ||K||_2 for every template (D_k has unit variance with the weight-map rms) and K_eff from the template
+    correlations at the weight maps' inverse variances, sampled on a fixed global grid (every step-th row and column)."""
     ny, nx = bands.shape
     step = max(3, int(np.sqrt(ny * nx / cfg.grid_pixels)))
-    samples: list[list[np.ndarray]] = [[] for _ in bank]
-    for out, inner, scis, rmss in strips(bands, noise, cfg.strip_rows, kernel, 1.0):
+    ivars = []
+    for out, inner, _, rmss in strips(bands, noise, cfg.strip_rows, kernel, 1.0):
         rows = np.arange(out.start, out.stop) % step == 0
-        for k, t in enumerate(bank):
-            samples[k].append(smooth(matched_stack(scis, rmss, t.weights), kernel)[inner][rows, ::step].ravel())
-    grid = np.array([np.concatenate(v) for v in samples])           # (K, grid pixels); -inf without data
-    sigmas = np.array([robust_sigma(v) for v in grid])
-    negated = np.max(np.where(np.isfinite(grid), -grid / sigmas[:, None], -np.inf), axis=0)
-    return sigmas, effective_templates(negated[np.isfinite(negated)])
+        iv = np.array([np.where(np.isfinite(r), 1.0 / np.where(np.isfinite(r), r, 1.0) ** 2, 0.0)[inner][rows, ::step].ravel()
+                       for r in rmss])
+        ivars.append(iv.T)
+    ivar = np.concatenate(ivars)
+    ivar = ivar[ivar.sum(axis=1) > 0]
+    pick = np.random.default_rng(0).choice(len(ivar), size=min(len(ivar), 4000), replace=False)
+    weights = np.array([t.weights for t in bank], float)
+    return np.full(len(bank), kernel_norm(kernel)), effective_templates_weights(weights, ivar[pick])

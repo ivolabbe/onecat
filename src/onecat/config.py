@@ -17,7 +17,6 @@ class DetectConfig:
         thresh_sigma: catalog threshold on the significance image G, in units of its noise. 4.0 is close to the
             MINERVA release threshold (SEP thresh 1.2 on a native band filtered with the 3.5 px kernel: 4.04 on UDS);
             set it from the purity of the data (onecat.purity).
-        n_regions: number of weight regions for the per-band noise factors.
         strip_rows: rows per strip when building the image (memory; does not change the result).
         grid_pixels: approximate number of pixels of the global grid on which sigma_k and K_eff are measured.
         use_snr: det_snr at or above which a source gets use_det = True.
@@ -28,7 +27,6 @@ class DetectConfig:
 
     kernel_fwhm: float = 3.5
     thresh_sigma: float = 4.0
-    n_regions: int = 3
     strip_rows: int = 1024
     grid_pixels: float = 1e6
     use_snr: float = 5.0

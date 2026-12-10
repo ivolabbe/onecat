@@ -5,8 +5,10 @@ S_k = (kernel * D_k) / sigma_k. The maximum over K templates, S_max, is mapped t
 
     G = Phi^-1(Phi(S_max)^K_eff),
 
-where K_eff, the effective number of independent templates, is measured from the maximum of the negated S_k (noise,
-plus sources turned negative, whose upper tail is noise): K_eff = ln(1/2) / ln Phi(median). A catalog threshold t on G
+where K_eff, the effective number of independent templates, follows from the template correlations that the weight
+maps set: K_eff = ln(1/2) / ln Phi(median of the maximum of K correlated unit normals). Noise comes from the weight maps
+only (rms = 1/sqrt(wht)): each D_k has unit variance per pixel, so sigma_k = ||K||_2 for every template; no noise is
+measured on the data, whose faint sources would inflate it for broad templates. A catalog threshold t on G
 corresponds to the single-template threshold t_flag = Phi^-1(Phi(t)^(1/K_eff)) on each S_k.
 """
 from __future__ import annotations
@@ -37,6 +39,32 @@ def robust_sigma(values: np.ndarray) -> float:
     if v.size < 100:
         raise ValueError(f"only {v.size} finite values: too few to measure a noise")
     return float(sigma_clipped_stats(v, sigma=3.0)[2])
+
+
+def kernel_norm(kernel: np.ndarray) -> float:
+    """||K||_2: the noise of a unit-variance white-noise image smoothed with the kernel."""
+    return float(np.sqrt(np.sum(np.asarray(kernel, float) ** 2)))
+
+
+def effective_templates_weights(weights: np.ndarray, ivar: np.ndarray, n_draws: int = 64, seed: int = 0) -> float:
+    """K_eff from the weight maps alone: the S_k at a pixel are unit normals with correlations set by the template
+    weights t_k and the band inverse variances (corr(S_k, S_l) = u_k . u_l with u_k = t_k sqrt(ivar) / |t_k sqrt(ivar)|;
+    the common smoothing kernel does not change it). Monte Carlo over the given pixels: the median of the maximum,
+    then K_eff = ln(1/2) / ln Phi(median).
+
+    Args:
+        weights: (K, N) template weights.
+        ivar: (P, N) band inverse variances (1 / rms^2 from the weight maps; 0 without data) at P sample pixels.
+    """
+    rng = np.random.default_rng(seed)
+    a = np.asarray(weights, float)[None, :, :] * np.sqrt(np.asarray(ivar, float))[:, None, :]       # (P, K, N)
+    norm = np.sqrt((a ** 2).sum(axis=2, keepdims=True))
+    u = np.where(norm > 0, a / np.where(norm > 0, norm, 1.0), 0.0)
+    z = rng.standard_normal((a.shape[0], n_draws, a.shape[2]))
+    s = np.einsum("pkn,pmn->pmk", u, z)
+    s = np.where((norm[:, None, :, 0] > 0), s, -np.inf)                                                # no data: out
+    smax = s.max(axis=2)
+    return effective_templates(smax[np.isfinite(smax)])
 
 
 def effective_templates(negated_max: np.ndarray) -> float:
