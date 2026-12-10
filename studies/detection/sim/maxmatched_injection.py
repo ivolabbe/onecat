@@ -131,6 +131,10 @@ BANK_FILE = os.environ.get("MM_BANK_FILE", "")                # v14: max-matched
 ORACLE = os.environ.get("MM_ORACLE", "0") == "1"              # v14: the stack built for each injected SED
 MOCK = os.environ.get("MM_MOCK", "0") == "1"                  # v14: white noise at the section's depths as the data
 COLORED = os.environ.get("MM_NOISE", "white") == "colored"    # v15: calibration noise with the data's pixel correlations
+WEIGHT_NOISE = os.environ.get("MM_WEIGHT_NOISE", "0") == "1"  # v16: noise of the PSF-matched bands from the weight maps,
+#   rms_b = c_b / sqrt(wht_b) with c_b = ||K * k_b|| / ||K|| (k_b: the band's matching kernel), so sigma_k = ||K|| for every
+#   template and K_eff follows from the template correlations; no noise measured on the data (user decision 2026-12-11)
+POSITIONS_FROM = os.environ.get("MM_POSITIONS", "")          # v16: injection positions of an earlier run (positions.npy)
 ACF_R = int(os.environ.get("MM_ACF_R", "6"))                  # v15: half size (px) of the measured noise autocorrelation   # detection images smoothed before SEP (no filter, MM["thresh_detect"])
 
 
@@ -160,14 +164,20 @@ def gaussian_fwhm(p):
     return float(2.355 * np.sqrt(abs(g.x_stddev.value * g.y_stddev.value)))
 
 
-def psf_match(scis, whts, kern):
+def psf_match(scis, whts, kern, base=None):
     """PSF-matched bands (FFT convolution with each band's kernel) and their rms, rescaled per weight region as the
     native bands (the convolution changes the pixel noise)."""
     from scipy.signal import fftconvolve
     sm_, rm_ = [], []
+    kn = float(np.sqrt((KERNEL.astype(float) ** 2).sum()))
     for b, s, w in zip(BANDS, scis, whts):
         m_ = fftconvolve(s, kern[b], mode="same").astype(np.float32)
-        if (w > 0).mean() > 0.05:
+        if WEIGHT_NOISE and (w > 0).mean() > 0.05:                 # weight map, scaled by the matching kernel's noise drop
+            c_b = float(np.sqrt((fftconvolve(KERNEL.astype(float), kern[b].astype(float)) ** 2).sum())) / kn
+            CB[b] = round(c_b, 4)
+            r0_ = base[BANDS.index(b)] if base is not None else np.where(w > 0, 1 / np.sqrt(np.where(w > 0, w, 1)), np.inf)
+            r_ = np.where(w > 0, c_b * r0_, np.inf).astype(np.float32)
+        elif (w > 0).mean() > 0.05:
             th, fa = noise_region_factors(m_, w, 3)
             r_ = rescaled_rms(w, th, fa).astype(np.float32)
         else:
@@ -176,6 +186,7 @@ def psf_match(scis, whts, kern):
     return sm_, rm_
 
 
+CB = {}   # v16: c_b per band (weight-map noise)
 CAL = {}  # equal-purity thresholds per detection image (set in main; empty: release thresholds)
 FA_TARGET = int(os.environ.get("MM_FA", "10"))   # false detections per section in white noise, every detection image
 CAL_ON = os.environ.get("MM_CAL", "white_noise")   # equal purity from white noise, or "negated": from the negated data
@@ -458,7 +469,7 @@ def main() -> None:
     prof, prof_m = source_profiles(psf, kern)                          # injected source, native and PSF-matched
     log.info("injected sources: %s", f"exponential, r_e = {RE_ARCSEC}\"" if RE_ARCSEC > 0 else "point sources")
     fwhm_m = gaussian_fwhm(psf[MATCH_BAND])
-    scis_m, rmss_m = psf_match(scis, whts, kern)
+    scis_m, rmss_m = psf_match(scis, whts, kern, base=rmss if MOCK else None)   # mock: its noise is white at rmss
     log.info("bands PSF-matched to %s (PSF FWHM %.2f px); every template and the NIRCam opt stack from them, smoothed "
              "with the release Gaussian (FWHM 3.5 px)", MATCH_BAND, fwhm_m)
     w_opt = np.array([1.0 if (b not in ACS and BAND_EDGES[b][0] >= 1.0) else 0.0 for b in BANDS])   # z7: every band redward of F090W
@@ -482,16 +493,31 @@ def main() -> None:
     # kernel); PSF matching correlates the noise, so 1.2 / sigma of a PSF-matched stack would be a much lower threshold
     cov = [i for i, r in enumerate(rmss) if np.isfinite(r).mean() > 0.5]
     MM["sigma_ref"] = float(np.median(template_noise([scis[i] for i in cov], [rmss[i] for i in cov], np.eye(len(cov)), KERNEL)))
-    MM.update(max_matched_arrays(scis_m, rmss_m, W, KERNEL, DET["thresh"], sigma_ref=MM["sigma_ref"])[2])
-    MM["sigma_opt"] = float(template_noise(scis_m, rmss_m, w_opt[None, :], KERNEL)[0])     # NIRCam opt stack (PSF-matched z7)
+    if WEIGHT_NOISE:                                             # sigma_k = ||K||, K_eff from the weight maps alone
+        from onecat.significance import effective_templates_weights
+        KN = float(np.sqrt((KERNEL.astype(float) ** 2).sum()))
+        iv = np.array([np.where(np.isfinite(r), 1 / np.where(np.isfinite(r), r, 1) ** 2, 0)[::16, ::16].ravel() for r in rmss_m]).T
+        iv = iv[iv.sum(1) > 0]
+        iv = iv[np.random.default_rng(0).choice(len(iv), size=min(len(iv), 4000), replace=False)]
+        keff_w = effective_templates_weights(W, iv)
+        MM.update(max_matched_arrays(scis_m, rmss_m, W, KERNEL, DET["thresh"], k_eff=keff_w, sigmas=np.full(len(W), KN),
+                                     sigma_ref=MM["sigma_ref"])[2])
+        MM["sigma_opt"] = KN
+        log.info("weight-map noise: c_b %s, sigma_k = ||K|| = %.4f, K_eff %.2f", CB, KN, keff_w)
+    else:
+        MM.update(max_matched_arrays(scis_m, rmss_m, W, KERNEL, DET["thresh"], sigma_ref=MM["sigma_ref"])[2])
+        MM["sigma_opt"] = float(template_noise(scis_m, rmss_m, w_opt[None, :], KERNEL)[0])     # NIRCam opt stack (PSF-matched z7)
     MM["thresh_opt"] = DET["thresh"] / MM["sigma_ref"]          # the same threshold, in sigma of its smoothed noise
     k_eff = MM["k_eff"]
     log.info("max-matched: K_eff %.2f, SEP threshold %.3f, single-template threshold %.3f, sigma_k %.3f-%.3f",
              k_eff, MM["thresh_detect"], MM["thresh_flag"], MM["sigmas"].min(), MM["sigmas"].max())
     if UNION:                                                    # one template per band with data: the single-band union
         UN["W"] = np.eye(len(BANDS))[cov]
-        meta = max_matched_arrays(scis_m, rmss_m, UN["W"], KERNEL, DET["thresh"], sigma_ref=MM["sigma_ref"])[2]
-        UN.update(k_eff=meta["k_eff"], sigmas=meta["sigmas"])
+        if WEIGHT_NOISE:
+            UN.update(k_eff=effective_templates_weights(UN["W"], iv), sigmas=np.full(len(UN["W"]), KN))
+        else:
+            meta = max_matched_arrays(scis_m, rmss_m, UN["W"], KERNEL, DET["thresh"], sigma_ref=MM["sigma_ref"])[2]
+            UN.update(k_eff=meta["k_eff"], sigmas=meta["sigmas"])
         log.info("union of single bands: %d bands, K_eff %.2f", len(cov), UN["k_eff"])
     if CHI_SMOOTH:                                               # smoothed S/N noise per band (robust, on the data)
         from scipy.signal import fftconvolve
@@ -543,6 +569,9 @@ def main() -> None:
     ib = {b: i for i, b in enumerate(BANDS)}
     good = np.all([np.isfinite(rmss[ib[b]]) for b in REQUIRED], axis=0)
     positions, tries = [], 0
+    if POSITIONS_FROM:                                           # the same sources as an earlier run
+        positions = [tuple(int(v) for v in yx) for yx in np.load(POSITIONS_FROM)][:NPOS]
+        log.info("positions from %s: %d", POSITIONS_FROM, len(positions))
     while len(positions) < NPOS and tries < 50 * NPOS:
         tries += 1
         y, x = int(rng.integers(h + 60, SIZE - h - 60)), int(rng.integers(h + 60, SIZE - h - 60))
@@ -589,7 +618,7 @@ def main() -> None:
         if ORACLE:                                              # the stack built for each SED: weights, noise, threshold
             comp["oracle"] = []
             orw = [np.array([sd.get(b, 0.0) for b in BANDS], float) for sd in sedlist]
-            orsig = [float(template_noise(scis_m, rmss_m, w[None, :], KERNEL)[0]) for w in orw]
+            orsig = [MM["sigma_opt"] if WEIGHT_NOISE else float(template_noise(scis_m, rmss_m, w[None, :], KERNEL)[0]) for w in orw]
             orthr = [calibrate(smoothed_template(noise_m, rmss_m, w, KERNEL, sg), "nircam_opt", FA_TARGET) for w, sg in zip(orw, orsig)]
             log.info("%s: oracle stacks for %d SEDs, equal-purity thresholds %s", name, len(orw), [round(t, 3) for t in orthr])
         sel = {"full_pipeline": [], "single_template": [], "disagree": []}
@@ -658,7 +687,8 @@ def main() -> None:
                                    "max_abs_difference": round(float(np.max(np.abs(np.subtract(sel["full_pipeline"], sel["single_template"])))), 4),
                                    "offset_px_quantiles_50_90_99": [round(float(q), 3) for q in np.quantile(np.hypot(*np.array(offsets)[:, 1:].T), [0.5, 0.9, 0.99])] if offsets else None}}
         log.info("%s: m50 %s; minus chi-mean %s", name, {k: v["m50"] for k, v in fit.items()}, res[name]["delta_m50_vs_chi_mean"])
-    out = {"section": {"x0": x0, "y0": y0, "size": SIZE}, "k_eff": round(k_eff, 3), "templates": names, "counts": counts,
+    out = {"noise_model": "weight_map" if WEIGHT_NOISE else "measured", "c_b": CB, "positions_from": POSITIONS_FROM or None,
+           "section": {"x0": x0, "y0": y0, "size": SIZE}, "k_eff": round(k_eff, 3), "templates": names, "counts": counts,
            "injected_r_e_arcsec": RE_ARCSEC,
            "counts_release_thresholds": counts_release, "thresholds": {"equal_purity": {k: round(v, 4) for k, v in CAL.items()},
            "release": {k: round(v, 4) for k, v in release.items()}, "white_noise_false_detections_per_section": FA_TARGET,
