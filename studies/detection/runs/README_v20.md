@@ -10,10 +10,15 @@ v19 on a single section, now the driver's default (DEFAULT_REGION, BANDS, REQUIR
    per 8192^2 section in the calibration noise (v18: per 4096^2).
 2. Classes and bank as v19 (v19_seds.json, v19_bank.json: line in F410M, 15 line templates + 4 SEDs).
 3. Native against PSF-matched as v19 (MM_NATIVE_CMP=1).
+4. Two max-matched noise treatments, each in its own directory: `cbgb` (rms_m = c_b g_b / sqrt(wht), v18) and `cb`
+   (rms_m = c_b / sqrt(wht), v16; the model of the onecat ebdbe30 run on the v18 section). `NOISE=cb bash gen20.sh`.
+   Both weight by the weight maps; the weighting should use RMS maps once the release provides them.
+5. `noise_gauss_diag.py` (in $B/v20, output in $B/v20/noise_diag): blank-sky G on the v18 section for five noise
+   models (c_b; c_b g_b; realistic pixel rms, white; realistic pixel rms with the measured correlations; empirical).
 
 Coverage maps, the section search and the overview figures:
 `~/data/minerva/kron_injections/detection_strategies/v01/injection/v20/coverage` (copy in $B/v20/coverage).
 
-Run: `bash gen20.sh test` (flat_fnu, 5 positions; the data job writes the section cache, the mock job follows), then
+Run: `[NOISE=cb] bash gen20.sh test` (flat_fnu, 5 positions; the data job writes the section cache, the mock job follows), then
 `DEP=<test data job> bash gen20.sh` (16 jobs, 128G each; MEM=<mem> overrides). Code: onecat wren, studies/detection/sim;
 onecat package: $B/v20/onecat_src.

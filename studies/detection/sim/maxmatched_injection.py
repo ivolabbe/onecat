@@ -55,6 +55,9 @@ MM_WEIGHT_NOISE and MM_NOISE_CORR) adds two detection images for the native agai
 max-matched on the native bands (max_matched_native: the same bank, each template smoothed with the release kernel,
 rms_n,b = g_n,b / sqrt(wht_b) with g_n,b the robust sigma of K * (noise_b * sqrt(wht_b)) over ||K|| on the calibration
 noise, its own K_eff) and the positive-only chi-mean smoothed first on the PSF-matched bands (chi_pos_matched).
+v20: the max-matched noise treatment is the option MM_NOISE_CORR (with MM_WEIGHT_NOISE=1): 1 = c_b g_b (v18, default in
+gen20.sh), 0 = c_b only (v16; the model of the onecat ebdbe30 run on the v18 section), now also with MM_NATIVE_CMP
+(native g_n,b = 1). Both use the weight maps; weighting should use RMS maps once the release provides them.
 v20: the default section is one 8192 px square near the middle of the UDS NIRCam footprint (DEFAULT_REGION), covered in
 the 19 default bands (16 NIRCam, all but F335M/F430M/F480M, plus F435W/F606W/F814W; worst band 97.6% on the 64 px
 coverage grid, the rest SW chip gaps); all 19 are required. v01-v19 used 24 bands, 19 of them required, and the
@@ -544,8 +547,8 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     # 1. coverage and section
-    if NATIVE_CMP and not (WEIGHT_NOISE and NOISE_CORR):
-        raise ValueError("MM_NATIVE_CMP needs MM_WEIGHT_NOISE=1 and MM_NOISE_CORR=1")
+    if NATIVE_CMP and not WEIGHT_NOISE:
+        raise ValueError("MM_NATIVE_CMP needs MM_WEIGHT_NOISE=1")
     if REGIONS:                                                  # v19: fixed regions, side by side on one canvas
         NY, NX = max(r[3] for r in REGIONS), sum(r[2] for r in REGIONS) + GAP * (len(REGIONS) - 1)
         x0 = y0 = sl = None
@@ -714,10 +717,10 @@ def main() -> None:
     else:
         noise = white_noise(rng, rmss)
     noise_m, _ = psf_match(noise, whts, kern)
+    from scipy.signal import fftconvolve
     if NOISE_CORR:
         # v18: c_b holds for white pixels only. With correlated pixels PSF matching lowers the noise less, by band. g_b:
         # the robust sigma of K * (noise_m / rms_m) on the calibration noise (no sources) over ||K||; rms_m *= g_b
-        from scipy.signal import fftconvolve
         for i, (nm, rm) in enumerate(zip(noise_m, rmss_m)):
             ok = np.isfinite(rm) & (nm != 0)
             if ok.mean() < 0.05:
@@ -726,28 +729,33 @@ def main() -> None:
             GB[BANDS[i]] = round(float(1.4826 * np.median(np.abs(z - np.median(z)))) / KN, 4)
             rmss_m[i] = (rm * GB[BANDS[i]]).astype(np.float32)
         weight_noise_setup()
-        if NATIVE_CMP:
-            # v19: native max-matched. rms_n,b = g_n,b / sqrt(wht_b), g_n,b the robust sigma of K * (noise_b * sqrt(wht_b))
-            # over ||K|| on the calibration noise (no PSF matching, so no c_b); K_eff from the template correlations
-            from onecat.significance import effective_templates_weights
-            MN["g"] = {}
-            for i, (nz, r0) in enumerate(zip(noise, rms0)):
-                ok = np.isfinite(r0) & (nz != 0)
-                if ok.mean() < 0.05:
-                    continue
-                z = fftconvolve(np.where(ok, nz / np.where(ok, r0, 1), 0), KERNEL, mode="same")[::3, ::3][ok[::3, ::3]]
-                MN["g"][BANDS[i]] = round(float(1.4826 * np.median(np.abs(z - np.median(z)))) / KN, 4)
-            MN["rms"] = [(r0 * MN["g"].get(b, 1.0)).astype(np.float32) for b, r0 in zip(BANDS, rms0)]
-            iv = np.array([np.where(np.isfinite(r), 1 / np.where(np.isfinite(r), r, 1) ** 2, 0)[::16, ::16].ravel() for r in MN["rms"]]).T
-            iv = iv[iv.sum(1) > 0]
-            iv = iv[np.random.default_rng(0).choice(len(iv), size=min(len(iv), 4000), replace=False)]
-            MN.update(k_eff=float(effective_templates_weights(W, iv)), sigmas=np.full(len(W), KN))
-            for s_, r_ in zip(scis_m, rmss_m):                     # positive chi-mean on the PSF-matched bands
-                ok = np.isfinite(r_)
-                z = fftconvolve(np.where(ok, s_ / np.where(ok, r_, 1), 0), KERNEL, mode="same")[::3, ::3][ok[::3, ::3]]
-                CHISIG_M.append(float(1.4826 * np.median(np.abs(z - np.median(z)))) if z.size > 1000 else 1.0)
-            log.info("native max-matched: g_n %s, K_eff %.2f; PSF-matched smoothed S/N noise per band %s", MN["g"],
-                     MN["k_eff"], [round(x, 3) for x in CHISIG_M])
+    if NATIVE_CMP:
+        # v19: native max-matched. rms_n,b = g_n,b / sqrt(wht_b), g_n,b the robust sigma of K * (noise_b * sqrt(wht_b))
+        # over ||K|| on the calibration noise (no PSF matching, so no c_b); K_eff from the template correlations.
+        # v20: without MM_NOISE_CORR (the v16 model, white pixels) g_n,b = 1
+        from onecat.significance import effective_templates_weights
+        MN["g"] = {}
+        for i, (nz, r0) in enumerate(zip(noise, rms0)):
+            ok = np.isfinite(r0) & (nz != 0)
+            if ok.mean() < 0.05:
+                continue
+            if not NOISE_CORR:
+                MN["g"][BANDS[i]] = 1.0
+                continue
+            z = fftconvolve(np.where(ok, nz / np.where(ok, r0, 1), 0), KERNEL, mode="same")[::3, ::3][ok[::3, ::3]]
+            MN["g"][BANDS[i]] = round(float(1.4826 * np.median(np.abs(z - np.median(z)))) / KN, 4)
+        MN["rms"] = [(r0 * MN["g"].get(b, 1.0)).astype(np.float32) for b, r0 in zip(BANDS, rms0)]
+        iv = np.array([np.where(np.isfinite(r), 1 / np.where(np.isfinite(r), r, 1) ** 2, 0)[::16, ::16].ravel() for r in MN["rms"]]).T
+        iv = iv[iv.sum(1) > 0]
+        iv = iv[np.random.default_rng(0).choice(len(iv), size=min(len(iv), 4000), replace=False)]
+        MN.update(k_eff=float(effective_templates_weights(W, iv)), sigmas=np.full(len(W), KN))
+        for s_, r_ in zip(scis_m, rmss_m):                         # positive chi-mean on the PSF-matched bands
+            ok = np.isfinite(r_)
+            z = fftconvolve(np.where(ok, s_ / np.where(ok, r_, 1), 0), KERNEL, mode="same")[::3, ::3][ok[::3, ::3]]
+            CHISIG_M.append(float(1.4826 * np.median(np.abs(z - np.median(z)))) if z.size > 1000 else 1.0)
+        log.info("native max-matched: g_n %s, K_eff %.2f; PSF-matched smoothed S/N noise per band %s", MN["g"],
+                 MN["k_eff"], [round(x, 3) for x in CHISIG_M])
+    if NOISE_CORR or NATIVE_CMP:
         full = images(scis, rmss, rms0, scis_m, rmss_m, rn=MN.get("rms"))
         neg_imgs = images([-x for x in scis], rmss, rms0, [-x for x in scis_m], rmss_m, rn=MN.get("rms"))
     noise_imgs = images(noise, rmss, rms0, noise_m, rmss_m, rn=MN.get("rms"))
@@ -910,7 +918,7 @@ def main() -> None:
                                    "max_abs_difference": round(float(np.max(np.abs(np.subtract(sel["full_pipeline"], sel["single_template"])))), 4),
                                    "offset_px_quantiles_50_90_99": [round(float(q), 3) for q in np.quantile(np.hypot(*np.array(offsets)[:, 1:].T), [0.5, 0.9, 0.99])] if offsets else None}}
         log.info("%s: m50 %s; minus chi-mean %s", name, {k: v["m50"] for k, v in fit.items()}, res[name]["delta_m50_vs_chi_mean"])
-    out = {"noise_model": "weight_map" if WEIGHT_NOISE else "measured", "c_b": CB, "g_b": GB or None,
+    out = {"noise_model": ("weight_map_cb_gb" if NOISE_CORR else "weight_map_cb") if WEIGHT_NOISE else "measured", "c_b": CB, "g_b": GB or None,
            "calibration_noise": "colored" if COLORED else "white", "positions_from": POSITIONS_FROM or None,
            "section": {"x0": x0, "y0": y0, "size": SIZE, "regions": REGIONS or None, "gap": GAP if REGIONS else None,
                        "shape": [NY, NX], "bands": BANDS, "required": REQUIRED},
