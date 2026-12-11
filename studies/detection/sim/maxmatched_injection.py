@@ -37,6 +37,16 @@ union of single bands: max-matched with one template per band with data (PSF-mat
 MM_NOISE=colored (v15): the equal-purity calibration noise carries each band's measured pixel correlations (masked
 autocorrelation of sci/rms on empty sky within MM_ACF_R px, turned into a coloring kernel), so the calibration holds for
 the squared (chi-mean) images too; the draws are those of the white noise, so the positions stay v11's.
+MM_NOISE_CORR=1 (v18, with MM_WEIGHT_NOISE): c_b holds for white pixels; drizzled pixels are correlated, so PSF matching
+lowers their noise less, by a different amount per band. Each band's rms_m = c_b / sqrt(wht) is multiplied by g_b, the
+robust sigma of K * (noise_m / rms_m) over ||K|| on the calibration noise (colored with the measured correlations; no
+sources), before every PSF-matched detection image is built.
+Records (v18): injections_<class>.fits, one row per injection (class, SED index, magnitude, position; per detection
+image the distance to the nearest detection in the window, its cpeak and the number of detections; the selection
+flags), so every number in results.json can be traced to single injections. MM_SAVE_SECTION=1 also writes section/:
+every detection image of the section, the max-matched segmentation map, and the catalogs of each image on the data,
+the negated data and the calibration noise at the equal-purity thresholds (data: with aperture photometry of every
+band on the PSF-matched bands, 8 px diameter, errors from random empty-sky apertures).
 Writes results.json, completeness.png and selection_check.png into the output directory.
 """
 import json
@@ -136,6 +146,9 @@ WEIGHT_NOISE = os.environ.get("MM_WEIGHT_NOISE", "0") == "1"  # v16: noise of th
 #   rms_b = c_b / sqrt(wht_b) with c_b = ||K * k_b|| / ||K|| (k_b: the band's matching kernel), so sigma_k = ||K|| for every
 #   template and K_eff follows from the template correlations; no noise measured on the data (user decision 2026-12-11)
 POSITIONS_FROM = os.environ.get("MM_POSITIONS", "")          # v16: injection positions of an earlier run (positions.npy)
+NOISE_CORR = os.environ.get("MM_NOISE_CORR", "0") == "1"      # v18: g_b, the pixel correlations in the PSF-matched noise
+GB = {}   # v18: g_b per band
+SAVE_SECTION = os.environ.get("MM_SAVE_SECTION", "0") == "1"  # v18: section images and catalogs (one job per mode)
 ACF_R = int(os.environ.get("MM_ACF_R", "6"))                  # v15: half size (px) of the measured noise autocorrelation   # detection images smoothed before SEP (no filter, MM["thresh_detect"])
 
 
@@ -286,6 +299,85 @@ def detect(img, meth=None, thresh=None, segmentation_map=False):
                        **kw, **dict(DET, thresh=t))
 
 
+def band_photometry(scis_m, rmss_m, x, y, sky, rng, r=4.0, n_sky=5000):
+    """Columns f_<band>, e_<band> at (x, y) on the PSF-matched bands: the flux in a circle of radius r px; its error
+    the robust scatter of sum(sci / rms) in n_sky random empty-sky circles (pixel correlations included) times the
+    local rms. NaN where the circle is not fully covered."""
+    cols = {}
+    iy = np.clip(np.round(y).astype(int), 0, sky.shape[0] - 1)
+    ix = np.clip(np.round(x).astype(int), 0, sky.shape[1] - 1)
+    for band, s, rm in zip(BANDS, scis_m, rmss_m):
+        ok = np.isfinite(rm)
+        if ok.mean() < 0.05:
+            continue
+        z = np.where(ok, s / np.where(ok, rm, 1.0), 0.0).astype(np.float64)
+        cand = np.flatnonzero(sky & ok)
+        pick = rng.choice(cand, size=min(n_sky, cand.size), replace=False)
+        zs = sep.sum_circle(z, (pick % z.shape[1]).astype(float), (pick // z.shape[1]).astype(float), r)[0]
+        sig = 1.4826 * float(np.median(np.abs(zs - np.median(zs))))
+        f = sep.sum_circle(np.ascontiguousarray(s, np.float64), x, y, r)[0]
+        cov = sep.sum_circle(ok.astype(np.float64), x, y, r)[0] / (np.pi * r ** 2)
+        e = sig * rm[iy, ix]
+        good = (cov > 0.99) & np.isfinite(e)
+        cols["f_" + band] = np.where(good, f, np.nan)
+        cols["e_" + band] = np.where(good, e, np.nan)
+    return cols
+
+
+def save_section(out_dir, full, neg_imgs, noise_imgs, scis_m, rmss_m, noise_m, templates):
+    """v18 (MM_SAVE_SECTION): in out_dir/section/, every detection image, the max-matched segmentation map, and the
+    catalogs of each image on the data, the negated data and the calibration noise at the equal-purity thresholds, with
+    the columns to tell why a detection is there: band photometry on the bands it was found in (f_, e_; PSF-matched,
+    8 px diameter), for the maximum images the template with the largest S_k at its peak (template), the nearest data
+    detection of the same image (near_dist px, near_cpeak) and whether it lies in a data segment (in_data_segment), the
+    distance to the coverage edge of the required bands (edge_dist px) and the local depth (depth_ratio: median over
+    bands of the rms there over the band's median rms; > 1 shallower). templates: {image: (weights, names, k_eff,
+    sigmas)} of the maximum images."""
+    from astropy.table import Table
+    from scipy import ndimage
+    from scipy.spatial import cKDTree
+    d = out_dir / "section"
+    d.mkdir(exist_ok=True)
+    seg_mm = detect(full["max_matched"], "max_matched", segmentation_map=True)[1]
+    seg_chi = detect(full["chi_mean"], "chi_mean", segmentation_map=True)[1]
+    sky = ~ndimage.binary_dilation((seg_mm > 0) | (seg_chi > 0), iterations=6)
+    fits.writeto(d / "segmap_max_matched.fits", seg_mm.astype(np.int32), overwrite=True)
+    req = np.all([np.isfinite(rmss_m[BANDS.index(b)]) for b in REQUIRED], axis=0)
+    edge = ndimage.distance_transform_edt(req)
+    med = [float(np.median(r[np.isfinite(r)])) if np.isfinite(r).any() else np.nan for r in rmss_m]
+    bands_m = {"data": scis_m, "negated": [-x for x in scis_m], "noise": noise_m}
+    keep = ("x", "y", "cpeak", "peak", "flux", "npix", "a", "b", "theta", "flag")
+    for k, img in full.items():
+        fits.writeto(d / f"det_{k}.fits", np.asarray(img, np.float32), overwrite=True)
+        o_data, seg_data = detect(img, k, segmentation_map=True)
+        tree = cKDTree(np.c_[o_data["x"], o_data["y"]])
+        for tag, im in (("data", img), ("negated", neg_imgs[k]), ("noise", noise_imgs[k])):
+            o = o_data if tag == "data" else detect(im, k)
+            t = Table({c: np.asarray(o[c]) for c in keep})
+            t.meta["THRESH"] = float(threshold(k))
+            x, y = np.asarray(o["x"], float), np.asarray(o["y"], float)
+            iy = np.clip(np.round(y).astype(int), 0, img.shape[0] - 1)
+            ix = np.clip(np.round(x).astype(int), 0, img.shape[1] - 1)
+            if len(t):
+                dist, j = tree.query(np.c_[x, y], k=2 if tag == "data" else 1)
+                if tag == "data":
+                    dist, j = dist[:, 1], j[:, 1]                    # the nearest other detection
+                ok = np.isfinite(dist)
+                t["near_dist"] = np.where(ok, dist, np.nan)
+                t["near_cpeak"] = np.where(ok, np.asarray(o_data["cpeak"], float)[np.minimum(j, len(o_data) - 1)], np.nan)
+            t["in_data_segment"] = seg_data[iy, ix] > 0
+            t["edge_dist"] = edge[iy, ix]
+            t["depth_ratio"] = np.nanmedian([r[iy, ix] / m for r, m in zip(rmss_m, med) if np.isfinite(m)], axis=0)
+            if k in templates:
+                w, nm, keff, sig = templates[k]
+                kmax = max_matched_arrays(bands_m[tag], rmss_m, w, KERNEL, DET["thresh"], keff, sig, MM["sigma_ref"])[1]
+                t["template"] = np.array([nm[i] if i >= 0 else "" for i in kmax[iy, ix]])
+            for c, v in band_photometry(bands_m[tag], rmss_m, x, y, sky, np.random.default_rng(7)).items():
+                t[c] = v
+            t.write(d / f"cat_{k}_{tag}.fits", overwrite=True)
+        log.info("section products of %s written", k)
+
+
 def calibrate(img, meth, target, n_iter=16):
     """Threshold with `target` detections in img (bisection between 0.1 and 20 times the release threshold)."""
     lo, hi = 0.1 * threshold(meth), 20.0 * threshold(meth)
@@ -296,6 +388,15 @@ def calibrate(img, meth, target, n_iter=16):
         else:
             hi = mid
     return hi
+
+
+def record(row, meth, o, dd):
+    """Per-injection record of one detection image: distance (px) to the nearest detection in the window, its cpeak
+    (the peak SEP thresholds) and the number of detections in the window."""
+    j = int(np.argmin(dd))
+    row[f"{meth}_dist"] = float(dd[j])
+    row[f"{meth}_cpeak"] = float(o["cpeak"][j]) if len(o) else float("nan")
+    row[f"{meth}_n"] = len(o)
 
 
 def single_snr(peak, k_eff: float):
@@ -507,9 +608,10 @@ def main() -> None:
     # kernel); PSF matching correlates the noise, so 1.2 / sigma of a PSF-matched stack would be a much lower threshold
     cov = [i for i, r in enumerate(rmss) if np.isfinite(r).mean() > 0.5]
     MM["sigma_ref"] = float(np.median(template_noise([scis[i] for i in cov], [rmss[i] for i in cov], np.eye(len(cov)), KERNEL)))
-    if WEIGHT_NOISE:                                             # sigma_k = ||K||, K_eff from the weight maps alone
+    KN = float(np.sqrt((KERNEL.astype(float) ** 2).sum()))
+    def weight_noise_setup():
+        """sigma_k = ||K||, K_eff from the template correlations at the depths of rmss_m (max-matched and union)."""
         from onecat.significance import effective_templates_weights
-        KN = float(np.sqrt((KERNEL.astype(float) ** 2).sum()))
         iv = np.array([np.where(np.isfinite(r), 1 / np.where(np.isfinite(r), r, 1) ** 2, 0)[::16, ::16].ravel() for r in rmss_m]).T
         iv = iv[iv.sum(1) > 0]
         iv = iv[np.random.default_rng(0).choice(len(iv), size=min(len(iv), 4000), replace=False)]
@@ -517,7 +619,13 @@ def main() -> None:
         MM.update(max_matched_arrays(scis_m, rmss_m, W, KERNEL, DET["thresh"], k_eff=keff_w, sigmas=np.full(len(W), KN),
                                      sigma_ref=MM["sigma_ref"])[2])
         MM["sigma_opt"] = KN
-        log.info("weight-map noise: c_b %s, sigma_k = ||K|| = %.4f, K_eff %.2f", CB, KN, keff_w)
+        if UNION:
+            UN.update(k_eff=effective_templates_weights(UN["W"], iv), sigmas=np.full(len(UN["W"]), KN))
+        log.info("weight-map noise: c_b %s, g_b %s, sigma_k = ||K|| = %.4f, K_eff %.2f", CB, GB, KN, keff_w)
+    if UNION:
+        UN["W"] = np.eye(len(BANDS))[cov]
+    if WEIGHT_NOISE:
+        weight_noise_setup()
     else:
         MM.update(max_matched_arrays(scis_m, rmss_m, W, KERNEL, DET["thresh"], sigma_ref=MM["sigma_ref"])[2])
         MM["sigma_opt"] = float(template_noise(scis_m, rmss_m, w_opt[None, :], KERNEL)[0])     # NIRCam opt stack (PSF-matched z7)
@@ -526,10 +634,7 @@ def main() -> None:
     log.info("max-matched: K_eff %.2f, SEP threshold %.3f, single-template threshold %.3f, sigma_k %.3f-%.3f",
              k_eff, MM["thresh_detect"], MM["thresh_flag"], MM["sigmas"].min(), MM["sigmas"].max())
     if UNION:                                                    # one template per band with data: the single-band union
-        UN["W"] = np.eye(len(BANDS))[cov]
-        if WEIGHT_NOISE:
-            UN.update(k_eff=effective_templates_weights(UN["W"], iv), sigmas=np.full(len(UN["W"]), KN))
-        else:
+        if not WEIGHT_NOISE:                                     # weight-map noise: set in weight_noise_setup
             meta = max_matched_arrays(scis_m, rmss_m, UN["W"], KERNEL, DET["thresh"], sigma_ref=MM["sigma_ref"])[2]
             UN.update(k_eff=meta["k_eff"], sigmas=meta["sigmas"])
         log.info("union of single bands: %d bands, K_eff %.2f", len(cov), UN["k_eff"])
@@ -566,9 +671,23 @@ def main() -> None:
     else:
         noise = white_noise(rng, rmss)
     noise_m, _ = psf_match(noise, whts, kern)
+    if NOISE_CORR:
+        # v18: c_b holds for white pixels only. With correlated pixels PSF matching lowers the noise less, by band. g_b:
+        # the robust sigma of K * (noise_m / rms_m) on the calibration noise (no sources) over ||K||; rms_m *= g_b
+        from scipy.signal import fftconvolve
+        for i, (nm, rm) in enumerate(zip(noise_m, rmss_m)):
+            ok = np.isfinite(rm) & (nm != 0)
+            if ok.mean() < 0.05:
+                continue
+            z = fftconvolve(np.where(ok, nm / np.where(ok, rm, 1), 0), KERNEL, mode="same")[::3, ::3][ok[::3, ::3]]
+            GB[BANDS[i]] = round(float(1.4826 * np.median(np.abs(z - np.median(z)))) / KN, 4)
+            rmss_m[i] = (rm * GB[BANDS[i]]).astype(np.float32)
+        weight_noise_setup()
+        full = images(scis, rmss, rms0, scis_m, rmss_m)
+        neg_imgs = images([-x for x in scis], rmss, rms0, [-x for x in scis_m], rmss_m)
     noise_imgs = images(noise, rmss, rms0, noise_m, rmss_m)
     del noise
-    if not ORACLE:
+    if not (ORACLE or SAVE_SECTION):
         del noise_m
     def count_all(tag):
         c = {f"{k}_data": len(detect(v, k)) for k, v in full.items()}
@@ -621,6 +740,11 @@ def main() -> None:
     faint = {k: round(faint_false_fraction(full[k], neg_imgs[k], k, CAL[k], k_eff if k == "max_matched" else 1.0), 4)
              for k in ("max_matched", "nircam_opt")}
     log.info("faint false fractions (negated over data, faintest factor of two): %s", faint)
+    if SAVE_SECTION:
+        tpl = {"max_matched": (W, names, MM["k_eff"], MM["sigmas"])}
+        if UNION:
+            tpl["union"] = (UN["W"], [BANDS[i] for i in cov], UN["k_eff"], UN["sigmas"])
+        save_section(OUT, full, neg_imgs, noise_imgs, scis_m, rmss_m, noise_m, tpl)
     del neg_imgs, noise_imgs
     res = {}
     for name, sedlist in seds.items():
@@ -637,12 +761,15 @@ def main() -> None:
             log.info("%s: oracle stacks for %d SEDs, equal-purity thresholds %s", name, len(orw), [round(t, 3) for t in orthr])
         sel = {"full_pipeline": [], "single_template": [], "disagree": []}
         offsets = []                                               # catalog position - injected position (px), detected
+        rows = []                                                  # v18: one record per injection
         for m in mags[name]:
             f = 10 ** (-0.4 * (m - ZP))
             hit = {k: 0 for k in comp}
             nfull = nsingle = ndis = 0
             for ip, (y, x) in enumerate(positions):
                 sed = sedlist[ip % len(sedlist)]
+                row = {"sed_class": name, "sed_index": ip % len(sedlist), "mag": float(m), "y": int(y), "x": int(x)}
+                rows.append(row)
                 wsl = (slice(y - h, y + h), slice(x - h, x + h))
                 ws = [s[wsl].copy() for s in scis]
                 wr = [r[wsl] for r in rmss]
@@ -657,8 +784,10 @@ def main() -> None:
                 if ORACLE:
                     i_ = ip % len(sedlist)
                     o = detect(smoothed_template(wm, wrm, orw[i_], KERNEL, orsig[i_]), "nircam_opt", thresh=orthr[i_])
-                    if len(o) and np.hypot(o["x"] - h, o["y"] - h).min() < 2.5:
+                    dd = np.hypot(o["x"] - h, o["y"] - h) if len(o) else np.array([np.inf])
+                    if dd.min() < 2.5:
                         hit["oracle"] += 1
+                    record(row, "oracle", o, dd)
                 fb = {}
                 for meth, img in images(ws, wr, w0, wm, wrm, fb).items():
                     if meth == "max_matched":
@@ -668,6 +797,7 @@ def main() -> None:
                     dd = np.hypot(o["x"] - h, o["y"] - h) if len(o) else np.array([np.inf])
                     if dd.min() < 2.5:
                         hit[meth] += 1
+                    record(row, meth, o, dd)
                     if meth == "max_matched":
                         omm, dmm = o, dd
                 if ix is None:                                     # no selection template for this class
@@ -681,6 +811,7 @@ def main() -> None:
                 else:
                     infull = False
                 nfull += infull; nsingle += single; ndis += infull != single
+                row.update(sel_full=infull, sel_single=single)
             for meth in comp:
                 comp[meth].append(hit[meth] / len(positions))
             for k_, v_ in (("full_pipeline", nfull), ("single_template", nsingle), ("disagree", ndis)):
@@ -688,6 +819,8 @@ def main() -> None:
             log.info("%s m = %.2f: %s; selection on %s: full %.2f, single %.2f, disagree %.3f", name, m,
                      {k: round(v[-1], 2) for k, v in comp.items()}, sel_t, sel["full_pipeline"][-1],
                      sel["single_template"][-1], sel["disagree"][-1])
+        from astropy.table import Table
+        Table(rows=rows).write(OUT / f"injections_{name}.fits", overwrite=True)
         fit = {}
         for meth, c in comp.items():
             fit[meth] = m50_of(mags[name], c)
@@ -701,7 +834,8 @@ def main() -> None:
                                    "max_abs_difference": round(float(np.max(np.abs(np.subtract(sel["full_pipeline"], sel["single_template"])))), 4),
                                    "offset_px_quantiles_50_90_99": [round(float(q), 3) for q in np.quantile(np.hypot(*np.array(offsets)[:, 1:].T), [0.5, 0.9, 0.99])] if offsets else None}}
         log.info("%s: m50 %s; minus chi-mean %s", name, {k: v["m50"] for k, v in fit.items()}, res[name]["delta_m50_vs_chi_mean"])
-    out = {"noise_model": "weight_map" if WEIGHT_NOISE else "measured", "c_b": CB, "positions_from": POSITIONS_FROM or None,
+    out = {"noise_model": "weight_map" if WEIGHT_NOISE else "measured", "c_b": CB, "g_b": GB or None,
+           "calibration_noise": "colored" if COLORED else "white", "positions_from": POSITIONS_FROM or None,
            "section": {"x0": x0, "y0": y0, "size": SIZE}, "k_eff": round(k_eff, 3), "templates": names, "counts": counts,
            "injected_r_e_arcsec": RE_ARCSEC,
            "counts_release_thresholds": counts_release, "thresholds": {"equal_purity": {k: round(v, 4) for k, v in CAL.items()},
