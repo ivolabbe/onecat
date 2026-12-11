@@ -150,6 +150,8 @@ def depth_table(dm: dict, lower: dict) -> str:
             v, lo = dm[c].get(k), lower.get(c, {}).get(k)
             h += _cell(_fmt(v), v) if v is not None or lo is None else _cell("&gt;&nbsp;" + _fmt(lo), lo)
         h += "</tr>"
+        if k == "oracle":                                           # the oracle is a bound, not a scheme: rule it off
+            h += f'<tr class="sep"><td colspan="{len(cols) + 1}"></td></tr>'
     return '<div class="scroll"><table class="grid">' + h + "</tbody></table></div>"
 
 
@@ -212,7 +214,8 @@ table.grid{border-collapse:separate;border-spacing:3px;width:auto;min-width:100%
 .grid td.row{text-align:right;font-size:15px;white-space:nowrap;padding-right:10px}
 .grid td.dlt{text-align:center;padding:10px 6px;min-width:60px;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;background:var(--div-mid)}
 .grid td.na{color:var(--mute);font-weight:400}
-.grid td.plain{background:transparent;font-weight:400}"""
+.grid td.plain{background:transparent;font-weight:400}
+.grid tr.sep td{padding:0;height:3px;background:var(--ink)}"""
 
 JS = """for (const td of document.querySelectorAll('td.dlt[data-v]')) {
   const v = parseFloat(td.dataset.v), q = Math.min(1, Math.abs(v) / (v >= 0 ? 0.36 : 0.64)) ** 0.75;
