@@ -32,7 +32,7 @@ Input layout (`data/`, or what `make_mock.py` writes): `uds_<band>_sci.fits` (10
 | 4, 5 | aperpy `combine_catalogs_kronlike.py`, `make_supercatalog.py` with ABC-Kron (`USE_ABCKRON`, `ABCKRON_APPLY = 'rescale'`) | `catalogs/ALL_onecat/f444w/*_SUPER_CATALOG_ABCKRON.fits` and its report |
 | 6 | `onecat.qa` | `qa/qa.json`, `qa/qa_stats.png`, `qa/qa_stamps_p*.png` |
 | 7 | `onecat.inject.completeness`: max-matched and a NIRCam-opt stack on the same injections | `completeness_*.ecsv` |
-| 8 | mock only: entries without an injected source in the faintest x2 | `summary.json` |
+| 8 | `onecat.inject.outskirts`: false detections in the faintest x2, noise peaks (negated data) and detections that real sources add on their outskirts (catalog re-injected with Sersic n = 1 and 4; mock: also the truth) | `summary.json` |
 
 `summary.json` collects the numbers: sources and threshold (G and det_snr), K_eff, the catalog columns that carry
 onecat's bits, the ABC-Kron checks, the QA percentages, the 50% completeness magnitudes per stack and per SED bit, and
@@ -40,23 +40,25 @@ the runtime.
 
 ## Results (2026-12-11)
 
-Runtime on the laptop: 3.6 min (UDS) and 3.8 min (mock); aperpy `source_extract.py` takes 95 s of it, ABC-Kron 35 s,
-the completeness step 75 s. ABC-Kron's tot_cor_abc is added next to tot_cor (`ABCKRON_APPLY = 'none'`): `rescale`
-needs its catalog-kind check, which wants more S/N > 20 rows than a 512 px cutout has (UDS: 18).
+Runtime on the laptop: 4.6 min (UDS) and 5.8 min (mock); aperpy `source_extract.py` takes 95 s of it, ABC-Kron 35-45 s,
+completeness 72 s, the purity step 45 s (UDS) and 99 s (mock). `ABCKRON_APPLY = 'none'` adds tot_cor_abc next to
+tot_cor: `rescale` needs the catalog-kind check, which wants 30 rows at S/N > 20 (UDS: 18).
 
-| | UDS cutout (`data/`) | mock (`mock_data/`) |
+| | UDS cutout (`data/`) | mock (`mock_data/`, 254 sources to 32 AB) |
 |---|---|---|
-| onecat sources | 136 | 206 (154 injected) |
-| threshold: G / det_snr | 3.89 sigma / 4.37 | 3.00 sigma / 3.57 |
+| onecat sources | 136 | 161 |
+| threshold: G / det_snr | 3.89 sigma / 4.37 | 3.13 sigma / 3.68 |
 | K_eff (12 templates: 8 lines + 4 SEDs) | 7.9 | 7.7 |
-| aperpy rows / use_phot | 136 / 103 | 206 / 131 |
-| ABC-Kron: rows with tot_cor_abc, median tot_cor_abc / tot_cor | 105, 1.02 | 131, 0.91 |
-| QA faintest 100: stack S/N < 2, no band > 3 sigma, 40% or more bands negative | 1%, 12%, 6% | 11%, 31%, 20% |
-| m50 flat f_nu (AB, F444W): max-matched / NIRCam opt / bit flat | 29.30 / 29.36 / 29.27 | 30.91 / 30.98 / 30.85 |
-| m50 F410M line: max-matched / NIRCam opt / bit line_f410m | 28.77 / 27.88 / 28.77 | 30.40 / 29.88 / 30.33 |
-| mock truth, faintest x2: farther than 3 r_e from any injected source | | 45%, against 5.5% from the negated data |
+| aperpy rows / use_phot | 136 / 103 | 161 / 97 |
+| ABC-Kron: rows with tot_cor_abc; checks | 105; ok | 86; matching failed (59 of 71 use_phot rows on valid pixels: ABC-Kron's own detection misses faint onecat sources) |
+| QA faintest 100: stack S/N < 2, no band > 3 sigma, 40% or more bands negative | 1%, 12%, 6% | 8%, 46%, 10% |
+| m50 flat f_nu (AB, F444W): max-matched / NIRCam opt / bit flat | 29.30 / 29.36 / 29.27 | 30.97 / 31.11 / 30.95 |
+| m50 F410M line: max-matched / NIRCam opt / bit line_f410m | 28.77 / 27.88 / 28.77 | 30.53 / 29.94 / 30.51 |
+| faintest x2 (det_snr): entries | 4.37-8.74: 61 | 3.68-7.36: 81 |
+| false, noise peaks (negated data) | 9.1% | 9.9% |
+| false, outskirts of real sources (re-injection, n = 1 / n = 4) | 20 +- 6% / 44 +- 9% | 48 +- 8% / 146 +- 13% |
+| mock: outskirts with the true profiles; measured against the truth | | 52 +- 8%; 45.7% of entries farther than 3 px from every source |
 
-For a flat f_nu source the search over 12 templates costs max-matched 0.06-0.07 mag against the NIRCam-opt stack; for
-a line in F410M it gains 0.5 mag (mock) and 0.9 mag (UDS). The mock's truth check counts what the negated data cannot
-see: fragments of its large disks and noise peaks on their outskirts. In pure noise (no sources) the positive and
-negated counts agree (12 and 14 at G >= 3).
+Percentages of the faintest x2 are of its entries (the outskirt fraction can exceed 100%: it counts expected induced
+detections, an upper estimate in crowded fields). On 16 isolated galaxies of a 1024 px noise canvas the re-injection
+gives 80 induced detections in the faintest x2, measured 84.

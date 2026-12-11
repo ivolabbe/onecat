@@ -2,8 +2,10 @@
 
 The ten bands of the cutout (F606W, F814W, F115W ... F444W with the medium bands F335M and F410M) on a 512 x 512 px
 grid at 0.04"/px with a TAN WCS; Gaussian PSFs of each band's FWHM; white noise from the weight maps (a deeper disk
-with twice the weight); about 150 galaxies (Sersic x PSF, onecat.inject.render) with five SED classes (flat f_nu, red
-continuum, a line emitter in F410M, LRD-like, quiescent) and four stars.
+with twice the weight); 250 galaxies (Sersic x PSF, onecat.inject.render) from 20 to 32 AB in F444W with counts
+dN/dm ~ 10^(0.2 m) and about 15 brighter than 26 AB (deep NIRCam counts, so the detection limit near 30.5 AB lies inside
+the range and bright halos overlap as in real data), five SED classes (flat f_nu, red continuum, a line emitter in
+F410M, LRD-like, quiescent) and four stars.
 
 Writes, in the input directory (default ./mock_data), the files the real cutout has:
     uds_<band>_sci.fits, uds_<band>_wht.fits   science (10 nJy, AB zero point 28.9) and inverse variance
@@ -39,7 +41,8 @@ SIZE = 512
 ZP = 28.9                        # 10 nJy
 PSF_HALF = 50
 CENTER = (34.40, -5.20)          # deg, UDS-like
-N_GAL, N_STAR = 150, 4
+N_GAL, N_STAR = 250, 4
+MAG_RANGE, COUNT_SLOPE = (20.0, 32.0), 0.2      # F444W AB; dN/dm ~ 10^(COUNT_SLOPE m)
 SEED = 2026
 
 
@@ -83,9 +86,10 @@ def main(out: Path) -> None:
     for b in BANDS:
         fits.PrimaryHDU(psfs[b]).writeto(out / "psfs" / f"{b}_psf.fits", overwrite=True)
 
-    # sources: magnitudes in F444W with counts rising to the faint end, sizes shrinking with magnitude
+    # sources: magnitudes in F444W from dN/dm ~ 10^(0.2 m) (inverse CDF), sizes shrinking with magnitude
     kinds = rng.choice(["flat", "red", "line", "lrd_z6", "quiescent_z3"], N_GAL, p=[0.4, 0.25, 0.15, 0.1, 0.1])
-    mag = 22.0 + 8.0 * rng.power(2.2, N_GAL)                # 22-30 AB
+    span = 10 ** (COUNT_SLOPE * (MAG_RANGE[1] - MAG_RANGE[0])) - 1
+    mag = MAG_RANGE[0] + np.log10(1 + rng.uniform(0, 1, N_GAL) * span) / COUNT_SLOPE
     re_arcsec = np.clip(10 ** (np.log10(0.25) - 0.12 * (mag - 24) + rng.normal(0, 0.25, N_GAL)), 0.02, 1.0)
     rows = []
     for i in range(N_GAL + N_STAR):

@@ -14,7 +14,9 @@ default data/ if it holds one, else the mock (make_mock.py writes it to mock_dat
     6. onecat.qa                      catalog statistics, stamps of the faintest sources
     7. onecat.inject.completeness     max-matched and a NIRCam-opt stack on the same injections, per stack and per
                                       SED bit, for a flat f_nu and an F410M line SED
-    8. truth check (mock only)        false fraction in the faintest x2 against the injected sources
+    8. onecat.inject.outskirts        false detections in the faintest x2: noise peaks (negated data) and detections
+                                      that real sources add on their outskirts (the catalog re-injected; mock: also
+                                      the truth, and the fraction measured against the injected sources)
 Writes WORK_DIR/summary.json and prints it.
 """
 from __future__ import annotations
@@ -115,20 +117,69 @@ def _m50(mags, detected) -> float | None:
         return None
 
 
-def truth_check(work: Path, data: Path) -> dict:
-    """Mock only: catalog entries farther than max(3 px, 3 r_e) from every injected source (noise peaks, also those on
-    the outskirts of galaxies, which the negated data cannot show), overall and in the faintest factor of two."""
+def _sources(fluxes: dict[str, np.ndarray], re_pix: np.ndarray, n: np.ndarray, q: np.ndarray,
+             theta: np.ndarray) -> Table:
+    t = Table({f"flux_{b}": np.clip(np.nan_to_num(np.asarray(f, float)), 0, None) for b, f in fluxes.items()})
+    t["re_pix"], t["n"], t["q"], t["theta"] = re_pix, n, q, theta
+    return t
+
+
+def _half_light_radius(psf: np.ndarray) -> float:
+    yy, xx = np.indices(psf.shape)
+    r = np.hypot(xx - psf.shape[1] // 2, yy - psf.shape[0] // 2).ravel()
+    order = np.argsort(r)
+    return float(r[order][np.searchsorted(np.cumsum(psf.ravel()[order]) / psf.sum(), 0.5)])
+
+
+def purity_run(work: Path, data: Path, seed: int = 3) -> dict:
+    """False detections in the faintest factor of two in det_snr: noise peaks (negated data) and detections that real
+    sources add on their outskirts (re-injection of the catalog's sources, onecat.inject.outskirts; Sersic n = 1 and 4
+    bracket the unmeasured profiles). Mock: also the truth sources re-injected with their true profiles, and the
+    measured fraction of entries farther than the match radius from every injected source."""
+    import onecat as oc
+    from onecat.adapters.aperpy import group_inputs, load_config
+
+    bands, files, gpath = group_inputs(load_config(HERE / "config"), "ALL", "f444w")
+    b = oc.Bands.from_fits(files)
+    det = oc.read_detection(gpath)
+    segmap = fits.getdata(str(gpath).replace(".fits", "_segmap.fits"))
+    valid = np.all([w > 0 for w in b.read_rows(0, b.shape[0])[1]], axis=0)
     cat = Table.read(work / "catalogs/ALL_onecat/ALL_onecat_cat.fits")
-    truth = Table.read(data / "truth.fits")
-    d = np.hypot(cat["x"][:, None] - truth["x"][None, :], cat["y"][:, None] - truth["y"][None, :])
-    near = (d < np.maximum(3.0, 3 * np.asarray(truth["re_arcsec"]) / 0.04)[None, :]).any(axis=1)
-    t = float(cat.meta["SNRTHR"])
-    faint = (cat["det_snr"] >= t) & (cat["det_snr"] < 2 * t)
-    return {"injected": len(truth), "entries": len(cat), "faint_x2_entries": int(faint.sum()),
-            "faint_x2_unmatched_pct": round(100 * float((~near[faint]).mean()), 1),
-            "all_unmatched_pct": round(100 * float((~near).mean()), 1),
-            "negated_estimate_faint_x2_pct": round(100 * float(Table.read(
-                work / "catalogs/ALL_onecat/ALL_onecat_purity.ecsv").meta["faint_false_fraction"]), 1)}
+    lo = det.thresh_flag
+    n_bin = int(np.sum((cat["det_snr"] >= lo) & (cat["det_snr"] < 2 * lo)))
+    psf = fits.getdata(data / "psfs" / "f444w_psf.fits").astype(np.float64)
+    cfg = oc.InjectConfig(window=160, match_radius=3.0)
+    rng = np.random.default_rng(seed)
+    out = {"faint_x2_det_snr": [round(lo, 2), round(2 * lo, 2)], "faint_x2_entries": n_bin,
+           "negated_pct": round(100 * float(Table.read(gpath.parent / "ALL_onecat_purity.ecsv").meta["faint_false_fraction"]), 1)}
+
+    def fraction(src: Table, xy: np.ndarray) -> str:
+        pos = oc.empty_positions(rng, segmap, valid, len(src), margin=cfg.window // 2)
+        _, induced = oc.induced_detections(b, det, psf, src, pos, cfg)
+        f, e = oc.outskirt_fraction(induced, xy, valid, (lo, 2 * lo), 1, n_bin)
+        return f"{100 * f:.0f} +- {100 * e:.0f}"
+
+    t0 = time.time()
+    sup = Table.read(next((work / "catalogs/ALL_onecat/f444w").glob("*_SUPER_CATALOG.fits")))
+    q = np.clip(np.nan_to_num(np.asarray(sup["b_image"], float) / np.asarray(sup["a_image"], float), nan=1.0), 0.2, 1.0)
+    r50 = np.nan_to_num(sup["flux_radius"].quantity.to_value("arcsec") / 0.04)                     # px
+    re_circ = np.sqrt(np.clip(r50 ** 2 - _half_light_radius(psf) ** 2, 0.0, None))     # PSF removed in quadrature
+    xy = np.c_[sup["x"], sup["y"]]
+    for n in (1.0, 4.0):
+        src = _sources({x: sup[f"f_{x}"] for x in bands}, re_circ / np.sqrt(q), np.full(len(sup), n), q,
+                       np.deg2rad(sup["theta_J2000"].quantity.to_value("deg")))
+        out[f"outskirts_catalog_n{n:g}_pct"] = fraction(src, xy)
+    if (data / "truth.fits").exists():
+        tr = Table.read(data / "truth.fits")
+        src = _sources({x: tr[f"f_{x}"] for x in bands}, np.asarray(tr["re_arcsec"]) / 0.04, tr["n"], tr["q"],
+                       tr["theta"])
+        out["outskirts_truth_profiles_pct"] = fraction(src, np.c_[tr["x"], tr["y"]])
+        d = np.hypot(cat["x"][:, None] - tr["x"][None, :], cat["y"][:, None] - tr["y"][None, :]).min(axis=1)
+        faint = (cat["det_snr"] >= lo) & (cat["det_snr"] < 2 * lo)
+        out["truth_unmatched_pct"] = round(100 * float(np.mean(d[faint] > cfg.match_radius)), 1)
+        out["truth_injected"] = len(tr)
+    log.info("purity of the faintest x2: %s (%.0f s)", out, time.time() - t0)
+    return out
 
 
 def main() -> None:
@@ -184,8 +235,7 @@ def main() -> None:
         "qa_all_pct": qa["all"], "qa_faintest_pct": qa["faintest"], "qa_stamp_pages": qa["stamp_pages"],
     }
     summary["completeness_m50_ab"] = completeness_run(work, data)
-    if (data / "truth.fits").exists():
-        summary["truth"] = truth_check(work, data)
+    summary["purity_faint_x2"] = purity_run(work, data)
     summary["runtime_s"] = round(time.time() - t_start)
     (work / "summary.json").write_text(json.dumps(summary, indent=1, default=str))
     print(json.dumps(summary, indent=1, default=str))
