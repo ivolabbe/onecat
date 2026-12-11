@@ -15,6 +15,22 @@ def test_gaussianize_is_monotonic_and_finite_in_the_tail():
     assert gaussianize(np.array([1.0]), 1.0)[0] == pytest.approx(1.0)
 
 
+def test_gaussianize_keeps_the_sign_in_the_lower_tail():
+    # S_max < ~-10 underflows Phi(S)^K_eff; the upper-tail asymptote there turned a bright negative source (negated
+    # data, negative artifacts) into a bright positive detection (v18: 1410 bright max-matched negated detections).
+    s = np.array([-1e4, -300.0, -50.0, -20.0, -11.0, -10.0, -9.0, -3.0, 0.0, 3.0, 9.0, 20.0, 50.0])
+    for k in (1.0, 14.6, 25.0):
+        g = gaussianize(s, k)
+        assert np.all(np.isfinite(g)) and np.all(np.diff(g) > 0)
+        assert np.all(g[s < 0] < 0)
+
+
+def test_snr_from_significance_keeps_the_sign_in_the_lower_tail():
+    g = np.array([-1e4, -300.0, -130.0, -50.0, -5.0, 0.0, 5.0, 50.0])
+    s = snr_from_significance(g, 14.6)
+    assert np.all(np.isfinite(s)) and np.all(np.diff(s) > 0) and np.all(s[g < 0] < 0)
+
+
 def test_snr_from_significance_inverts_gaussianize():
     s = np.array([-2.0, 0.0, 1.0, 3.0, 5.0, 8.0, 20.0, 35.0, 60.0, 500.0])
     for k in (1.0, 5.0, 25.0):
