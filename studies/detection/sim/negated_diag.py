@@ -64,7 +64,7 @@ def main() -> None:
     n = Table.read(run / "section" / "cat_max_matched_negated.fits")
     edge = 20
     inside = (d["x"] > edge) & (d["y"] > edge) & (d["x"] < s[MATCH_BAND].shape[1] - edge) & (d["y"] < s[MATCH_BAND].shape[0] - edge)
-    pick = d[inside & (d["a"] < 2.5) & (d["near_dist"] > 25) & (d["cpeak"] > 100)]
+    pick = d[inside & (d["a"] < 3.0) & (d["near_dist"] > 15) & (d["cpeak"] > 100)]   # stars and compact sources
     log.info("bright compact isolated detections: %d", len(pick))
     prof = {b: [] for b in SHOW}
     for row in pick:
@@ -89,23 +89,41 @@ def main() -> None:
     ax.legend(fontsize=7)
     fig.tight_layout()
     fig.savefig(out / "profiles.png")
+    # hosts of the negated detections: the S/N profile of the winning band around them, out to 40 px (a negative bowl
+    # in the data is what the negated data detect)
+    bowl = {}
+    for b in SHOW:
+        sel = n[(n["template"] == f"line_{b}") & (n["x"] > 45) & (n["y"] > 45) & (n["x"] < s[b].shape[1] - 45) & (n["y"] < s[b].shape[0] - 45)]
+        if len(sel) == 0:
+            continue
+        pr = np.array([radial_profile(s[b], r["x"], r["y"], rmax=40) for r in sel])
+        rmin = np.argmin(pr[:, 3:], axis=1) + 3
+        bowl[b] = {"n": len(sel), "median_profile_snr": np.round(np.median(pr, axis=0), 2).tolist(),
+                   "median_min_snr_r_ge_3": round(float(np.median(pr[np.arange(len(sel)), rmin])), 2),
+                   "median_radius_of_min": float(np.median(rmin)),
+                   "fraction_min_below_minus1": round(float(np.mean(pr[np.arange(len(sel)), rmin] < -1)), 3)}
+        log.info("hosts of negated line_%s: %s", b, {k: v for k, v in bowl[b].items() if k != "median_profile_snr"})
+    (out / "bowls.json").write_text(json.dumps(bowl, indent=1))
     det = fits.getdata(run / "section" / "det_max_matched.fits")
     top = n[np.argsort(-np.asarray(n["cpeak"]))[:16]]
-    cols = ["data G", "winning band", "F444W"]
-    fig, axes = plt.subplots(len(top), 3, figsize=(4.5, 1.5 * len(top)), dpi=110, squeeze=False)
-    h = 20
+    cols = ["data G", "band / peak", "F444W / peak", "band - F444W"]
+    fig, axes = plt.subplots(len(top), 4, figsize=(6, 1.5 * len(top)), dpi=110, squeeze=False)
+    h = 30
     for i, row in enumerate(top):
         iy, ix = int(round(row["y"])), int(round(row["x"]))
         sl = (slice(iy - h, iy + h + 1), slice(ix - h, ix + h + 1))
         tb = row["template"].replace("line_", "") if row["template"].startswith("line_") else MATCH_BAND
-        for j, im in enumerate([det[sl], s[tb][sl] if tb in s else None, s[MATCH_BAND][sl]]):
+        f = s[MATCH_BAND][sl] / s[MATCH_BAND][sl].max()
+        b = s[tb][sl] / s[tb][sl].max() if tb in s else None
+        panels = [(det[sl], 10), (b, 0.05), (f, 0.05), (None if b is None else b - f, 0.03)]
+        for j, (im, v) in enumerate(panels):
             a = axes[i, j]
             a.set_xticks([])
             a.set_yticks([])
             if im is not None:
-                a.imshow(im, origin="lower", cmap="RdBu_r", vmin=-10, vmax=10)
+                a.imshow(im, origin="lower", cmap="RdBu_r", vmin=-v, vmax=v)
             if i == 0:
-                a.set_title(cols[j], fontsize=7)
+                a.set_title(f"{cols[j]} (+-{v:g})", fontsize=6)
         axes[i, 1].set_ylabel(f"{row['template']}\ncpeak {row['cpeak']:.0f}", fontsize=6)
     fig.tight_layout()
     fig.savefig(out / "negated_stamps.png")
