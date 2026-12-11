@@ -58,7 +58,7 @@ def smoothed_snr(scis: Sequence[np.ndarray], rmss: Sequence[np.ndarray], kernel:
     out = []
     for s, r in zip(scis, rmss, strict=True):
         ok = np.isfinite(r)
-        out.append(smooth(np.where(ok, s / np.where(ok, r, 1.0), -np.inf), kernel))
+        out.append(smooth(np.where(ok, s / np.where(ok, r, 1.0), -np.inf), kernel, separable=True))
     return out
 
 

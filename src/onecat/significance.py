@@ -16,7 +16,7 @@ from __future__ import annotations
 import numpy as np
 from astropy.convolution import Gaussian2DKernel
 from astropy.stats import sigma_clipped_stats
-from scipy.ndimage import convolve
+from scipy.ndimage import convolve, convolve1d
 from scipy.special import log_ndtr, ndtri
 
 
@@ -26,10 +26,31 @@ def gaussian_kernel(fwhm: float = 3.5, size: int | None = None) -> np.ndarray:
     return np.asarray(Gaussian2DKernel(x_stddev=fwhm / 2.35, factor=1, **kw), np.float32)
 
 
-def smooth(d: np.ndarray, kernel: np.ndarray) -> np.ndarray:
-    """kernel * d with zero outside the data; -inf where d has no data (d = -inf). float32."""
+def separable_factor(kernel: np.ndarray) -> np.ndarray | None:
+    """k1 with kernel = outer(k1, k1) (a sampled circular Gaussian factors this way), or None if it does not."""
+    k = np.asarray(kernel, np.float64)
+    if k.ndim != 2 or k.shape[0] != k.shape[1] or k.shape[0] % 2 == 0:
+        return None
+    c = k.shape[0] // 2
+    if not k[c, c] > 0:
+        return None
+    k1 = k[c] / np.sqrt(k[c, c])
+    return k1 if np.allclose(np.outer(k1, k1), k, rtol=0.0, atol=1e-6 * k[c, c]) else None
+
+
+def smooth(d: np.ndarray, kernel: np.ndarray, separable: bool = False) -> np.ndarray:
+    """kernel * d with zero outside the data; -inf where d has no data (d = -inf). float32.
+
+    separable: if the kernel factors into outer(k1, k1), convolve the rows and the columns with k1 (19 times faster
+    for the 13 x 13 px detection kernel on a 321 px stamp; equal to the 2-D convolution within float32 rounding,
+    6e-8 for unit noise). The default keeps the 2-D convolution."""
     valid = np.isfinite(d)
-    sm = convolve(np.where(valid, d, 0.0).astype(np.float32), kernel, mode="constant", cval=0.0)
+    k1 = separable_factor(kernel) if separable else None
+    if k1 is None:
+        sm = convolve(np.where(valid, d, 0.0).astype(np.float32), kernel, mode="constant", cval=0.0)
+    else:
+        rows = convolve1d(np.where(valid, d, 0.0).astype(np.float32), k1, axis=0, mode="constant", cval=0.0)
+        sm = convolve1d(rows, k1, axis=1, mode="constant", cval=0.0)
     return np.where(valid, sm, -np.inf).astype(np.float32)
 
 

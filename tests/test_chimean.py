@@ -80,3 +80,18 @@ def test_write_and_read(tmp_path):
     assert back.sigmas == pytest.approx(img.sigmas) and back.positive and back.kernel_fwhm == img.kernel_fwhm
     scis, whts = bands.read_window(0, 120, 0, 120)
     assert np.array_equal(back.window(scis, whts), img.window(scis, whts))
+
+
+def test_separable_smoothing_equals_the_two_dimensional_convolution():
+    from onecat.significance import separable_factor, smooth
+
+    rng = np.random.default_rng(6)
+    a = rng.normal(size=(150, 170)).astype(np.float32)
+    a[:20, :30] = -np.inf                                               # no data
+    k = gaussian_kernel(3.5)
+    fast, ref = smooth(a, k, separable=True), smooth(a, k)
+    assert separable_factor(k) is not None and np.array_equal(np.isfinite(fast), np.isfinite(ref))
+    assert np.allclose(fast[np.isfinite(ref)], ref[np.isfinite(ref)], atol=1e-6)
+    box = np.ones((5, 5), np.float32) / 25
+    box[0, 0] = 0.0                                                     # does not factor: the 2-D convolution is used
+    assert separable_factor(box) is None and np.array_equal(smooth(a, box, separable=True), smooth(a, box))
