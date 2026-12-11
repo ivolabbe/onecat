@@ -10,6 +10,7 @@ from onecat.config import DetectConfig, SegmentConfig
 from onecat.detimage import DetectionImage, smoothed_max
 from onecat.inject import (
                            InjectConfig,
+                           PopulationMix,
                            block_ids,
                            completeness,
                            empty_positions,
@@ -53,6 +54,7 @@ __all__ = [
                            "DetectionImage",
                            "InjectConfig",
                            "NoiseFactors",
+                           "PopulationMix",
                            "SegmentConfig",
                            "Segmentation",
                            "Template",

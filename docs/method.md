@@ -55,3 +55,32 @@ faintest 0.75 mag above the limit that are expected to be spurious (2.5 log₁�
 Sources (Sérsic, default exponential with r_e = 0.07", convolved with the one PSF, scaled per band by an SED) are added
 at empty positions; G is rebuilt in a window around each with the data's noise factors, σ_k, K_eff and threshold.
 Every S_k is linear, so this is exact away from the window edge. A detection within 2.5 px recovers the source.
+
+### Population mix
+
+The SED of an injected source can be drawn from a fixed population mix (`PopulationMix`), a table that is the same
+for every field. A class is a redshift bin (edges 0, 1, 2, 3, 4.5, 6, 8, 20 in the EAZY z_phot) and, below z = 4.5, a
+rest-frame color: blue (U − V < 0.3), mid (0.3 to 0.8) or red (> 0.8), AB, from the EAZY rest-frame fluxes. This
+gives 15 classes. Sources are those with a total F444W flux of S/N ≥ 10 and z_phot > 0; stars are not removed.
+
+- **Shares.** The fraction of the sources in each class, in bins of 1 mag from 22 to 29 in total F444W (AB), from
+  the DJA catalogs of GOODS-S (v7.2) and GOODS-N (v7.3) together (46,414 sources in the bins). `fractions(mag)`
+  interpolates linearly between the bin centers. Brighter than 22.5 and fainter than 28.5 AB it returns the shares of
+  the first and last bin: every share fainter than 28.5 AB is an extrapolation.
+- **SEDs.** For each class, the median of the rest-frame best-fit spectra (EAZY coefficients times templates, each
+  normalized over 5100-5800 Å) of up to 1000 members in the DJA PRIMER-UDS-south catalog (v7.2), placed at the median
+  redshift of the class, with the IGM of Inoue et al. (2014), averaged over each band (EAZY filter curves) and divided
+  by the F444W value. The z = 8-20 class rests on 66 spectra, the others on 251 to 1000.
+
+![Shares against magnitude and the class SEDs](img/population_mix.png)
+
+Size of the known approximations, in percentage points (pp) of a class share:
+
+| Approximation | Largest change of a class share |
+|---|---|
+| GOODS-S against GOODS-N (field-to-field difference) | 5.3 pp |
+| A 1-5 µm stack magnitude used in place of F444W (class offsets −0.24 to +0.83 mag), 25 to 28.5 AB | 1.3 pp |
+| The same, 23 to 25 AB | 4.9 pp |
+
+Sources whose flux sits in one or a few bands (single emission lines, little red dots, z > 15) are not in the mix
+at their true, sub-percent shares; their completeness is measured with their own injected sets (the template bank).

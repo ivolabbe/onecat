@@ -57,6 +57,15 @@ tab = oc.completeness(bands, det, psf, sed, mags, pos)       # sed: flux per ban
 m50, width = oc.logistic_fit(tab["mag"], tab["detected"])
 ```
 
+SEDs of injected sources from the population mix:
+
+```python
+mix = oc.PopulationMix.load()
+k = mix.draw(rng, mags)                                      # class of each source, by its F444W AB magnitude
+sed = mix.seds(bands.names)[k]                               # flux per band for unit flux in F444W
+sed = mix.seds(bands.names, weights=w)[k]                    # or for unit flux in the flux stack with weights w
+```
+
 Total-magnitude image for ABC-Kron (flux stack of every band redward of 1 µm and its error):
 
 ```python
@@ -83,6 +92,15 @@ at z = 3, a typical star-forming galaxy at z = 7 and a little red dot at z = 6 (
 average LRD SED and the EAZY filter curves). Line templates only for non-HST bands (a line in a broad HST band adds a few percent to its flux;
 HST bands still count in the SEDs). Templates whose main band covers less than 10% of the footprint are dropped
 (`covered_bank`, `DetectConfig.min_coverage`); on MINERVA-UDS this gives 17 lines + 4 SEDs.
+
+## Population mix
+
+`PopulationMix.load()` reads `src/onecat/data/population_mix.json`: 15 SED classes (redshift bins 0-1, 1-2, 2-3,
+3-4.5, each split at rest-frame U − V = 0.3 and 0.8 into blue, mid and red; 4.5-6, 6-8 and 8-20 as one class each),
+their share of the sources in seven F444W AB bins from 22 to 29, and each class's SED in the 30 ACS and NIRCam
+bands. Outside 22.5-28.5 AB the shares of the nearest bin are used. The table is made by
+`scripts/make_population_mix.py` from DJA EAZY fits (shares: GOODS-S and GOODS-N; SEDs: PRIMER-UDS). Figure:
+`docs/img/population_mix.png`; definitions and limits: `docs/method.md`.
 
 ## Tests
 

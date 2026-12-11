@@ -158,6 +158,10 @@ clear gain over the SEP result.
 - J7. **Blended pairs** for deblending: two sources at a grid of separations (0.5–3 times the kernel FWHM) and flux
   ratios (1–10), on blank noise and next to real sources; recorded: both recovered, merged into one, or split
   into spurious pieces, and the position error of each.
+- J8. **Population mix.** A fixed table of SED classes (redshift bin, rest-frame color) with their share of the
+  sources per F444W AB magnitude bin and each class's SED as band values, to draw the SED of an injected source
+  from its magnitude without a photometric-redshift catalog of the field (`PopulationMix`). Rare classes
+  (single lines, little red dots, z > 15) are not in the mix: they are injected as their own labeled sets.
 
 ## 8. Validation (tests and reports)
 

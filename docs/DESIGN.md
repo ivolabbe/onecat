@@ -31,11 +31,14 @@ src/onecat/
   select.py          single-template selection test (F10)
   purity.py          negated detections, purity table, threshold from purity, equal-purity calibration (P1-P5)
   inject.py          renderer, empty positions, completeness, logistic fit (J1-J5)
+  inject/population.py  PopulationMix: SED classes and their shares against magnitude (J8);
+                     data/population_mix.json
   totals.py          total-magnitude image for ABC-Kron
   io.py              write_detection / read_detection (F13)
   adapters/aperpy.py aperpy drop-in (A1)
   cli.py             `onecat aperpy`
-scripts/             make_shape_templates.py (band values of the shapes)
+scripts/             make_shape_templates.py (band values of the shapes), make_population_mix.py (population mix
+                     from EAZY fits of DJA catalogs)
 validation/          uds_section.py (V9, on OzStar)
 tests/               pytest on mock images
 ```
@@ -140,6 +143,7 @@ t = oc.threshold_for_purity(table, max_false=0.1)
 | test_catalog.py, test_select.py | V4: flags inside the catalog; det_flag equals the single-template test |
 | test_purity.py | V7: negated fraction consistent with 1 on symmetric noise; falls with det_snr with sources |
 | test_inject.py | V8: m50 against the matched-filter prediction; J7 pair designs |
+| test_inject_population.py | J8: packaged table sums to 1 and keeps its numbers; interpolation, draws, stack normalization |
 | test_aperpy.py | V12: aperpy catalog from onecat outputs equals aperpy's own SEP run (needs aperpy installed) |
 | test_uds.py (slow) | V9: reproduces maxmatched_test v11 m50 within 0.02 mag (needs the UDS section) |
 
