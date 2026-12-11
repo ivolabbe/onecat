@@ -20,3 +20,5 @@ data, white-noise mock, per-injection records, section catalogs) with three chan
 
 Run: `bash gen19.sh test` (flat_fnu, 5 positions; the data job writes the section cache, the mock job follows),
 then `bash gen19.sh` (16 jobs). Code: onecat wren, studies/detection/sim; onecat package: $B/v19/onecat_src.
+
+Cancelled 2026-12-12: the test was stopped during setup (no results). Superseded by v20 (one 8192^2 section).

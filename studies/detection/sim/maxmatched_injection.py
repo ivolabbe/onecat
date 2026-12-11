@@ -55,6 +55,10 @@ MM_WEIGHT_NOISE and MM_NOISE_CORR) adds two detection images for the native agai
 max-matched on the native bands (max_matched_native: the same bank, each template smoothed with the release kernel,
 rms_n,b = g_n,b / sqrt(wht_b) with g_n,b the robust sigma of K * (noise_b * sqrt(wht_b)) over ||K|| on the calibration
 noise, its own K_eff) and the positive-only chi-mean smoothed first on the PSF-matched bands (chi_pos_matched).
+v20: the default section is one 8192 px square near the middle of the UDS NIRCam footprint (DEFAULT_REGION), covered in
+the 19 default bands (16 NIRCam, all but F335M/F430M/F480M, plus F435W/F606W/F814W; worst band 97.6% on the 64 px
+coverage grid, the rest SW chip gaps); all 19 are required. v01-v19 used 24 bands, 19 of them required, and the
+automatic MM_SIZE square: MM_REGIONS= (empty) with MM_BANDS and MM_REQUIRED restores it.
 Writes results.json, completeness.png and selection_check.png into the output directory.
 """
 import json
@@ -84,15 +88,15 @@ CACHE = Path(os.environ.get("MM_CACHE", str(OUT)))        # coverage.npz and sec
 ONLY = [x for x in os.environ.get("MM_SEDS", "").split(",") if x]   # e.g. continuum_z9; empty: all
 CONT_RANGE = tuple(float(x) for x in os.environ.get("MM_CONT_RANGE", "26.6,30.0").split(","))
 LRD_RANGE = tuple(float(x) for x in os.environ.get("MM_LRD_RANGE", "25.8,30.6").split(","))
-BANDS = ["f435w", "f606w", "f775w", "f814w", "f850lp", "f090w", "f115w", "f140m", "f150w", "f162m", "f182m", "f200w",
-         "f210m", "f250m", "f277w", "f300m", "f335m", "f356w", "f360m", "f410m", "f430m", "f444w", "f460m", "f480m"]
-REQUIRED = ["f606w", "f814w", "f090w", "f115w", "f140m", "f150w", "f162m", "f182m", "f200w", "f210m", "f250m", "f277w",
-            "f300m", "f335m", "f356w", "f360m", "f410m", "f444w", "f460m"]
+BANDS = ["f435w", "f606w", "f814w", "f090w", "f115w", "f140m", "f150w", "f162m", "f182m", "f200w", "f210m", "f250m",
+         "f277w", "f300m", "f356w", "f360m", "f410m", "f444w", "f460m"]   # v20 default: the bands covering DEFAULT_REGION
+REQUIRED = list(BANDS)
+DEFAULT_REGION = "12800,5760,8192,8192"                       # v20: x0, y0, w, h of the default section (mosaic pixels)
 if os.environ.get("MM_BANDS"):                                # v19: the band list of the section
     BANDS = os.environ["MM_BANDS"].split(",")
 if os.environ.get("MM_REQUIRED"):                             # v19: bands that must cover an injection position
     REQUIRED = os.environ["MM_REQUIRED"].split(",")
-REGIONS = [tuple(int(v) for v in r.split(",")) for r in os.environ.get("MM_REGIONS", "").split(";") if r]   # v19: (x0, y0, w, h)
+REGIONS = [tuple(int(v) for v in r.split(",")) for r in os.environ.get("MM_REGIONS", DEFAULT_REGION).split(";") if r]   # v19: (x0, y0, w, h)
 GAP = int(os.environ.get("MM_GAP", "256"))                    # v19: columns without data between the regions
 ACS = {"f435w", "f606w", "f775w", "f814w", "f850lp"}
 SIZE, BLOCK, WIN, NPOS = (int(os.environ.get(k, v)) for k, v in (("MM_SIZE", 4096), ("MM_BLOCK", 64), ("MM_WIN", 128), ("MM_NPOS", 220)))
@@ -127,17 +131,17 @@ def flat_above_lyman(z, bands):
 
 def sed_library(bands):
     """Injected SEDs per class (a list of relative f_nu per band; position i takes SED i mod len), their normalization
-    band and magnitude grid: from MM_SED_FILE (v14) or the built-in four (one SED per class)."""
+    band and magnitude grid: from MM_SED_FILE (v14) or the built-in five (one SED per class; v20: the line in F410M)."""
     grid = lambda lo, hi: np.round(np.arange(lo, hi + 0.01, 0.15), 2)
     if SED_FILE:
         d = json.load(open(SED_FILE))
         return d["seds"], d["norm"], {k: grid(*v) for k, v in d["mags"].items()}
-    seds = {"line_f335m": {"f335m": 1.0, "f356w": (BAND_EDGES["f335m"][1] - BAND_EDGES["f335m"][0]) / (BAND_EDGES["f356w"][1] - BAND_EDGES["f356w"][0])},
+    seds = {"line_f410m": {"f410m": 1.0, "f444w": (BAND_EDGES["f410m"][1] - BAND_EDGES["f410m"][0]) / (BAND_EDGES["f444w"][1] - BAND_EDGES["f444w"][0])},
             "continuum_z9": flat_above_lyman(9.0, bands), "continuum_z8": flat_above_lyman(8.0, bands),
             "lrd_qso1": {b: SHAPE_TEMPLATES["lrd_qso1"][b] for b in bands},
             "quiescent_z3": {b: SHAPE_TEMPLATES["quiescent_z3"][b] for b in bands}}
-    norm = {"line_f335m": "f335m", "continuum_z9": "f444w", "continuum_z8": "f444w", "lrd_qso1": "f444w", "quiescent_z3": "f444w"}
-    mags = {"line_f335m": grid(24.2, 29.4), "continuum_z9": grid(*CONT_RANGE), "continuum_z8": grid(*CONT_RANGE), "lrd_qso1": grid(*LRD_RANGE),
+    norm = {"line_f410m": "f410m", "continuum_z9": "f444w", "continuum_z8": "f444w", "lrd_qso1": "f444w", "quiescent_z3": "f444w"}
+    mags = {"line_f410m": grid(24.2, 29.4), "continuum_z9": grid(*CONT_RANGE), "continuum_z8": grid(*CONT_RANGE), "lrd_qso1": grid(*LRD_RANGE),
             "quiescent_z3": grid(*CONT_RANGE)}
     return {k: [v] for k, v in seds.items()}, norm, mags
 
