@@ -15,5 +15,5 @@ Coverage maps, the section search and the overview figures:
 `~/data/minerva/kron_injections/detection_strategies/v01/injection/v20/coverage` (copy in $B/v20/coverage).
 
 Run: `bash gen20.sh test` (flat_fnu, 5 positions; the data job writes the section cache, the mock job follows), then
-`DEP=<test data job> MEM=<from the test's MaxRSS> bash gen20.sh` (16 jobs). Code: onecat wren, studies/detection/sim;
+`DEP=<test data job> bash gen20.sh` (16 jobs, 128G each; MEM=<mem> overrides). Code: onecat wren, studies/detection/sim;
 onecat package: $B/v20/onecat_src.

@@ -5,11 +5,11 @@
 # ~/data/minerva/kron_injections/detection_strategies/v01/injection/v20/coverage and $B/v20/coverage.
 # Usage: bash gen20.sh test   (flat_fnu, 5 positions, into $B/v20_test; the data job writes the section cache $V/section,
 #                              the mock job starts after it)
-#        bash gen20.sh        (16 jobs, after the test; prints their ids; DEP=<job id>: start after that job succeeds; MEM=<mem>, default 220G)
+#        bash gen20.sh        (16 jobs, after the test; prints their ids; DEP=<job id>: start after that job succeeds; MEM=<mem>, default 128G)
 set -euo pipefail
 B=/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/maxmatched_test
 V=$B/v20
-NPOS=220; HOURS=12; MEM=${MEM:-220G}; CLASSES="flat_fnu lrd_qso1 quiescent_z3 continuum_z8 catalog line_f410m two_lines random"
+NPOS=220; HOURS=12; MEM=${MEM:-128G}; CLASSES="flat_fnu lrd_qso1 quiescent_z3 continuum_z8 catalog line_f410m two_lines random"
 OUTV=$V
 if [ "${1:-}" = test ]; then NPOS=5; HOURS=4; CLASSES=flat_fnu; OUTV=$B/v20_test; fi
 BANDS=f435w,f606w,f814w,f090w,f115w,f140m,f150w,f162m,f182m,f200w,f210m,f250m,f277w,f300m,f356w,f360m,f410m,f444w,f460m
