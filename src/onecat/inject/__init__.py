@@ -1,8 +1,10 @@
 """Injection: rendering (pixel-integrated Sersic profiles convolved with the PSF; moved here from ABC-Kron 0.6.1), placement (positions, sky blocks, train/test split) and
-completeness by injection through the full detection chain."""
+completeness by injection through the full detection chain, and the detections that real sources add on their outskirts."""
 from onecat.inject.completeness import InjectConfig, completeness, logistic_fit
 from onecat.inject.design import block_ids, empty_positions, n_block_columns, train_test_split, uniform_positions
+from onecat.inject.outskirts import induced_detections, outskirt_fraction
 from onecat.inject.render import render_angular_source, render_source, render_unit_pair
 
-__all__ = ["InjectConfig", "block_ids", "completeness", "empty_positions", "logistic_fit", "n_block_columns",
-           "render_angular_source", "render_source", "render_unit_pair", "train_test_split", "uniform_positions"]
+__all__ = ["InjectConfig", "block_ids", "completeness", "empty_positions", "induced_detections", "logistic_fit",
+           "n_block_columns", "outskirt_fraction", "render_angular_source", "render_source", "render_unit_pair",
+           "train_test_split", "uniform_positions"]

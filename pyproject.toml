@@ -43,7 +43,7 @@ target-version = "py311"
 known-local-folder = ["conftest"]
 
 [tool.ruff.lint.flake8-bugbear]
-extend-immutable-calls = ["DetectConfig", "SegmentConfig", "InjectConfig", "CatalogConfig", "onecat.pipeline.CatalogConfig", "onecat.config.DetectConfig", "onecat.config.SegmentConfig", "onecat.inject.InjectConfig"]
+extend-immutable-calls = ["DetectConfig", "SegmentConfig", "InjectConfig", "CatalogConfig", "onecat.pipeline.CatalogConfig", "onecat.config.DetectConfig", "onecat.config.SegmentConfig", "onecat.inject.InjectConfig", "onecat.inject.completeness.InjectConfig"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/onecat/inject/render.py" = ["RUF007"]   # moved unchanged from ABC-Kron
