@@ -47,6 +47,14 @@ flags), so every number in results.json can be traced to single injections. MM_S
 every detection image of the section, the max-matched segmentation map, and the catalogs of each image on the data,
 the negated data and the calibration noise at the equal-purity thresholds (data: with aperture photometry of every
 band on the PSF-matched bands, 8 px diameter, errors from random empty-sky apertures).
+v19: MM_BANDS and MM_REQUIRED (comma lists) replace the band list and the bands that must cover an injection position;
+MM_REGIONS ("x0,y0,w,h;x0,y0,w,h", mosaic pixels) replaces the automatic square section with fixed regions, placed side
+by side on one canvas with MM_GAP (256) columns without data between them (each region's border is then an image
+border, as the section border is); positions keep their whole window inside data. MM_NATIVE_CMP=1 (with
+MM_WEIGHT_NOISE and MM_NOISE_CORR) adds two detection images for the native against PSF-matched comparison:
+max-matched on the native bands (max_matched_native: the same bank, each template smoothed with the release kernel,
+rms_n,b = g_n,b / sqrt(wht_b) with g_n,b the robust sigma of K * (noise_b * sqrt(wht_b)) over ||K|| on the calibration
+noise, its own K_eff) and the positive-only chi-mean smoothed first on the PSF-matched bands (chi_pos_matched).
 Writes results.json, completeness.png and selection_check.png into the output directory.
 """
 import json
@@ -80,6 +88,12 @@ BANDS = ["f435w", "f606w", "f775w", "f814w", "f850lp", "f090w", "f115w", "f140m"
          "f210m", "f250m", "f277w", "f300m", "f335m", "f356w", "f360m", "f410m", "f430m", "f444w", "f460m", "f480m"]
 REQUIRED = ["f606w", "f814w", "f090w", "f115w", "f140m", "f150w", "f162m", "f182m", "f200w", "f210m", "f250m", "f277w",
             "f300m", "f335m", "f356w", "f360m", "f410m", "f444w", "f460m"]
+if os.environ.get("MM_BANDS"):                                # v19: the band list of the section
+    BANDS = os.environ["MM_BANDS"].split(",")
+if os.environ.get("MM_REQUIRED"):                             # v19: bands that must cover an injection position
+    REQUIRED = os.environ["MM_REQUIRED"].split(",")
+REGIONS = [tuple(int(v) for v in r.split(",")) for r in os.environ.get("MM_REGIONS", "").split(";") if r]   # v19: (x0, y0, w, h)
+GAP = int(os.environ.get("MM_GAP", "256"))                    # v19: columns without data between the regions
 ACS = {"f435w", "f606w", "f775w", "f814w", "f850lp"}
 SIZE, BLOCK, WIN, NPOS = (int(os.environ.get(k, v)) for k, v in (("MM_SIZE", 4096), ("MM_BLOCK", 64), ("MM_WIN", 128), ("MM_NPOS", 220)))
 ZP = 28.9                                                    # 10 nJy units
@@ -99,9 +113,9 @@ def fname(b, kind):
     return BASE / "mosaics" / f"uds-grizli-v8.0-minerva-v3.0-40mas-{key(b)}_drc_{kind}.fits.gz"
 
 
-SELECTION_TEMPLATE = {"line_f335m": "line_f335m", "continuum_z9": "z7", "continuum_z8": "z7", "lrd_qso1": "lrd_qso1",
+SELECTION_TEMPLATE = {"line_f335m": "line_f335m", "line_f410m": "line_f410m", "continuum_z9": "z7", "continuum_z8": "z7", "lrd_qso1": "lrd_qso1",
                       "quiescent_z3": "quiescent_z3"}
-TITLES = {"line_f335m": "Line in F335M (+F356W)", "continuum_z9": "Continuum, z = 9", "continuum_z8": "Continuum, z = 8",
+TITLES = {"line_f335m": "Line in F335M (+F356W)", "line_f410m": "Line in F410M (+F444W)", "continuum_z9": "Continuum, z = 9", "continuum_z8": "Continuum, z = 8",
           "lrd_qso1": "LRD, A2744-QSO1 SED (z = 7.04)", "quiescent_z3": "Quiescent, z = 3"}
 
 
@@ -130,7 +144,7 @@ def sed_library(bands):
 
 MM = {}   # max-matched settings of the section: k_eff, sigmas, thresh_detect, thresh_flag (set in main)
 MATCH_BAND = "f444w"
-PRESMOOTHED = ("max_matched", "nircam_opt", "chi_smooth", "chi_pos", "union")
+PRESMOOTHED = ("max_matched", "nircam_opt", "chi_smooth", "chi_pos", "union", "max_matched_native", "chi_pos_matched")
 ORIG = ("chi_mean", "max_matched", "nircam_opt", "lw_stack")   # the images that choose the empty positions (v01-v12)
 CHI_SMOOTH = os.environ.get("MM_CHI_SMOOTH", "0") == "1"      # add the chi-means smoothed before combining (v13)
 CHI_POS_REL = os.environ.get("MM_CHI_POS_REL", "0") == "1"   # v17: aperpy main's positive-only chi-mean (unsmoothed)
@@ -149,6 +163,9 @@ POSITIONS_FROM = os.environ.get("MM_POSITIONS", "")          # v16: injection po
 NOISE_CORR = os.environ.get("MM_NOISE_CORR", "0") == "1"      # v18: g_b, the pixel correlations in the PSF-matched noise
 GB = {}   # v18: g_b per band
 SAVE_SECTION = os.environ.get("MM_SAVE_SECTION", "0") == "1"  # v18: section images and catalogs (one job per mode)
+NATIVE_CMP = os.environ.get("MM_NATIVE_CMP", "0") == "1"      # v19: max-matched native, positive chi-mean PSF-matched
+MN = {}            # v19: native max-matched: rms_n, k_eff, sigmas, g_n per band (main)
+CHISIG_M = []      # v19: smoothed S/N noise per PSF-matched band, measured on the data (main)
 ACF_R = int(os.environ.get("MM_ACF_R", "6"))                  # v15: half size (px) of the measured noise autocorrelation   # detection images smoothed before SEP (no filter, MM["thresh_detect"])
 
 
@@ -332,7 +349,7 @@ def save_section(out_dir, full, neg_imgs, noise_imgs, scis_m, rmss_m, noise_m, t
     detection of the same image (near_dist px, near_cpeak) and whether it lies in a data segment (in_data_segment), the
     distance to the coverage edge of the required bands (edge_dist px) and the local depth (depth_ratio: median over
     bands of the rms there over the band's median rms; > 1 shallower). templates: {image: (weights, names, k_eff,
-    sigmas)} of the maximum images."""
+    sigmas[, bands per tag, rms])} of the maximum images (default bands: the PSF-matched ones)."""
     from astropy.table import Table
     from scipy import ndimage
     from scipy.spatial import cKDTree
@@ -369,8 +386,9 @@ def save_section(out_dir, full, neg_imgs, noise_imgs, scis_m, rmss_m, noise_m, t
             t["edge_dist"] = edge[iy, ix]
             t["depth_ratio"] = np.nanmedian([r[iy, ix] / m for r, m in zip(rmss_m, med) if np.isfinite(m)], axis=0)
             if k in templates:
-                w, nm, keff, sig = templates[k]
-                kmax = max_matched_arrays(bands_m[tag], rmss_m, w, KERNEL, DET["thresh"], keff, sig, MM["sigma_ref"])[1]
+                w, nm, keff, sig, *alt = templates[k]                # alt (v19): its own bands per tag and rms
+                bands_k, rms_k = alt if alt else (bands_m, rmss_m)
+                kmax = max_matched_arrays(bands_k[tag], rms_k, w, KERNEL, DET["thresh"], keff, sig, MM["sigma_ref"])[1]
                 t["template"] = np.array([nm[i] if i >= 0 else "" for i in kmax[iy, ix]])
             for c, v in band_photometry(bands_m[tag], rmss_m, x, y, sky, np.random.default_rng(7)).items():
                 t[c] = v
@@ -522,29 +540,46 @@ def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     # 1. coverage and section
-    cov_file = CACHE / "coverage.npz"
-    if cov_file.exists():
-        cov = dict(np.load(cov_file))
+    if NATIVE_CMP and not (WEIGHT_NOISE and NOISE_CORR):
+        raise ValueError("MM_NATIVE_CMP needs MM_WEIGHT_NOISE=1 and MM_NOISE_CORR=1")
+    if REGIONS:                                                  # v19: fixed regions, side by side on one canvas
+        NY, NX = max(r[3] for r in REGIONS), sum(r[2] for r in REGIONS) + GAP * (len(REGIONS) - 1)
+        x0 = y0 = sl = None
+        log.info("regions (x0, y0, w, h) %s on a %d x %d px canvas, %d px gaps", REGIONS, NY, NX, GAP)
     else:
-        cov = {}
-        for b in BANDS:
-            w = fits.getdata(fname(b, "wht"))
-            cov[b] = block_reduce((w > 0).astype(np.float32), BLOCK, np.mean)
-            log.info("coverage %s: %.3f (%.0f s)", b, cov[b].mean(), time.time() - t0)
-            del w
-        np.savez(cov_file, **cov)
-    nb = SIZE // BLOCK
-    def window_mean(c):
-        cs = np.pad(c, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
-        return (cs[nb:, nb:] - cs[:-nb, nb:] - cs[nb:, :-nb] + cs[:-nb, :-nb]) / nb ** 2
-    req = np.min([window_mean(cov[b]) for b in REQUIRED], axis=0)
-    rest = np.mean([window_mean(cov[b]) for b in BANDS if b not in REQUIRED], axis=0)
-    score = req + 0.01 * rest
-    by, bx = np.unravel_index(np.argmax(score), score.shape)
-    x0, y0 = int(bx * BLOCK), int(by * BLOCK)
-    log.info("section x0 %d y0 %d (%d px): min coverage of required bands %.3f", x0, y0, SIZE, req[by, bx])
-    sl = (slice(y0, y0 + SIZE), slice(x0, x0 + SIZE))
+        cov_file = CACHE / "coverage.npz"
+        if cov_file.exists():
+            cov = dict(np.load(cov_file))
+        else:
+            cov = {}
+            for b in BANDS:
+                w = fits.getdata(fname(b, "wht"))
+                cov[b] = block_reduce((w > 0).astype(np.float32), BLOCK, np.mean)
+                log.info("coverage %s: %.3f (%.0f s)", b, cov[b].mean(), time.time() - t0)
+                del w
+            np.savez(cov_file, **cov)
+        nb = SIZE // BLOCK
+        def window_mean(c):
+            cs = np.pad(c, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+            return (cs[nb:, nb:] - cs[:-nb, nb:] - cs[nb:, :-nb] + cs[:-nb, :-nb]) / nb ** 2
+        req = np.min([window_mean(cov[b]) for b in REQUIRED], axis=0)
+        rest = np.mean([window_mean(cov[b]) for b in BANDS if b not in REQUIRED], axis=0)
+        score = req + 0.01 * rest
+        by, bx = np.unravel_index(np.argmax(score), score.shape)
+        x0, y0 = int(bx * BLOCK), int(by * BLOCK)
+        log.info("section x0 %d y0 %d (%d px): min coverage of required bands %.3f", x0, y0, SIZE, req[by, bx])
+        NY = NX = SIZE
+        sl = (slice(y0, y0 + SIZE), slice(x0, x0 + SIZE))
     # 2. cut and noise
+    def cut(a):
+        """The section of a mosaic: the square slice, or the regions side by side (zeros in the gaps)."""
+        if not REGIONS:
+            return np.asarray(a[sl], np.float32)
+        out, xo = np.zeros((NY, NX), np.float32), 0
+        for rx, ry, rw, rh in REGIONS:
+            out[:rh, xo:xo + rw] = a[ry:ry + rh, rx:rx + rw]
+            xo += rw + GAP
+        return out
     scis, rmss, rms0, whts, factors = [], [], [], [], {}
     cache = CACHE / "section"
     cache.mkdir(exist_ok=True)
@@ -553,8 +588,8 @@ def main() -> None:
         if fs.exists() and fw.exists():
             s, w = np.load(fs), np.load(fw)
         else:
-            s = np.asarray(fits.getdata(fname(b, "sci_bkgsub"))[sl], np.float32)
-            w = np.asarray(fits.getdata(fname(b, "wht"))[sl], np.float32)
+            s = cut(fits.getdata(fname(b, "sci_bkgsub")))
+            w = cut(fits.getdata(fname(b, "wht")))
             np.save(fs, s); np.save(fw, w)
         s[~np.isfinite(s)] = 0
         if (w > 0).mean() > 0.05:
@@ -587,9 +622,10 @@ def main() -> None:
              "with the release Gaussian (FWHM 3.5 px)", MATCH_BAND, fwhm_m)
     w_opt = np.array([1.0 if (b not in ACS and BAND_EDGES[b][0] >= 1.0) else 0.0 for b in BANDS])   # z7: every band redward of F090W
     w_lw = [1.0 if b in ("f277w", "f356w", "f444w") else 0.0 for b in BANDS]
-    def images(sc, rr, r0, scm, rrm, bits=None):
+    def images(sc, rr, r0, scm, rrm, bits=None, rn=None):
         """The four detection images of bands sc (rescaled rms rr; weight-map rms r0 for the release LW stack) and of
-        the PSF-matched bands scm (rms rrm). bits: a dict that receives the max-matched flag segmentation map."""
+        the PSF-matched bands scm (rms rrm). bits: a dict that receives the max-matched flag segmentation map. rn: the
+        native max-matched rms (v19, once MN is set)."""
         g, _, meta = max_matched_arrays(scm, rrm, W, KERNEL, DET["thresh"], MM["k_eff"], MM["sigmas"], MM["sigma_ref"])
         if bits is not None:
             bits["map"] = meta["bits"]
@@ -602,6 +638,9 @@ def main() -> None:
             out["chi_pos_release"] = chi_mean(sc, rr, positive=True)
         if UNION:
             out["union"] = max_matched_arrays(scm, rrm, UN["W"], KERNEL, DET["thresh"], UN["k_eff"], UN["sigmas"], MM["sigma_ref"])[0]
+        if NATIVE_CMP and "k_eff" in MN:                            # v19: native against PSF-matched
+            out["max_matched_native"] = max_matched_arrays(sc, rn, W, KERNEL, DET["thresh"], MN["k_eff"], MN["sigmas"], MM["sigma_ref"])[0]
+            out["chi_pos_matched"] = chi_mean_smoothed(smoothed_snr(scm, rrm, CHISIG_M), positive=True)
         return out
     # 3. detection images and counts
     # threshold in units of the smoothed noise: the release value, 1.2 over the smoothed noise of a native band (release
@@ -683,10 +722,33 @@ def main() -> None:
             GB[BANDS[i]] = round(float(1.4826 * np.median(np.abs(z - np.median(z)))) / KN, 4)
             rmss_m[i] = (rm * GB[BANDS[i]]).astype(np.float32)
         weight_noise_setup()
-        full = images(scis, rmss, rms0, scis_m, rmss_m)
-        neg_imgs = images([-x for x in scis], rmss, rms0, [-x for x in scis_m], rmss_m)
-    noise_imgs = images(noise, rmss, rms0, noise_m, rmss_m)
-    del noise
+        if NATIVE_CMP:
+            # v19: native max-matched. rms_n,b = g_n,b / sqrt(wht_b), g_n,b the robust sigma of K * (noise_b * sqrt(wht_b))
+            # over ||K|| on the calibration noise (no PSF matching, so no c_b); K_eff from the template correlations
+            from onecat.significance import effective_templates_weights
+            MN["g"] = {}
+            for i, (nz, r0) in enumerate(zip(noise, rms0)):
+                ok = np.isfinite(r0) & (nz != 0)
+                if ok.mean() < 0.05:
+                    continue
+                z = fftconvolve(np.where(ok, nz / np.where(ok, r0, 1), 0), KERNEL, mode="same")[::3, ::3][ok[::3, ::3]]
+                MN["g"][BANDS[i]] = round(float(1.4826 * np.median(np.abs(z - np.median(z)))) / KN, 4)
+            MN["rms"] = [(r0 * MN["g"].get(b, 1.0)).astype(np.float32) for b, r0 in zip(BANDS, rms0)]
+            iv = np.array([np.where(np.isfinite(r), 1 / np.where(np.isfinite(r), r, 1) ** 2, 0)[::16, ::16].ravel() for r in MN["rms"]]).T
+            iv = iv[iv.sum(1) > 0]
+            iv = iv[np.random.default_rng(0).choice(len(iv), size=min(len(iv), 4000), replace=False)]
+            MN.update(k_eff=float(effective_templates_weights(W, iv)), sigmas=np.full(len(W), KN))
+            for s_, r_ in zip(scis_m, rmss_m):                     # positive chi-mean on the PSF-matched bands
+                ok = np.isfinite(r_)
+                z = fftconvolve(np.where(ok, s_ / np.where(ok, r_, 1), 0), KERNEL, mode="same")[::3, ::3][ok[::3, ::3]]
+                CHISIG_M.append(float(1.4826 * np.median(np.abs(z - np.median(z)))) if z.size > 1000 else 1.0)
+            log.info("native max-matched: g_n %s, K_eff %.2f; PSF-matched smoothed S/N noise per band %s", MN["g"],
+                     MN["k_eff"], [round(x, 3) for x in CHISIG_M])
+        full = images(scis, rmss, rms0, scis_m, rmss_m, rn=MN.get("rms"))
+        neg_imgs = images([-x for x in scis], rmss, rms0, [-x for x in scis_m], rmss_m, rn=MN.get("rms"))
+    noise_imgs = images(noise, rmss, rms0, noise_m, rmss_m, rn=MN.get("rms"))
+    if not (NATIVE_CMP and SAVE_SECTION):
+        del noise
     if not (ORACLE or SAVE_SECTION):
         del noise_m
     def count_all(tag):
@@ -701,13 +763,16 @@ def main() -> None:
     seds, norm_band, mags = sed_library(BANDS)
     ib = {b: i for i, b in enumerate(BANDS)}
     good = np.all([np.isfinite(rmss[ib[b]]) for b in REQUIRED], axis=0)
+    if REGIONS:                                                  # v19: the whole window inside data
+        from scipy import ndimage
+        good = ndimage.distance_transform_edt(good) > h + 4
     positions, tries = [], 0
     if POSITIONS_FROM:                                           # the same sources as an earlier run
         positions = [tuple(int(v) for v in yx) for yx in np.load(POSITIONS_FROM)][:NPOS]
         log.info("positions from %s: %d", POSITIONS_FROM, len(positions))
     while len(positions) < NPOS and tries < 50 * NPOS:
         tries += 1
-        y, x = int(rng.integers(h + 60, SIZE - h - 60)), int(rng.integers(h + 60, SIZE - h - 60))
+        y, x = int(rng.integers(h + 60, NY - h - 60)), int(rng.integers(h + 60, NX - h - 60))
         if not good[y, x]:
             continue
         wsl = (slice(y - h, y + h), slice(x - h, x + h))
@@ -737,14 +802,20 @@ def main() -> None:
     log.info("equal-purity thresholds (%d white-noise detections per section): %s (release %s)", FA_TARGET,
              {k: round(v, 3) for k, v in CAL.items()}, {k: round(v, 3) for k, v in release.items()})
     counts = count_all("equal-purity")
-    faint = {k: round(faint_false_fraction(full[k], neg_imgs[k], k, CAL[k], k_eff if k == "max_matched" else 1.0), 4)
-             for k in ("max_matched", "nircam_opt")}
+    keff_of = {"max_matched": k_eff, "max_matched_native": MN.get("k_eff", 1.0)}
+    faint = {k: round(faint_false_fraction(full[k], neg_imgs[k], k, CAL[k], keff_of.get(k, 1.0)), 4)
+             for k in ("max_matched", "nircam_opt", "max_matched_native") if k in full}
     log.info("faint false fractions (negated over data, faintest factor of two): %s", faint)
     if SAVE_SECTION:
         tpl = {"max_matched": (W, names, MM["k_eff"], MM["sigmas"])}
         if UNION:
             tpl["union"] = (UN["W"], [BANDS[i] for i in cov], UN["k_eff"], UN["sigmas"])
+        if NATIVE_CMP:
+            tpl["max_matched_native"] = (W, names, MN["k_eff"], MN["sigmas"],
+                                         {"data": scis, "negated": [-x for x in scis], "noise": noise}, MN["rms"])
         save_section(OUT, full, neg_imgs, noise_imgs, scis_m, rmss_m, noise_m, tpl)
+        if NATIVE_CMP:
+            del noise
     del neg_imgs, noise_imgs
     res = {}
     for name, sedlist in seds.items():
@@ -789,7 +860,8 @@ def main() -> None:
                         hit["oracle"] += 1
                     record(row, "oracle", o, dd)
                 fb = {}
-                for meth, img in images(ws, wr, w0, wm, wrm, fb).items():
+                wn = [r[wsl] for r in MN["rms"]] if "rms" in MN else None
+                for meth, img in images(ws, wr, w0, wm, wrm, fb, rn=wn).items():
                     if meth == "max_matched":
                         o, segw = detect(img, meth, segmentation_map=True)
                     else:
@@ -836,7 +908,9 @@ def main() -> None:
         log.info("%s: m50 %s; minus chi-mean %s", name, {k: v["m50"] for k, v in fit.items()}, res[name]["delta_m50_vs_chi_mean"])
     out = {"noise_model": "weight_map" if WEIGHT_NOISE else "measured", "c_b": CB, "g_b": GB or None,
            "calibration_noise": "colored" if COLORED else "white", "positions_from": POSITIONS_FROM or None,
-           "section": {"x0": x0, "y0": y0, "size": SIZE}, "k_eff": round(k_eff, 3), "templates": names, "counts": counts,
+           "section": {"x0": x0, "y0": y0, "size": SIZE, "regions": REGIONS or None, "gap": GAP if REGIONS else None,
+                       "shape": [NY, NX], "bands": BANDS, "required": REQUIRED},
+           "max_matched_native": {"k_eff": round(MN["k_eff"], 3), "g_n": MN["g"]} if "k_eff" in MN else None, "k_eff": round(k_eff, 3), "templates": names, "counts": counts,
            "injected_r_e_arcsec": RE_ARCSEC,
            "counts_release_thresholds": counts_release, "thresholds": {"equal_purity": {k: round(v, 4) for k, v in CAL.items()},
            "release": {k: round(v, 4) for k, v in release.items()}, "white_noise_false_detections_per_section": FA_TARGET,
@@ -861,7 +935,9 @@ def main() -> None:
                                    ("chi_mean", "Chi-mean (cur)", "#ec4647", "--"), ("lw_stack", "LW stack (cur)", "#f2a600", "--"),
                                    ("chi_smooth", "Chi-mean smoothed first", "#8e44ad", ":"), ("chi_pos", "Positive chi-mean, smoothed", "#7f8c8d", ":"),
                                    ("chi_pos_release", "Positive chi-mean (aperpy main)", "#e67e22", "--"),
-                                   ("union", "Union of single bands", "#555555", "-."), ("oracle", "Best possible (own-SED stack)", "#000000", "-")):
+                                   ("union", "Union of single bands", "#555555", "-."),
+                                   ("max_matched_native", "Max-matched, native bands", "#00b894", "--"),
+                                   ("chi_pos_matched", "Positive chi-mean, PSF-matched", "#7f8c8d", "-."), ("oracle", "Best possible (own-SED stack)", "#000000", "-")):
             if meth not in r["completeness"]:
                 continue
             ax.plot(r["mags"], r["completeness"][meth], ls, color=col, lw=2.5,

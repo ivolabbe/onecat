@@ -3,7 +3,10 @@
 each; catalog and random: 20 SEDs each, cycled over the injection positions) and v14_bank.json (onecat's default bank on
 the 24 bands, minus the line templates of the three bands without data in the section: F775W, F850LP, F430M).
 SED values are relative f_nu per band; fixed SEDs normalized at F444W (lines: at the line's band), catalog and random
-SEDs at their brightest band."""
+SEDs at their brightest band.
+`python make_inputs.py v19`: the same classes on the 19 bands of the v19 regions (F335M, F430M, F480M, F775W and F850LP
+have no or patchy data there), the one-line class in F410M (and in F444W, which contains it): v19_seds.json and
+v19_bank.json."""
 import json
 from pathlib import Path
 
@@ -16,9 +19,13 @@ sys.path.insert(0, str(Path.home() / "code/aperpy-maxmatched/src"))
 from max_matched import SHAPE_TEMPLATES as APERPY  # noqa: E402  (the v11 injected shapes)
 
 HERE = Path(__file__).parent
+V19 = sys.argv[1:] == ["v19"]
 BANDS = ["f435w", "f606w", "f775w", "f814w", "f850lp", "f090w", "f115w", "f140m", "f150w", "f162m", "f182m", "f200w",
          "f210m", "f250m", "f277w", "f300m", "f335m", "f356w", "f360m", "f410m", "f430m", "f444w", "f460m", "f480m"]
 EMPTY = ("f775w", "f850lp", "f430m")                       # no data in the injection section
+if V19:
+    BANDS = [b for b in BANDS if b not in ("f335m", "f430m", "f480m", "f775w", "f850lp")]
+    EMPTY = ()
 SECTION = [b for b in BANDS if b not in EMPTY]
 E = oc.BAND_EDGES
 rng = np.random.default_rng(14)
@@ -67,14 +74,21 @@ seds = {"flat_fnu": [{b: 1.0 for b in BANDS}], "lrd_qso1": [shape("lrd_qso1")], 
         "line_f335m": [{"f335m": 1.0, "f356w": round((E["f335m"][1] - E["f335m"][0]) / (E["f356w"][1] - E["f356w"][0]), 5)}], "two_lines": [lines_sed(6.5, TWO)], "random": random}
 norm = {k: "f444w" for k in seds} | {"line_f335m": "f335m", "two_lines": "brightest band", "catalog": "brightest band",
                                        "random": "brightest band"}
+if V19:                                                      # the line in F410M, inside F444W
+    seds = {("line_f410m" if k == "line_f335m" else k): v for k, v in seds.items()}
+    seds["line_f410m"] = [{"f410m": 1.0, "f444w": round((E["f410m"][1] - E["f410m"][0]) / (E["f444w"][1] - E["f444w"][0]), 5)}]
+    norm = {("line_f410m" if k == "line_f335m" else k): ("f410m" if k == "line_f335m" else v) for k, v in norm.items()}
 mags = {"flat_fnu": [26.6, 31.4], "lrd_qso1": [25.8, 30.6], "quiescent_z3": [26.6, 31.4], "continuum_z8": [26.6, 31.4],
         "catalog": [25.8, 31.0], "line_f335m": [24.2, 29.4], "two_lines": [24.2, 29.4],
         "random": [25.8, 31.0]}
-(HERE / "v14_seds.json").write_text(json.dumps({"seds": seds, "norm": norm, "mags": mags,
+if V19:
+    mags["line_f410m"] = mags.pop("line_f335m")
+TAG = "v19" if V19 else "v14"
+(HERE / f"{TAG}_seds.json").write_text(json.dumps({"seds": seds, "norm": norm, "mags": mags,
                                                   "catalog_ids": [int(cat["id"][i]) for i in idx]}, indent=1))
 cov = np.array([0.0 if b in EMPTY else 1.0 for b in BANDS])
 bank = oc.covered_bank(oc.default_bank(BANDS), cov, 0.1)     # NIRCam line templates, 10% coverage: 17 lines + 4 SEDs
-(HERE / "v15_bank.json").write_text(json.dumps({"names": [t.name for t in bank],
+(HERE / ("v19_bank.json" if V19 else "v15_bank.json")).write_text(json.dumps({"names": [t.name for t in bank],
                                                  "weights": [[round(float(x), 6) for x in t.weights] for t in bank]}, indent=1))
 print(len(bank), "templates:", [t.name for t in bank])
 print({k: len(v) for k, v in seds.items()})
