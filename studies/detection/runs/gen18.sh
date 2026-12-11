@@ -22,7 +22,7 @@ job() {   # run(data|mock) class mock noise
 set -euo pipefail
 module purge >/dev/null 2>&1; module load gcccore/13.3.0 python/3.12.3 >/dev/null 2>&1
 cd $OUTV/$1/$2
-PYTHONPATH=$B/v17/onecat_src MM_WEIGHT_NOISE=1 MM_NOISE_CORR=1 MM_SAVE_SECTION=$save MM_CHI_POS_REL=1 MM_POSITIONS=$B/v15/$1/$2/positions.npy MM_NOISE=$4 MM_MOCK=$3 MM_CHI_SMOOTH=1 MM_UNION=1 MM_ORACLE=1 MM_SED_FILE=$V/v14_seds.json MM_BANK_FILE=$V/v15_bank.json MM_SEDS=$2 MM_NPOS=$NPOS MM_CACHE=$B/v01 OMP_NUM_THREADS=4 /fred/oz030/ilabbe/abckron_example/venv/bin/python $V/maxmatched_injection.py "\$PWD"
+PYTHONPATH=$V/onecat_src MM_WEIGHT_NOISE=1 MM_NOISE_CORR=1 MM_SAVE_SECTION=$save MM_CHI_POS_REL=1 MM_POSITIONS=$B/v15/$1/$2/positions.npy MM_NOISE=$4 MM_MOCK=$3 MM_CHI_SMOOTH=1 MM_UNION=1 MM_ORACLE=1 MM_SED_FILE=$V/v14_seds.json MM_BANK_FILE=$V/v15_bank.json MM_SEDS=$2 MM_NPOS=$NPOS MM_CACHE=$B/v01 OMP_NUM_THREADS=4 /fred/oz030/ilabbe/abckron_example/venv/bin/python $V/maxmatched_injection.py "\$PWD"
 EOS
   (cd $OUTV/$1/$2 && sbatch --parsable inject.sbatch)
 }
