@@ -9,8 +9,11 @@ UDS section (4096^2 at (11584, 13952), 24 bands, v15 bank), for five noise model
   rms_acf    rms_m = (||K * k_b * n_b|| / ||K||) rms_b: the same pixel rms with the noise correlations n_b measured on
              blank sky (within +-ACF_R px), in closed form (no simulated noise)
   empirical  rms_m = c_b s_b / sqrt(wht), s_b the robust (lower-half) sigma of K * (PSF-matched S/N) / ||K|| on blank sky
+  v15        everything measured on the data (v11-v15): rms_m from the noise factors fitted on each PSF-matched band
+             (onecat noise_factors, negative half per weight region), sigma_k the robust sigma of each smoothed template
+             on the data, K_eff from the median of the negated maximum
 
-sigma_k = ||K|| and K_eff from the template correlations at each model's depths, as onecat does. Blank sky: the v18
+sigma_k = ||K|| and K_eff from the template correlations at each model's depths, as onecat does (v15: measured). Blank sky: the v18
 max-matched segmentation map grown 10 px, all bands of the section covered. Unit normal: P(G > 3) = 0.00135.
 Per model also the 10%-negated threshold (negated over data detections in the faintest factor of two of single-
 template S/N at most 10%, the purity target of both the v18 tables and the ebdbe30 run), its counts, and the
@@ -117,6 +120,8 @@ def main() -> None:
         "rms_white": [r * mm.CB.get(b, 1.0) for b, r in zip(bands, rmss)],
         "rms_acf": [r * f_rms_acf.get(b, 1.0) for b, r in zip(bands, rmss)],
         "empirical": [r * f_emp.get(b, 1.0) for b, r in zip(bands, rm_cb)],
+        "v15": [rescaled_rms(w, *noise_region_factors(m, w, 3)) if h else np.full(w.shape, np.inf, np.float32)
+                for m, w, h in zip(scis_m, whts, has)],
     }
     covn = [i for i, h in enumerate(has) if h]
     sigma_ref = float(np.median(template_noise([scis[i] for i in covn], [rmss[i] for i in covn], np.eye(len(covn)), mm.KERNEL)))
@@ -133,10 +138,14 @@ def main() -> None:
         iv = iv[iv.sum(1) > 0]
         iv = iv[np.random.default_rng(0).choice(len(iv), size=min(len(iv), 4000), replace=False)]
         k_eff = float(effective_templates_weights(W, iv))
-        out = {"k_eff": round(k_eff, 3)}
+        sig = np.full(len(W), KN)
+        if name == "v15":                                        # sigma_k and K_eff measured on the data, as v11-v15
+            _, _, meta = max_matched_arrays(scis_m, rms_m, W, mm.KERNEL, 1.2, sigma_ref=sigma_ref)
+            k_eff, sig = float(meta["k_eff"]), np.asarray(meta["sigmas"], float)
+        out = {"k_eff": round(k_eff, 3), "sigma_k": [round(float(sig.min()), 4), round(float(np.median(sig)), 4), round(float(sig.max()), 4)]}
         imgs = {}
         for tag, sc in (("data", scis_m), ("negated", [-x for x in scis_m])):
-            g, kmax, _ = max_matched_arrays(sc, rms_m, W, mm.KERNEL, 1.2, k_eff=k_eff, sigmas=np.full(len(W), KN), sigma_ref=sigma_ref)
+            g, kmax, _ = max_matched_arrays(sc, rms_m, W, mm.KERNEL, 1.2, k_eff=k_eff, sigmas=sig, sigma_ref=sigma_ref)
             imgs[tag] = (g, kmax)
             gb = g[blank]
             out[f"{tag}_blank"] = g_stats(gb)
@@ -174,9 +183,10 @@ def plot(s: dict, path: Path) -> None:
     import matplotlib.pyplot as plt
     from scipy.stats import norm
     e = np.array(s["hist_edges"]); x = 0.5 * (e[1:] + e[:-1]); dx = e[1] - e[0]
-    cols = {"cb": "#d62728", "cb_gb": "#1f77b4", "rms_white": "#ff7f0e", "rms_acf": "#2ca02c", "empirical": "#7f7f7f"}
+    cols = {"cb": "#d62728", "cb_gb": "#1f77b4", "rms_white": "#ff7f0e", "rms_acf": "#2ca02c", "empirical": "#7f7f7f", "v15": "#9467bd"}
     labs = {"cb": "c_b only (v16, wren)", "cb_gb": "c_b g_b (v18)", "rms_white": "realistic rms, white",
-            "rms_acf": "realistic rms + correlations", "empirical": "empirical (blank sky)"}
+            "rms_acf": "realistic rms + correlations", "empirical": "empirical (blank sky)",
+            "v15": "measured on the data (v15)"}
     fig, ax = plt.subplots(1, 2, figsize=(13, 5))
     for name in s["models"]:
         h = np.array(s["hists"][f"{name}_data"], float)
