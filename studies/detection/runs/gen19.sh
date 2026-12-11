@@ -4,7 +4,7 @@
 # (MM_NATIVE_CMP=1: max-matched on the native bands, positive-only chi-mean on the PSF-matched bands).
 # Usage: bash gen19.sh test   (flat_fnu, 5 positions, into $B/v19_test; the data job writes the section cache $V/section,
 #                              the mock job starts after it)
-#        bash gen19.sh        (16 jobs, after the test; prints their ids)
+#        bash gen19.sh        (16 jobs, after the test; prints their ids; DEP=<job id>: start after that job succeeds)
 set -euo pipefail
 B=/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/maxmatched_test
 V=$B/v19
@@ -36,8 +36,8 @@ if [ "${1:-}" = test ]; then
   ids+=($(job mock flat_fnu 1 white $d))
 else
   for c in $CLASSES; do
-    ids+=($(job data $c 0 colored))
-    ids+=($(job mock $c 1 white))
+    ids+=($(job data $c 0 colored ${DEP:-}))
+    ids+=($(job mock $c 1 white ${DEP:-}))
   done
 fi
 echo "${ids[*]}"
