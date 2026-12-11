@@ -50,6 +50,34 @@ estimate the false detections. The threshold is set so that the false fraction a
 t ≤ det_snr < 2t (the faintest factor of two) is at most 10%. In words, f(t) is the fraction of catalog entries in the
 faintest 0.75 mag above the limit that are expected to be spurious (2.5 log₁₀ 2 = 0.75 mag); a `use_det` flag marks det_snr ≥ 5.
 
+## Chi-mean, smoothed first
+
+`ChiMeanImage` is the chi-mean with the smoothing done before the bands are combined, the benchmark next to G. For
+band b with science image sci_b and weight-map rms rms_b, and the Gaussian kernel K of the detection:
+
+    y_b  = K * (sci_b / rms_b)
+    z_b  = y_b / s_b
+    chi2 = sum_b max(z_b, 0)^2
+    C    = (sqrt(chi2) - mu_n) / sd_n
+
+s_b is the noise of the smoothed S/N image y_b, measured once per band on the data: the width of a zero-mean
+Gaussian fitted to the negative half of the histogram of y_b. The scaling to unit noise therefore follows the
+smoothing: a unit-variance white-noise image smoothed with the 3.5 px kernel has a scatter of ||K|| = 0.19, and
+correlated pixels raise it. mu_n and sd_n are the mean and scatter of sqrt(chi2) on unit-normal noise for the n
+bands with data at the pixel (for the positive sum, a binomial mixture of chi distributions with E[chi2] = n / 2),
+so C has zero mean and unit scatter on noise at any coverage. Its upper tail is chi-like, not Gaussian: the
+threshold comes from the detections in the negated data. With `positive=False` the negatives are kept (the
+sign-blind chi-mean, which has no negated-data test).
+
+C is not linear in the data. A flux cannot be measured on it and a source cannot be added to it: an injection adds
+the source to every band and C is rebuilt in a window with the stored rms factors, s_b and kernel (`window`,
+`build(like=)`). Every y_b is linear, so the rebuild is exact farther than the kernel half-width from the window
+edge.
+
+s_b assumes a sky level of zero. A constant offset of a few percent of the pixel rms is a large fraction of s_b
+(0.19 times the pixel rms for white noise) and the positive sum does not average it out: the background of every
+band must be flat and zero to that level.
+
 ## Completeness
 
 Sources (Sérsic, default exponential with r_e = 0.07", convolved with the one PSF, scaled per band by an SED) are added

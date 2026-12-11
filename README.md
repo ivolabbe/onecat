@@ -57,6 +57,16 @@ tab = oc.completeness(bands, det, psf, sed, mags, pos)       # sed: flux per ban
 m50, width = oc.logistic_fit(tab["mag"], tab["detected"])
 ```
 
+The chi-mean as a benchmark (every band's S/N smoothed first, then scaled to unit noise; positive S/N only):
+
+```python
+chi = oc.ChiMeanImage.build(bands, oc.DetectConfig(thresh_sigma=4.0))   # positive=False: the sign-blind chi-mean
+neg = oc.ChiMeanImage.build(bands, negate=True, like=chi)               # false detections of the noise
+seg = oc.segment(chi.image, chi.thresh)                                 # SEP, no filter
+win = chi.window(scis, whts)                                            # the same image on a window of the bands
+chi.write("uds_chi_pos.fits")                                           # and uds_chi_pos_meta.json
+```
+
 SEDs of injected sources from the population mix:
 
 ```python

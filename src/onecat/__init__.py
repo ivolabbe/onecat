@@ -6,6 +6,7 @@ and simulate a sample on one template after the fact, and the purity measured on
 """
 from onecat.bands import BAND_EDGES, Bands
 from onecat.catalog import detection_columns, template_flags
+from onecat.chimean import ChiMeanImage, chi_mean, chi_moments, smoothed_snr
 from onecat.config import DetectConfig, SegmentConfig
 from onecat.detimage import DetectionImage, smoothed_max
 from onecat.inject import (
@@ -50,6 +51,7 @@ __all__ = [
                            "Bands",
                            "CatalogConfig",
                            "CatalogRun",
+                           "ChiMeanImage",
                            "DetectConfig",
                            "DetectionImage",
                            "InjectConfig",
@@ -61,6 +63,8 @@ __all__ = [
                            "aperture_photometry",
                            "block_ids",
                            "calibrate_threshold",
+                           "chi_mean",
+                           "chi_moments",
                            "completeness",
                            "continuum_templates",
                            "covered_bank",
@@ -91,6 +95,7 @@ __all__ = [
                            "segment",
                            "shape_templates",
                            "smoothed_max",
+                           "smoothed_snr",
                            "snr_from_significance",
                            "template_flags",
                            "template_selection",

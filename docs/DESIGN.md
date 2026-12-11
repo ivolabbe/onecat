@@ -26,6 +26,8 @@ src/onecat/
   significance.py    kernel, smoothing, K_eff, gaussianize and its inverse, flag threshold (F3, F5, F6)
   detimage.py        DetectionImage.build: strips -> G, winning template, flag map (F5, F7, F12); negated and
                      like= builds (P1); single-template image S_X (F10)
+  chimean.py         ChiMeanImage: the chi-mean smoothed first, positive by default; window rebuild for
+                     injections (C1)
   segment.py         SEP on G (no filter), for simulations and purity (F8)
   catalog.py         detection_columns from a segmentation map (F9)
   select.py          single-template selection test (F10)
@@ -143,6 +145,7 @@ t = oc.threshold_for_purity(table, max_false=0.1)
 | test_catalog.py, test_select.py | V4: flags inside the catalog; det_flag equals the single-template test |
 | test_purity.py | V7: negated fraction consistent with 1 on symmetric noise; falls with det_snr with sources |
 | test_inject.py | V8: m50 against the matched-filter prediction; J7 pair designs |
+| test_chimean.py | C1: unit scatter on noise for any number of bands; a negative source adds nothing; window equals the full image; the smoothed S/N is linear |
 | test_inject_population.py | J8: packaged table sums to 1 and keeps its numbers; interpolation, draws, stack normalization |
 | test_aperpy.py | V12: aperpy catalog from onecat outputs equals aperpy's own SEP run (needs aperpy installed) |
 | test_uds.py (slow) | V9: reproduces maxmatched_test v11 m50 within 0.02 mag (needs the UDS section) |
