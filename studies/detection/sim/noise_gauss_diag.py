@@ -12,6 +12,9 @@ UDS section (4096^2 at (11584, 13952), 24 bands, v15 bank), for five noise model
 
 sigma_k = ||K|| and K_eff from the template correlations at each model's depths, as onecat does. Blank sky: the v18
 max-matched segmentation map grown 10 px, all bands of the section covered. Unit normal: P(G > 3) = 0.00135.
+Per model also the 10%-negated threshold (negated over data detections in the faintest factor of two of single-
+template S/N at most 10%, the purity target of both the v18 tables and the ebdbe30 run), its counts, and the
+templates that give the data and negated detections there.
 Usage: python noise_gauss_diag.py <out_dir>   (env MM_BASE; $B = $MM_BASE/maxmatched_test). Writes
 noise_gauss_diag.json and noise_gauss_diag.png.
 """
@@ -131,8 +134,10 @@ def main() -> None:
         iv = iv[np.random.default_rng(0).choice(len(iv), size=min(len(iv), 4000), replace=False)]
         k_eff = float(effective_templates_weights(W, iv))
         out = {"k_eff": round(k_eff, 3)}
+        imgs = {}
         for tag, sc in (("data", scis_m), ("negated", [-x for x in scis_m])):
-            g, _, _ = max_matched_arrays(sc, rms_m, W, mm.KERNEL, 1.2, k_eff=k_eff, sigmas=np.full(len(W), KN), sigma_ref=sigma_ref)
+            g, kmax, _ = max_matched_arrays(sc, rms_m, W, mm.KERNEL, 1.2, k_eff=k_eff, sigmas=np.full(len(W), KN), sigma_ref=sigma_ref)
+            imgs[tag] = (g, kmax)
             gb = g[blank]
             out[f"{tag}_blank"] = g_stats(gb)
             hists[f"{name}_{tag}"] = np.histogram(gb, edges)[0].tolist()
@@ -140,6 +145,20 @@ def main() -> None:
                 out[f"{tag}_n_sep_G{t:.0f}"] = len(sep.extract(np.ascontiguousarray(g, np.float32), t, err=None,
                                                                     minarea=3, deblend_nthresh=64, deblend_cont=1e-5,
                                                                     clean=False, filter_kernel=None))
+        # the 10%-negated threshold (both runs' purity target): negated over data detections in the faintest factor of
+        # two of single-template S/N at most 10%; the counts there, and the templates that give the negated detections
+        t10 = mm.calibrate_false_fraction(imgs["data"][0], imgs["negated"][0], "max_matched", 0.10, k_eff, 2.0, 9.0)
+        cat = {tag: mm.detect(imgs[tag][0], "max_matched", t10) for tag in imgs}
+        by_t = {}
+        for tag, c in cat.items():
+            k = imgs[tag][1][np.clip(c["ypeak"], 0, None), np.clip(c["xpeak"], 0, None)]
+            u, n = np.unique(k[k >= 0], return_counts=True)
+            by_t[tag] = {bank["names"][int(i)]: int(m) for i, m in sorted(zip(u, n), key=lambda p: -p[1])}
+        out["at_10pct_negated"] = {"G": round(float(t10), 3), "single_snr": round(float(mm.single_snr(t10, k_eff)), 3),
+                                   "n_data": len(cat["data"]), "n_negated": len(cat["negated"]),
+                                   "faint_false_fraction": round(mm.faint_false_fraction(imgs["data"][0], imgs["negated"][0], "max_matched", t10, k_eff), 4),
+                                   "data_by_template": by_t["data"], "negated_by_template": by_t["negated"]}
+        del imgs
         res[name] = out
         log.info("%s: %s", name, out)
     summary = {"section": "v18 (11584, 13952), 4096^2", "bands": [b for b, h in zip(bands, has) if h],
