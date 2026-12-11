@@ -12,7 +12,8 @@ v19 on a single section, now the driver's default (DEFAULT_REGION, BANDS, REQUIR
 3. Native against PSF-matched as v19 (MM_NATIVE_CMP=1).
 4. Two max-matched noise treatments, each in its own directory: `cbgb` (rms_m = c_b g_b / sqrt(wht), v18) and `cb`
    (rms_m = c_b / sqrt(wht), v16; the model of the onecat ebdbe30 run on the v18 section). `NOISE=cb bash gen20.sh`.
-   Both weight by the weight maps; the weighting should use RMS maps once the release provides them.
+   Both weight by the DJA grizli weight maps (`uds-grizli-v8.0-minerva-v3.0-40mas-<band>_drc_wht`), which are right for
+   NIRCam; MIRI bands, if ever added, must be weighted by their RMS maps (`..._drz_rms_extrabkg`), not wht.
 5. `noise_gauss_diag.py` (in $B/v20, output in $B/v20/noise_diag): blank-sky G on the v18 section for five noise
    models (c_b; c_b g_b; realistic pixel rms, white; realistic pixel rms with the measured correlations; empirical).
 

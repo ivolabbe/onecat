@@ -57,7 +57,8 @@ rms_n,b = g_n,b / sqrt(wht_b) with g_n,b the robust sigma of K * (noise_b * sqrt
 noise, its own K_eff) and the positive-only chi-mean smoothed first on the PSF-matched bands (chi_pos_matched).
 v20: the max-matched noise treatment is the option MM_NOISE_CORR (with MM_WEIGHT_NOISE=1): 1 = c_b g_b (v18, default in
 gen20.sh), 0 = c_b only (v16; the model of the onecat ebdbe30 run on the v18 section), now also with MM_NATIVE_CMP
-(native g_n,b = 1). Both use the weight maps; weighting should use RMS maps once the release provides them.
+(native g_n,b = 1). Both use the DJA weight maps, which are right for NIRCam; MIRI bands must be weighted by their
+RMS maps (uds-sbkgsub-v3.1-80mas-<band>_drz_rms_extrabkg.fits), not wht.
 v20: the default section is one 8192 px square near the middle of the UDS NIRCam footprint (DEFAULT_REGION), covered in
 the 19 default bands (16 NIRCam, all but F335M/F430M/F480M, plus F435W/F606W/F814W; worst band 97.6% on the 64 px
 coverage grid, the rest SW chip gaps); all 19 are required. v01-v19 used 24 bands, 19 of them required, and the
