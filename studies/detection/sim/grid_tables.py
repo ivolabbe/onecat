@@ -6,7 +6,7 @@ Depth: m50 of every scheme minus that of the chi-mean smoothed first (mag, + dee
 
 Quality, per scheme, from the section catalogs of the flat f_nu job (section/cat_<scheme>_<data|negated>.fits) and the
 records of all classes:
-    n_data          detections in the 4096^2 section at the equal-purity threshold t
+    n_data          detections in the section (v19: both regions) at the equal-purity threshold t
     n_neg           detections in the negated section (sign-blind schemes, chi-mean and chi-mean smoothed first: none)
     n_neg_bright    negated detections at 2 t or more (max-matched: single-template significance, as in the simulation)
     faint_false     n_neg / n_data between t and 2 t (percent)
@@ -35,9 +35,12 @@ log = logging.getLogger("grid_tables")
 
 CLASSES = {"flat_fnu": "flat f<sub>ν</sub>", "lrd_qso1": "LRD<br>A2744-QSO1", "quiescent_z3": "quiescent<br>z = 3",
            "continuum_z8": "continuum<br>z = 8", "catalog": "catalog<br>population", "line_f335m": "one line<br>(F335M, in F356W)",
+           "line_f410m": "one line<br>(F410M, in F444W)",
            "two_lines": "two lines<br>([O III], Hα; z = 6.5)", "random": "random<br>SED"}
-ROWS = {"oracle": "Best possible (oracle)", "max_matched": "Max-matched (4 SEDs + 17 lines)",
-        "nircam_opt": "NIRCam opt stack (flat f<sub>ν</sub> &gt; 1&nbsp;µm)", "chi_pos": "Positive-only chi-mean",
+ROWS = {"oracle": "Best possible (oracle)", "max_matched": "Max-matched, PSF-matched bands",
+        "max_matched_native": "Max-matched, native bands",
+        "nircam_opt": "NIRCam opt stack (flat f<sub>ν</sub> &gt; 1&nbsp;µm)", "chi_pos": "Positive-only chi-mean, native bands",
+        "chi_pos_matched": "Positive-only chi-mean, PSF-matched bands",
         "lw_stack": "LW stack (release)", "union": "Union of single bands", "chi_smooth": "Chi-mean, smoothed first",
         "chi_mean": "Chi-mean (release)"}
 REF = "chi_smooth"
@@ -78,15 +81,16 @@ def bright_completeness(records: dict[str, Table], m50: dict[str, dict]) -> dict
     return out
 
 
-def section_quality(sec: Path, k_eff: float) -> dict[str, dict]:
-    """False-detection counts and onecat.qa tests per scheme from the section catalogs."""
+def section_quality(sec: Path, k_effs: dict[str, float]) -> dict[str, dict]:
+    """False-detection counts and onecat.qa tests per scheme from the section catalogs; k_effs: K_eff of the
+    max-matched images (their bright false detections count in single-template significance)."""
     out = {}
     for k in ROWS:
         if k == "oracle" or not (sec / f"cat_{k}_data.fits").exists():
             continue
         d, n = Table.read(sec / f"cat_{k}_data.fits"), Table.read(sec / f"cat_{k}_negated.fits")
         t = float(d.meta["THRESH"])
-        s = (lambda c: single_snr(c, k_eff)) if k == "max_matched" else (lambda c: np.asarray(c, float))
+        s = (lambda c, ke=k_effs[k]: single_snr(c, ke)) if k in k_effs else (lambda c: np.asarray(c, float))
         ts = float(s(t))
         sd, sn = s(np.asarray(d["cpeak"], float)), s(np.asarray(n["cpeak"], float))
         faint_d, faint_n = int(np.sum(sd < 2 * ts)), int(np.sum(sn < 2 * ts))
@@ -117,13 +121,18 @@ def build(run: Path) -> dict:
         log.info("%s: m50 from the records vs results.json, max |difference| %.4f mag (%d values)", kind,
                  max(check) if check else float("nan"), len(check))
         res = json.loads((base / "flat_fnu" / "results.json").read_text())
-        q = section_quality(base / "flat_fnu" / "section", float(res["k_eff"]))
+        k_effs = {"max_matched": float(res["k_eff"])}
+        if res.get("max_matched_native"):
+            k_effs["max_matched_native"] = float(res["max_matched_native"]["k_eff"])
+        q = section_quality(base / "flat_fnu" / "section", k_effs)
         bc = bright_completeness(records, m50)
         for k in q:
             q[k]["bright_comp"] = bc.get(k)
         out[kind] = {"delta_m50": dm, "delta_m50_lower_limit": dm_lower, "m50": m50, "quality": q, "bright_comp": bc,
                      "n_injections": {n: len(t) for n, t in records.items()}, "g_b": res.get("g_b"),
-                     "thresholds": res["thresholds"]["equal_purity"]}
+                     "thresholds": res["thresholds"]["equal_purity"], "section": res["section"], "k_eff": k_effs,
+                     "n_lines": sum(t.startswith("line_") for t in res["templates"]),
+                     "n_seds": sum(not t.startswith("line_") for t in res["templates"])}
     return out
 
 
@@ -145,6 +154,8 @@ def depth_table(dm: dict, lower: dict) -> str:
     cols = [c for c in CLASSES if c in dm]
     h = "<thead><tr><th></th>" + "".join(f"<th>{CLASSES[c]}</th>" for c in cols) + "</tr></thead><tbody>"
     for k, lab in ROWS.items():
+        if not any(k in dm[c] for c in cols):
+            continue
         h += f'<tr><td class="row">{lab}</td>'
         for c in cols:
             v, lo = dm[c].get(k), lower.get(c, {}).get(k)
@@ -230,15 +241,29 @@ def page(html: dict, res: dict, notes: str = "") -> str:
     gb = res["data"].get("g_b") or {}
     gtxt = f"{min(gb.values()):.2f}–{max(gb.values()):.2f}" if gb else "n/a"
     per = lambda n: (f"{min(n.values())}" if min(n.values()) == max(n.values()) else f"{min(n.values())}–{max(n.values())}") if n else "0"
+    sec = res["data"].get("section") or {}
+    if sec.get("regions"):
+        rg = sec["regions"]
+        where = (f"{len(rg)} disjoint {rg[0][3]}×{rg[0][2]} px regions of the UDS mosaics, each covered in all "
+                 f"{len(sec['bands'])} bands used ({', '.join(b.upper() for b in sec['bands'])})")
+        unit = "canvas of both regions"
+    else:
+        where, unit = "the 4096² UDS section", "4096² section"
+    bank = f"{res['data'].get('n_seds', 4)} SEDs + {res['data'].get('n_lines', 17)} lines"
+    native = ("max_matched_native" in res["data"]["m50"].get("flat_fnu", {}))
+    pair = (" Native against PSF-matched: max-matched on the native bands uses the same bank, each template smoothed with "
+            "the release kernel, the rms g<sub>n,b</sub>/sqrt(wht) with its own correlation factor and K<sub>eff</sub>; "
+            "the positive-only chi-mean on the PSF-matched bands smooths each PSF-matched S/N image before combining, "
+            "like its native partner.") if native else ""
     body = f"""<h1>Detection strategies: depth and catalog quality, white noise and UDS</h1>
-<p>Rows: detection schemes. Depth tables: magnitude at 50% completeness relative to the chi-mean smoothed first (mag, + deeper), every detection image at equal purity (10 false detections per 4096² section in calibration noise). Shading: blue deeper or better, red shallower or worse, full color at +0.36 or −0.64&nbsp;mag (as on the explainer).</p>
+<p>Rows: detection schemes. Depth tables: magnitude at 50% completeness relative to the chi-mean smoothed first (mag, + deeper), every detection image at equal purity (10 false detections per {unit} in calibration noise). Max-matched bank: {bank}.{pair} Shading: blue deeper or better, red shallower or worse, full color at +0.36 or −0.64&nbsp;mag (as on the explainer).</p>
 {notes}
 <h2>1. Depth in white noise (ideal)</h2>
 {html["depth_mock"]}
 <p class="cap">White-noise mock: injections ({per(nm)} records per class: 220 positions × 33–35 magnitudes) into white noise at the weight-map rms of the section, PSF-matched like the data; thresholds from white calibration noise; m50 from a logistic fit to the per-injection records (recovered: a detection within 2.5&nbsp;px). &gt;&nbsp;x: still at 50% completeness at the faintest magnitude of the grid. Every image is weighted by the weight-map noise, sqrt(1/wht), since v16; the explainer's v15 table used an empirical per-band σ.</p>
 <h2>2. Depth on the UDS images (real)</h2>
 {html["depth_real"]}
-<p class="cap">UDS data: the same sources injected at the same empty positions of the real 4096² UDS section ({per(nd)} records per class). Thresholds from calibration noise with each band's measured pixel correlations; the rms of each PSF-matched, smoothed band carries its correlation factor g<sub>b</sub> = {gtxt}.</p>
+<p class="cap">UDS data: the same sources injected at empty positions of {where} ({per(nd)} records per class). Thresholds from calibration noise with each band's measured pixel correlations; the rms of each PSF-matched, smoothed band carries its correlation factor g<sub>b</sub> = {gtxt}.</p>
 <h2>3. Catalog quality on the UDS images (real)</h2>
 {html["qa_real"]}
 <p class="cap">Per scheme on the UDS section at its equal-purity threshold t. Negated: the same detection run on the negated bands (sign-blind chi-means: n/a). Negated ≥ 2× threshold: bright false detections (max-matched in single-template significance). Faint false fraction: negated over data detections between t and 2t. The four photometric tests (onecat.qa, percent failing) on the faintest 500 detections, r&nbsp;=&nbsp;4&nbsp;px apertures on the PSF-matched bands with empty-aperture errors; a real source seen in one band (max-matched line templates, union) fails "stack S/N &lt; 2" and "≥ 40% bands negative" as often as a noise peak does, and a faint source seen only in a deep stack fails "no band &gt; 3σ", so for these the negated counts are the purity test. Bright-end completeness: injections at least 1&nbsp;mag brighter than the scheme's m50, all classes. Shading: negated counts against the 10 of the calibration, bright false detections against 0, the photometric tests (log ratio, full color at a factor 4) and bright-end completeness (full color at 5 percentage points) against the chi-mean smoothed first; detection counts and the faint false fraction unshaded.</p>
