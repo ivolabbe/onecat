@@ -26,7 +26,7 @@ onecat package: $B/v20/onecat_src.
 
 ## Results (2026-12-12)
 
-Jobs 22863613-22863648 (4 tests, 16 + 16 grid jobs), all COMPLETED; 2.1-4.2 h each, MaxRSS 66-76 GiB of 128G.
+Jobs 22863613-22863648 (4 tests, 16 + 16 grid jobs), all COMPLETED; 2.1-4.2 h each, MaxRSS 66-77 GiB of 128G.
 Records (no images): `~/data/minerva/kron_injections/detection_strategies/v01/injection/v20/{cbgb,cb}`; tables:
 
     python studies/detection/sim/grid_tables.py <v20>/cbgb <v20>/cbgb/tables
