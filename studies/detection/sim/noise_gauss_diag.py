@@ -19,7 +19,8 @@ Per model also the 10%-negated threshold (negated over data detections in the fa
 template S/N at most 10%, the purity target of both the v18 tables and the ebdbe30 run), its counts, and the
 templates that give the data and negated detections there.
 Usage: python noise_gauss_diag.py <out_dir>   (env MM_BASE; $B = $MM_BASE/maxmatched_test). Writes
-noise_gauss_diag.json and noise_gauss_diag.png.
+noise_gauss_diag.json and noise_gauss_diag.png. DIAG_MODELS=v15,cb_gb runs only those models; DIAG_QUICK=1 gives the
+blank-sky statistics only (no SEP counts, no 10%-negated threshold): a few minutes for one or two models.
 """
 import json
 import logging
@@ -49,6 +50,8 @@ SEC = B / "v01" / "section"
 V18 = B / "v18" / "data" / "flat_fnu"
 KN = float(np.sqrt((mm.KERNEL.astype(float) ** 2).sum()))
 NULL = {"p_gt3": 0.00135, "p_gt4": 3.17e-5, "p_lt_m3": 0.00135}
+ONLY = [m for m in os.environ.get("DIAG_MODELS", "").split(",") if m]   # empty: all six models
+QUICK = os.environ.get("DIAG_QUICK", "0") == "1"                        # blank-sky statistics only
 
 
 def lower_sigma(x: np.ndarray) -> float:
@@ -57,7 +60,7 @@ def lower_sigma(x: np.ndarray) -> float:
 
 
 def g_stats(g: np.ndarray) -> dict:
-    return {"median": round(float(np.median(g)), 4), "mad_sigma": round(float(1.4826 * np.median(np.abs(g - np.median(g)))), 4),
+    return {"median": round(float(np.median(g)), 4), "std": round(float(np.std(g)), 4), "mad_sigma": round(float(1.4826 * np.median(np.abs(g - np.median(g)))), 4),
             "lower_sigma": round(lower_sigma(g), 4), "p_gt3": round(float((g > 3).mean()), 6),
             "p_gt4": round(float((g > 4).mean()), 7), "p_lt_m3": round(float((g < -3).mean()), 6)}
 
@@ -114,21 +117,21 @@ def main() -> None:
                        "kappa_acf": round(kappa, 4), "rho_1px": [round(rx, 3), round(ry, 3)],
                        "smoothed_sigma_cb": round(f_emp[b], 4)}
         log.info("%s %s", b, per_band[b])
-    models = {
-        "cb": rm_cb,
-        "cb_gb": [r * g_b18.get(b, 1.0) for b, r in zip(bands, rm_cb)],
-        "rms_white": [r * mm.CB.get(b, 1.0) for b, r in zip(bands, rmss)],
-        "rms_acf": [r * f_rms_acf.get(b, 1.0) for b, r in zip(bands, rmss)],
-        "empirical": [r * f_emp.get(b, 1.0) for b, r in zip(bands, rm_cb)],
-        "v15": [rescaled_rms(w, *noise_region_factors(m, w, 3)) if h else np.full(w.shape, np.inf, np.float32)
-                for m, w, h in zip(scis_m, whts, has)],
+    build = {
+        "cb": lambda: rm_cb,
+        "cb_gb": lambda: [r * g_b18.get(b, 1.0) for b, r in zip(bands, rm_cb)],
+        "rms_white": lambda: [r * mm.CB.get(b, 1.0) for b, r in zip(bands, rmss)],
+        "rms_acf": lambda: [r * f_rms_acf.get(b, 1.0) for b, r in zip(bands, rmss)],
+        "empirical": lambda: [r * f_emp.get(b, 1.0) for b, r in zip(bands, rm_cb)],
+        "v15": lambda: [rescaled_rms(w, *noise_region_factors(m, w, 3)) if h else np.full(w.shape, np.inf, np.float32)
+                        for m, w, h in zip(scis_m, whts, has)],
     }
     covn = [i for i, h in enumerate(has) if h]
     sigma_ref = float(np.median(template_noise([scis[i] for i in covn], [rmss[i] for i in covn], np.eye(len(covn)), mm.KERNEL)))
     res, hists = {}, {}
     edges = np.linspace(-6, 10, 161)
-    for name, rms_m in models.items():
-        rms_m = [np.asarray(r, np.float32) for r in rms_m]
+    for name in [m for m in build if not ONLY or m in ONLY]:
+        rms_m = [np.asarray(r, np.float32) for r in build[name]()]
         for i, b in enumerate(bands):                            # each band's smoothed S/N sigma on blank sky (target 1)
             if has[i]:
                 z = fftconvolve(np.where(np.isfinite(rms_m[i]), scis_m[i] / np.where(np.isfinite(rms_m[i]), rms_m[i], 1), 0),
@@ -150,10 +153,14 @@ def main() -> None:
             gb = g[blank]
             out[f"{tag}_blank"] = g_stats(gb)
             hists[f"{name}_{tag}"] = np.histogram(gb, edges)[0].tolist()
-            for t in (4.0, 5.0):                                 # SEP detections at a fixed G threshold
+            for t in () if QUICK else (4.0, 5.0):                                 # SEP detections at a fixed G threshold
                 out[f"{tag}_n_sep_G{t:.0f}"] = len(sep.extract(np.ascontiguousarray(g, np.float32), t, err=None,
                                                                     minarea=3, deblend_nthresh=64, deblend_cont=1e-5,
                                                                     clean=False, filter_kernel=None))
+        if QUICK:
+            res[name] = out
+            log.info("%s: %s", name, out)
+            continue
         # the 10%-negated threshold (both runs' purity target): negated over data detections in the faintest factor of
         # two of single-template S/N at most 10%; the counts there, and the templates that give the negated detections
         t10 = mm.calibrate_false_fraction(imgs["data"][0], imgs["negated"][0], "max_matched", 0.10, k_eff, 2.0, 9.0)
@@ -196,7 +203,7 @@ def plot(s: dict, path: Path) -> None:
     ax[0].set_xlabel("G on blank sky (data)"); ax[0].set_ylabel("density"); ax[0].legend(fontsize=8)
     bands = list(s["per_band"])
     xi = np.arange(len(bands))
-    for j, name in enumerate(s["models"]):
+    for name in s["models"]:
         ax[1].plot(xi, [s["per_band"][b][f"smoothed_sigma_{name}"] for b in bands], "o-", c=cols[name], ms=4, lw=1.2, label=labs[name])
     ax[1].axhline(1, c="k", ls="--", lw=1)
     ax[1].set_xticks(xi); ax[1].set_xticklabels([b.upper() for b in bands], rotation=90, fontsize=8)
