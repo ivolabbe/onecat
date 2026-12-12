@@ -6,7 +6,7 @@ Depth: m50 of every scheme minus that of the chi-mean smoothed first (mag, + dee
 
 Quality, per scheme, from the section catalogs of the flat f_nu job (section/cat_<scheme>_<data|negated>.fits) and the
 records of all classes:
-    n_data          detections in the section (v19: both regions) at the equal-purity threshold t
+    n_data          detections in the section (v19: both regions; v20: one 8192^2) at the equal-purity threshold t
     n_neg           detections in the negated section (sign-blind schemes, chi-mean and chi-mean smoothed first: none)
     n_neg_bright    negated detections at 2 t or more (max-matched: single-template significance, as in the simulation)
     faint_false     n_neg / n_data between t and 2 t (percent)
@@ -16,7 +16,8 @@ records of all classes:
 
 Usage: python grid_tables.py <run dir with data/ and mock/> <out dir>
 Writes grid_tables.json, grid_tables.html (the tables as page fragments, shaded like the explainer's grid) and
-grid_tables_page.html (a standalone page; <out dir>/notes.html, if present, goes above the tables).
+grid_tables_page.html (a standalone page; <out dir>/notes.html, if present, goes above the tables and
+<out dir>/compare.html, written by grid_compare.py, below them).
 """
 from __future__ import annotations
 
@@ -130,6 +131,7 @@ def build(run: Path) -> dict:
             q[k]["bright_comp"] = bc.get(k)
         out[kind] = {"delta_m50": dm, "delta_m50_lower_limit": dm_lower, "m50": m50, "quality": q, "bright_comp": bc,
                      "n_injections": {n: len(t) for n, t in records.items()}, "g_b": res.get("g_b"),
+                     "noise_model": res.get("noise_model"),
                      "thresholds": res["thresholds"]["equal_purity"], "section": res["section"], "k_eff": k_effs,
                      "n_lines": sum(t.startswith("line_") for t in res["templates"]),
                      "n_seds": sum(not t.startswith("line_") for t in res["templates"])}
@@ -242,13 +244,19 @@ def page(html: dict, res: dict, notes: str = "") -> str:
     gtxt = f"{min(gb.values()):.2f}–{max(gb.values()):.2f}" if gb else "n/a"
     per = lambda n: (f"{min(n.values())}" if min(n.values()) == max(n.values()) else f"{min(n.values())}–{max(n.values())}") if n else "0"
     sec = res["data"].get("section") or {}
-    if sec.get("regions"):
-        rg = sec["regions"]
-        where = (f"{len(rg)} disjoint {rg[0][3]}×{rg[0][2]} px regions of the UDS mosaics, each covered in all "
-                 f"{len(sec['bands'])} bands used ({', '.join(b.upper() for b in sec['bands'])})")
+    rg = sec.get("regions") or []
+    bands = f"{len(sec.get('bands', []))} bands used ({', '.join(b.upper() for b in sec.get('bands', []))})"
+    if len(rg) == 1:                                                # v20: one section
+        where = (f"one {rg[0][3]}×{rg[0][2]} px section of the UDS mosaics at (x0, y0) = ({rg[0][0]}, {rg[0][1]}), "
+                 f"where every position has data in all {bands}")
+        unit = f"{rg[0][2]}² section"
+    elif rg:                                                        # v19: two regions on one canvas
+        where = f"{len(rg)} disjoint {rg[0][3]}×{rg[0][2]} px regions of the UDS mosaics, each covered in all {bands}"
         unit = "canvas of both regions"
     else:
         where, unit = "the 4096² UDS section", "4096² section"
+    noise = (f"the rms of each PSF-matched, smoothed band carries its correlation factor g<sub>b</sub> = {gtxt}." if gb else
+             "the rms of each PSF-matched band is c<sub>b</sub>/sqrt(wht), with no correlation factor (c<sub>b</sub> only).")
     bank = f"{res['data'].get('n_seds', 4)} SEDs + {res['data'].get('n_lines', 17)} lines"
     native = ("max_matched_native" in res["data"]["m50"].get("flat_fnu", {}))
     pair = (" Native against PSF-matched: max-matched on the native bands uses the same bank, each template smoothed with "
@@ -260,10 +268,10 @@ def page(html: dict, res: dict, notes: str = "") -> str:
 {notes}
 <h2>1. Depth in white noise (ideal)</h2>
 {html["depth_mock"]}
-<p class="cap">White-noise mock: injections ({per(nm)} records per class: 220 positions × 33–35 magnitudes) into white noise at the weight-map rms of the section, PSF-matched like the data; thresholds from white calibration noise; m50 from a logistic fit to the per-injection records (recovered: a detection within 2.5&nbsp;px). &gt;&nbsp;x: still at 50% completeness at the faintest magnitude of the grid. Every image is weighted by the weight-map noise, sqrt(1/wht), since v16; the explainer's v15 table used an empirical per-band σ.</p>
+<p class="cap">White-noise mock: injections ({per(nm)} records per class: 220 positions × 33–35 magnitudes) into white noise at the measured pixel rms of the section (the weight-map rms times the empty-sky noise factors), PSF-matched like the data; thresholds from white calibration noise; m50 from a logistic fit to the per-injection records (recovered: a detection within 2.5&nbsp;px). &gt;&nbsp;x: still at 50% completeness at the faintest magnitude of the grid. Every image is weighted by the weight-map noise, sqrt(1/wht), since v16; the explainer's v15 table used an empirical per-band σ.</p>
 <h2>2. Depth on the UDS images (real)</h2>
 {html["depth_real"]}
-<p class="cap">UDS data: the same sources injected at empty positions of {where} ({per(nd)} records per class). Thresholds from calibration noise with each band's measured pixel correlations; the rms of each PSF-matched, smoothed band carries its correlation factor g<sub>b</sub> = {gtxt}.</p>
+<p class="cap">UDS data: the same sources injected at empty positions of {where} ({per(nd)} records per class). Thresholds from calibration noise with each band's measured pixel correlations; {noise}</p>
 <h2>3. Catalog quality on the UDS images (real)</h2>
 {html["qa_real"]}
 <p class="cap">Per scheme on the UDS section at its equal-purity threshold t. Negated: the same detection run on the negated bands (sign-blind chi-means: n/a). Negated ≥ 2× threshold: bright false detections (max-matched in single-template significance). Faint false fraction: negated over data detections between t and 2t. The four photometric tests (onecat.qa, percent failing) on the faintest 500 detections, r&nbsp;=&nbsp;4&nbsp;px apertures on the PSF-matched bands with empty-aperture errors; a real source seen in one band (max-matched line templates, union) fails "stack S/N &lt; 2" and "≥ 40% bands negative" as often as a noise peak does, and a faint source seen only in a deep stack fails "no band &gt; 3σ", so for these the negated counts are the purity test. Bright-end completeness: injections at least 1&nbsp;mag brighter than the scheme's m50, all classes. Shading: negated counts against the 10 of the calibration, bright false detections against 0, the photometric tests (log ratio, full color at a factor 4) and bright-end completeness (full color at 5 percentage points) against the chi-mean smoothed first; detection counts and the faint false fraction unshaded.</p>
@@ -293,7 +301,8 @@ def main() -> None:
             "qa_real": qa_table(res["data"]["quality"], real_cols), "qa_mock": qa_table(res["mock"]["quality"], ideal_cols)}
     (out_dir / "grid_tables.html").write_text("\n".join(f"<!-- {k} -->\n{v}" for k, v in html.items()))
     notes = (out_dir / "notes.html").read_text() if (out_dir / "notes.html").exists() else ""      # findings, written by hand
-    (out_dir / "grid_tables_page.html").write_text(page(html, res, notes))
+    extra = (out_dir / "compare.html").read_text() if (out_dir / "compare.html").exists() else ""  # grid_compare.py
+    (out_dir / "grid_tables_page.html").write_text(page(html, res, notes).replace("</div>\n<script>", extra + "</div>\n<script>"))
     log.info("wrote %s", out_dir)
 
 

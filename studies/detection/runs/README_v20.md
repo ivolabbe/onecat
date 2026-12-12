@@ -23,3 +23,21 @@ Coverage maps, the section search and the overview figures:
 Run: `[NOISE=cb] bash gen20.sh test` (flat_fnu, 5 positions; the data job writes the section cache, the mock job follows), then
 `DEP=<test data job> bash gen20.sh` (16 jobs, 128G each; MEM=<mem> overrides). Code: onecat wren, studies/detection/sim;
 onecat package: $B/v20/onecat_src.
+
+## Results (2026-12-12)
+
+Jobs 22863613-22863648 (4 tests, 16 + 16 grid jobs), all COMPLETED; 2.1-4.2 h each, MaxRSS 66-76 GiB of 128G.
+Records (no images): `~/data/minerva/kron_injections/detection_strategies/v01/injection/v20/{cbgb,cb}`; tables:
+
+    python studies/detection/sim/grid_tables.py <v20>/cbgb <v20>/cbgb/tables
+    python studies/detection/sim/grid_tables.py <v20>/cb <v20>/cb/tables
+    python studies/detection/sim/grid_compare.py <v20>/cbgb <v20>/cb "c<sub>b</sub> g<sub>b</sub>" "c<sub>b</sub> only" max_matched_native
+    python studies/detection/sim/grid_tables.py <v20>/cbgb <v20>/cbgb/tables      # again: adds the comparison tables
+
+Findings: `<v20>/cbgb/tables/notes.html` (shown on the page), numbers in `<v20>/README.md`.
+
+Known limitation: with MM_NOISE_CORR=0 and MM_MOCK=1 the native max-matched image is not valid. The mock noise is white
+at the measured pixel rms (rmss: the weight-map rms times the empty-sky noise factors, 0.55-0.89 of it by band), while
+the native rms is the weight-map rms (rms0) with g_n = 1. With MM_NOISE_CORR=1 the measured g_n absorbs the ratio.
+`grid_compare.py` takes the schemes to leave out of the mock comparison as its fifth argument. Fix for a later run: in
+the mock, take rmss as the base of the native rms (as psf_match does with `base=rmss`).
