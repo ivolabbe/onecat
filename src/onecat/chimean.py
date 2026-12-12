@@ -7,7 +7,11 @@
                                            data at the pixel
 
 C has zero mean and unit scatter on noise wherever n bands have data, with a chi-like (not Gaussian) upper tail: its
-threshold comes from the purity on the negated data, not from a number of sigma. SEP runs on it without a filter. With
+threshold comes from the purity on the negated data, not from a number of sigma. With scale="exact", C is instead the
+unit-normal significance of chi2 under its exact noise distribution (Lang & Hogg 2026, Eq. 41, for the positive sum:
+a binomial mixture of chi-squared distributions with k = 1..n degrees of freedom, weights C(n, k) / 2^n, and an atom at
+zero of weight 1 / 2^n; for the sign-blind sum the chi-squared distribution with n degrees of freedom): on independent
+unit-variance bands its upper tail is Gaussian, so a threshold on C is a false-alarm probability. SEP runs on it without a filter. With
 positive=True a negative fluctuation adds nothing, so the image keeps the sign of the data and the negated data give
 its false detections (onecat.purity).
 
@@ -28,13 +32,16 @@ from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
+from scipy.special import logsumexp
 from scipy.stats import binom
 from scipy.stats import chi as chi_dist
+from scipy.stats import chi2 as chi2_dist
 
 from onecat.bands import Bands
 from onecat.config import DetectConfig
 from onecat.detimage import strips
 from onecat.io import sibling
+from onecat.matched import _inverse_survival
 from onecat.noise import NoiseFactors, _negative_half_sigma, rescaled_rms
 from onecat.significance import gaussian_kernel, kernel_norm, smooth
 
@@ -62,8 +69,23 @@ def smoothed_snr(scis: Sequence[np.ndarray], rmss: Sequence[np.ndarray], kernel:
     return out
 
 
-def chi_mean(z: Sequence[np.ndarray], positive: bool = True) -> tuple[np.ndarray, np.ndarray]:
+def chi2_significance(chi2: np.ndarray, n: int, positive: bool = True) -> np.ndarray:
+    """Unit-normal significance of chi2 for n bands on independent unit-normal noise: Phi^-1 of its exact noise
+    distribution (positive: Lang & Hogg 2026 Eq. 41; an all-negative pixel, chi2 = 0, gets the mid-point of the atom)."""
+    x = np.asarray(chi2, np.float64)
+    if positive:
+        k = np.arange(1, n + 1)
+        logw = np.log(binom.pmf(k, n, 0.5))
+        log_sf = logsumexp(logw[:, None] + chi2_dist.logsf(x.ravel()[None, :], k[:, None]), axis=0).reshape(x.shape)
+        log_sf = np.where(x > 0, log_sf, np.log1p(-0.5 ** (n + 1)))
+    else:
+        log_sf = chi2_dist.logsf(x, n)
+    return _inverse_survival(log_sf)
+
+
+def chi_mean(z: Sequence[np.ndarray], positive: bool = True, scale: str = "moments") -> tuple[np.ndarray, np.ndarray]:
     """C of the normalized smoothed S/N images z_b (-inf or NaN without data), and the number of bands with data.
+    scale: "moments" ((sqrt(chi2) - mu_n) / sd_n) or "exact" (chi2_significance).
 
     Returns:
         (C, n): float32 (0 where no band has data) and int16.
@@ -75,6 +97,13 @@ def chi_mean(z: Sequence[np.ndarray], positive: bool = True) -> tuple[np.ndarray
         v = np.where(ok, np.maximum(zb, 0.0) if positive else zb, 0.0)
         chi2 += v * v
         n += ok
+    if scale == "exact":
+        c = np.zeros(chi2.shape, np.float64)
+        for k in np.unique(n[n > 0]):
+            c[n == k] = chi2_significance(chi2[n == k], int(k), positive)
+        return c.astype(np.float32), n
+    if scale != "moments":
+        raise ValueError(f"scale must be 'moments' or 'exact', not {scale!r}")
     mu, sd = np.zeros(chi2.shape), np.ones(chi2.shape)
     for k in np.unique(n[n > 0]):
         m1, m2 = chi_moments(int(k), positive)
@@ -118,6 +147,7 @@ class ChiMeanImage:
         kernel_fwhm: FWHM (px) of the smoothing kernel.
         thresh: SEP threshold on C (no filter).
         positive: only positive S/N counts.
+        scale: "moments" (zero mean, unit scatter) or "exact" (significance under the exact noise distribution).
     """
 
     image: np.ndarray
@@ -127,10 +157,12 @@ class ChiMeanImage:
     kernel_fwhm: float
     thresh: float
     positive: bool = True
+    scale: str = "moments"
 
     @classmethod
     def build(cls, bands: Bands, cfg: DetectConfig = DetectConfig(), positive: bool = True, negate: bool = False,
-              like: ChiMeanImage | None = None, noise: Sequence[NoiseFactors] | None = None) -> ChiMeanImage:
+              like: ChiMeanImage | None = None, noise: Sequence[NoiseFactors] | None = None,
+              scale: str = "moments") -> ChiMeanImage:
         """Build C from `bands` (one grid; smoothing first, so the bands need not share a PSF).
 
         Args:
@@ -140,6 +172,7 @@ class ChiMeanImage:
             like: reuse the noise factors, s_b, kernel, threshold and `positive` of this image (negated, injected or
                 simulated images).
             noise: noise factors per band (onecat.noise.noise_factors); default: the weight-map rms as it is.
+            scale: "moments" or "exact" (see chi_mean); like= reuses its scale.
         """
         if negate and like is None:
             raise ValueError("a negated build reuses the data image's s_b: pass like=<data ChiMeanImage>")
@@ -147,6 +180,7 @@ class ChiMeanImage:
             if like.bands != bands.names:
                 raise ValueError("like= must have the same bands")
             noise, sigmas, fwhm, thresh, positive = like.noise, like.sigmas, like.kernel_fwhm, like.thresh, like.positive
+            scale = like.scale
             kernel = gaussian_kernel(fwhm)
         else:
             noise = list(noise) if noise is not None else [NoiseFactors(np.array([]), np.array([1.0])) for _ in bands.names]
@@ -158,9 +192,9 @@ class ChiMeanImage:
         image = np.zeros(bands.shape, np.float32)
         for out, inner, scis, rmss in strips(bands, noise, cfg.strip_rows, kernel, -1.0 if negate else 1.0):
             z = [y[inner] / s for y, s in zip(smoothed_snr(scis, rmss, kernel), sigmas, strict=True)]
-            image[out] = chi_mean(z, positive)[0]
+            image[out] = chi_mean(z, positive, scale)[0]
         return cls(image=image, bands=list(bands.names), noise=list(noise), sigmas=np.asarray(sigmas, float),
-                   kernel_fwhm=fwhm, thresh=thresh, positive=positive)
+                   kernel_fwhm=fwhm, thresh=thresh, positive=positive, scale=scale)
 
     def rms(self, whts: Sequence[np.ndarray]) -> list[np.ndarray]:
         """Per-pixel rms of every band from its weights, with this image's noise factors (inf without data)."""
@@ -171,7 +205,7 @@ class ChiMeanImage:
         source); equal to the full image farther than the kernel half-width from the window edge."""
         kernel = gaussian_kernel(self.kernel_fwhm)
         y = smoothed_snr(scis, self.rms(whts), kernel)
-        return chi_mean([yb / s for yb, s in zip(y, self.sigmas, strict=True)], self.positive)[0]
+        return chi_mean([yb / s for yb, s in zip(y, self.sigmas, strict=True)], self.positive, self.scale)[0]
 
     def write(self, path: str | Path, header: fits.Header | None = None) -> None:
         """Write C at `path` (.fits) and <name>_meta.json next to it; `header` (e.g. the WCS) is copied in."""
@@ -183,7 +217,8 @@ class ChiMeanImage:
         head["KERNFWHM"] = (self.kernel_fwhm, "Gaussian smoothing FWHM (px), every band")
         head["CHIPOS"] = (self.positive, "only positive S/N counts")
         fits.PrimaryHDU(self.image, head).writeto(path, overwrite=True)
-        meta = {"onecat": __version__, "kind": "chi_mean", "positive": self.positive, "bands": self.bands,
+        meta = {"onecat": __version__, "kind": "chi_mean", "positive": self.positive, "scale": self.scale,
+                "bands": self.bands,
                 "kernel_fwhm": self.kernel_fwhm, "thresh": self.thresh, "sigmas": [float(s) for s in self.sigmas],
                 "noise": [{"thresholds": nf.thresholds.tolist(), "factors": nf.factors.tolist()} for nf in self.noise]}
         sibling(path, "_meta.json").write_text(json.dumps(meta, indent=1))
@@ -197,4 +232,4 @@ class ChiMeanImage:
         return cls(image=fits.getdata(path, memmap=memmap), bands=meta["bands"],
                    noise=[NoiseFactors(np.array(n["thresholds"]), np.array(n["factors"])) for n in meta["noise"]],
                    sigmas=np.array(meta["sigmas"]), kernel_fwhm=meta["kernel_fwhm"], thresh=meta["thresh"],
-                   positive=meta["positive"])
+                   positive=meta["positive"], scale=meta.get("scale", "moments"))

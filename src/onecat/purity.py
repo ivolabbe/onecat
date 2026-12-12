@@ -5,9 +5,12 @@ the same threshold), turn sources into negative features that a signed detection
 noise, its correlation and the reduction artifacts stay. Their detections estimate the false detections of the data.
 
 All S/N here is det_snr (the matched-filter S/N of the best template, catalog.detection_columns); the catalog
-threshold in those units is DetectionImage.thresh_flag.
+threshold in those units is DetectionImage.thresh_flag. pastro turns the same counts into the probability that a
+catalog entry at a given det_snr is real.
 """
 from __future__ import annotations
+
+from collections.abc import Callable
 
 import numpy as np
 from astropy.table import Table
@@ -55,6 +58,41 @@ def purity_table(snr_data: np.ndarray, snr_neg: np.ndarray, t: float, area_arcmi
         tab["false_per_arcmin2"] = n_neg / area_arcmin2
     tab.meta["faint_false_fraction"] = faint_false_fraction(snr_data, snr_neg, t)
     return tab
+
+
+def pastro(snr_data: np.ndarray, snr_neg: np.ndarray, t: float, per_octave: int = 4,
+           octaves: int = 3) -> Callable[[np.ndarray], np.ndarray]:
+    """p_astro(det_snr): the probability that a catalog entry at that det_snr is a real source.
+
+    The empirical counterpart of Lang & Hogg (2026, AJ 171, 231) Eq. 15, with the negated data as the null hypothesis:
+    p_astro = 1 - N_neg / N_data in the det_snr bins of purity_table (same edges), clipped to [0, 1]. Bins without data
+    detections are skipped. The points sit at the geometric bin centers; the open last bin (det_snr >= t 2^octaves)
+    sits at its lower edge and gets p_astro = 1 when it holds no negated detections, also without data detections.
+    The values are made non-decreasing with det_snr (running maximum from faint to bright), interpolated linearly in
+    log det_snr and held constant outside the points.
+    """
+    edges = t * 2.0 ** (np.arange(per_octave * octaves + 1) / per_octave)
+    n_data = np.histogram(snr_data, np.append(edges, np.inf))[0]
+    n_neg = np.histogram(snr_neg, np.append(edges, np.inf))[0]
+    centers = np.append(np.sqrt(edges[:-1] * edges[1:]), edges[-1])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        p = np.where(n_data > 0, np.clip(1.0 - n_neg / n_data, 0.0, 1.0), np.nan)
+    if n_neg[-1] == 0:
+        p[-1] = 1.0
+    ok = np.isfinite(p)
+    if not ok.any():
+        raise ValueError(f"no data detections at det_snr >= {t}")
+    log_snr = np.log(centers[ok])
+    p = np.maximum.accumulate(p[ok])
+
+    def p_astro(det_snr: np.ndarray) -> np.ndarray:
+        """p_astro at det_snr (NaN where det_snr is not positive and finite)."""
+        snr = np.asarray(det_snr, dtype=float)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            x = np.where(snr > 0, np.log(snr), np.nan)
+        return np.interp(x, log_snr, p)
+
+    return p_astro
 
 
 def threshold_for_purity(snr_data: np.ndarray, snr_neg: np.ndarray, t0: float, max_false: float = 0.1,

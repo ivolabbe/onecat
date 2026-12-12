@@ -14,8 +14,8 @@ from onecat.background import (
                            subtract_background,
 )
 from onecat.bands import BAND_EDGES, Bands
-from onecat.catalog import detection_columns, template_flags
-from onecat.chimean import ChiMeanImage, chi_mean, chi_moments, smoothed_snr
+from onecat.catalog import annulus_contrast, detection_columns, template_flags
+from onecat.chimean import ChiMeanImage, chi2_significance, chi_mean, chi_moments, smoothed_snr
 from onecat.config import DetectConfig, SegmentConfig
 from onecat.detimage import DetectionImage, smoothed_max
 from onecat.inject import (
@@ -33,12 +33,29 @@ from onecat.inject import (
                            uniform_positions,
 )
 from onecat.io import read_detection, write_detection
+from onecat.matched import (
+                           NullTable,
+                           band_correlation,
+                           band_maps,
+                           gaussian_kernels,
+                           null_table,
+                           profile_kernels,
+                           statistic,
+                           template_snr,
+)
 from onecat.noise import NoiseFactors, noise_factors, rescaled_rms, white_noise
 from onecat.pipeline import CatalogConfig, CatalogRun, aperture_photometry, make_catalog, purity_threshold
-from onecat.purity import calibrate_threshold, faint_false_fraction, negated_snr, purity_table, threshold_for_purity
-from onecat.segment import Segmentation, segment
+from onecat.purity import (
+                           calibrate_threshold,
+                           faint_false_fraction,
+                           negated_snr,
+                           pastro,
+                           purity_table,
+                           threshold_for_purity,
+)
+from onecat.segment import Segmentation, saddle_peaks, segment
 from onecat.select import template_selection
-from onecat.significance import flag_threshold, gaussian_kernel, gaussianize, snr_from_significance
+from onecat.significance import flag_threshold, gaussian_kernel, gaussianize, kernel_norm, smooth, snr_from_significance
 from onecat.stack import flux_stack, matched_stack
 from onecat.templates import (
                            SHAPE_TEMPLATES,
@@ -48,6 +65,7 @@ from onecat.templates import (
                            default_bank,
                            identity_bank,
                            line_templates,
+                           log_priors,
                            shape_templates,
 )
 from onecat.totals import nircam_1_5um_weights, total_image, write_total_image
@@ -66,14 +84,19 @@ __all__ = [
                            "DetectionImage",
                            "InjectConfig",
                            "NoiseFactors",
+                           "NullTable",
                            "PopulationMix",
                            "RegionDesign",
                            "SegmentConfig",
                            "Segmentation",
                            "Template",
+                           "annulus_contrast",
                            "aperture_photometry",
+                           "band_correlation",
+                           "band_maps",
                            "block_ids",
                            "calibrate_threshold",
+                           "chi2_significance",
                            "chi_mean",
                            "chi_moments",
                            "completeness",
@@ -89,17 +112,23 @@ __all__ = [
                            "flux_stack",
                            "footprint_regions",
                            "gaussian_kernel",
+                           "gaussian_kernels",
                            "gaussianize",
                            "identity_bank",
                            "induced_detections",
+                           "kernel_norm",
                            "line_templates",
+                           "log_priors",
                            "logistic_fit",
                            "make_catalog",
                            "matched_stack",
                            "negated_snr",
                            "nircam_1_5um_weights",
                            "noise_factors",
+                           "null_table",
                            "outskirt_fraction",
+                           "pastro",
+                           "profile_kernels",
                            "purity_table",
                            "purity_threshold",
                            "read_detection",
@@ -107,14 +136,18 @@ __all__ = [
                            "render_source",
                            "render_unit_pair",
                            "rescaled_rms",
+                           "saddle_peaks",
                            "segment",
                            "shape_templates",
+                           "smooth",
                            "smoothed_max",
                            "smoothed_snr",
                            "snr_from_significance",
+                           "statistic",
                            "subtract_background",
                            "template_flags",
                            "template_selection",
+                           "template_snr",
                            "threshold_for_purity",
                            "total_image",
                            "train_test_split",

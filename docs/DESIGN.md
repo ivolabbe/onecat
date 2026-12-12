@@ -25,13 +25,17 @@ src/onecat/
   stack.py           matched stack D and flux stack F (F2)
   significance.py    kernel, smoothing, K_eff, gaussianize and its inverse, flag threshold (F3, F5, F6)
   detimage.py        DetectionImage.build: strips -> G, winning template, flag map (F5, F7, F12); negated and
-                     like= builds (P1); single-template image S_X (F10)
+                     like= builds (P1); single-template image S_X (F10); filter="exact" path
+  matched.py         per-band matched-filter maps N_b, W_b; template S/N and flux; union, weighted and Bayesian
+                     combination; Monte Carlo null table; band correlations; profile kernels (Lang & Hogg 2026)
   chimean.py         ChiMeanImage: the chi-mean smoothed first, positive by default; window rebuild for
                      injections (C1)
-  segment.py         SEP on G (no filter), for simulations and purity (F8)
-  catalog.py         detection_columns from a segmentation map (F9)
+  segment.py         SEP on G (no filter), for simulations and purity (F8); saddle-point peaks and watershed
+                     segments (backend="saddle", from legacypipe)
+  catalog.py         detection_columns from a segmentation map (F9); annulus contrast (det_contrast)
   select.py          single-template selection test (F10)
-  purity.py          negated detections, purity table, threshold from purity, equal-purity calibration (P1-P5)
+  purity.py          negated detections, purity table, threshold from purity, equal-purity calibration (P1-P5);
+                     p_astro from the negated data
   inject.py          renderer, empty positions, completeness, logistic fit (J1-J5)
   inject/population.py  PopulationMix: SED classes and their shares against magnitude (J8);
                      data/population_mix.json
@@ -133,7 +137,16 @@ t = oc.threshold_for_purity(table, max_false=0.1)
   (`psf, shape, x, y, re_pix, n, q, theta`), so the two can later merge into one injection package.
 - **aperpy drop-in**: onecat writes G at aperpy's detection-image path with the threshold in its header; aperpy's
   SEP call runs on it without a filter and `onecat.detection_columns` adds the det_* columns (A1-A3).
-- **Dependencies**: numpy, scipy, astropy, scikit-image (multi-Otsu), sep 1.4.1.
+- **Exact filter as an option** (`DetectConfig.filter="exact"`, 2026-12-13): the stack filter stays the default
+  until the v22 injections compare them on UDS. Both have unit variance on white noise; the exact filter adds per-band
+  kernels (no PSF matching), the maximum-likelihood flux, the weighted and Bayesian combinations and a G scale from
+  the null distribution. Band correlations (`corr=`) are off by default: their cause and stability are under study
+  (studies/detection/sim/noise_diag).
+- **Thresholds on G for the exact filter**: the statistic of the weighted and Bayesian combinations is not a function
+  of det_snr alone, so the purity threshold of `make_catalog` is found on G (det_peak) directly.
+- **Saddle-point segmentation** reimplements legacypipe's peak test (BSD-3-Clause, commit ce11c33,
+  `py/legacypipe/detection.py`); on 12 random images it finds the same 575 peaks as legacypipe's own code.
+- **Dependencies**: numpy, scipy, astropy, scikit-image (multi-Otsu, watershed), sep 1.4.1.
 
 ## Tests (mapping to V*)
 

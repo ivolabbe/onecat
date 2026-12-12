@@ -67,6 +67,20 @@ win = chi.window(scis, whts)                                            # the sa
 chi.write("uds_chi_pos.fits")                                           # and uds_chi_pos_meta.json
 ```
 
+Per-band matched filters (Lang & Hogg 2026): every band keeps its own PSF, no PSF matching. `combine` is `union`,
+`weighted` (a threshold per template from `Template.prior`) or `bayes` (mixture over the bank with an exponential flux
+prior); G comes from the statistic's distribution on Gaussian noise (`null="mc"`):
+
+```python
+cfg = oc.DetectConfig(filter="exact", combine="bayes", null="mc")
+kern = oc.profile_kernels(psfs, profile)                     # PSF_b * source profile per band; default: one Gaussian
+det = oc.DetectionImage.build(bands, bank, cfg, kernels=kern)                  # optional corr= (band_correlation)
+run = oc.make_catalog(bands, bank, cfg, kernels=kern)                          # purity threshold on G, SEP, catalog
+seg = oc.segment(det.g, det.thresh_sigma, oc.SegmentConfig(backend="saddle"))  # legacypipe saddle-point deblending
+p_astro = oc.pastro(data, neg, det.thresh_flag)(cat["det_snr"])                # 1 - negated / data at that det_snr
+chi = oc.ChiMeanImage.build(bands, scale="exact")            # chi-mean on its exact noise distribution (unit normal)
+```
+
 SEDs of injected sources from the population mix:
 
 ```python
@@ -89,10 +103,12 @@ oc.write_total_image(bands, det, "uds_total.fits")           # also writes uds_t
 | `<name>.fits` | G, the unit-normal significance (float32); header KEFF, DETTHR (SEP threshold, σ), FLAGTHR, KERNFWHM, NTEMPL, TMPLnnn, SIGMnnn |
 | `<name>_template.fits` | index of the winning template per pixel (int16, −1 without data) |
 | `<name>_flags.fits` | flag map: bit k where template k alone is above its threshold |
-| `<name>_meta.json` | bands, templates and weights, noise factors, σ_k, K_eff, thresholds, kernel |
+| `<name>_meta.json` | bands, templates and weights, noise factors, σ_k, K_eff, thresholds, kernel; exact filter: combine, kernels, band correlations, null table, flux prior |
+| `<name>_snr.fits` | exact filter: S/N of the winning template per pixel (float32) |
 
 Catalog columns (`detection_columns`): `det_peak` (peak of G, σ), `det_snr` (matched-filter S/N of the best template),
-`det_template`, `det_flag` (bit k: detected by template k alone), `use_det` (`det_snr` ≥ 5).
+`det_template`, `det_flag` (bit k: detected by template k alone), `use_det` (`det_snr` ≥ 5); with `annulus=(10, 20)`
+also `det_contrast` (peak of G minus the 16th percentile of G in a 10-20 px annulus).
 
 ## Default templates
 

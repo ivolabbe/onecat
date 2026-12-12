@@ -10,6 +10,13 @@ threshold).
 
 A negated build (negate=True) or a build on injected or simulated images (like=<data image>) reuses the
 sigma_k, K_eff and thresholds of the data image: the same detection experiment with other science pixels.
+
+With DetectConfig(filter="exact") the image is built from per-band matched-filter maps instead (onecat.matched): every
+band correlated with its own kernel (kernels=, default the one Gaussian), weighted by its inverse variance, then
+combined per template (union, weighted union or Bayesian mixture; DetectConfig.combine), and G is the statistic's
+significance on Gaussian noise (DetectConfig.null). The same strips, flag map and like= rules apply; the flag map
+holds bit k where template k's own term reaches the threshold on the statistic, and smax holds the S/N of the winning
+template (det_snr in the catalog).
 """
 from __future__ import annotations
 
@@ -21,6 +28,17 @@ import numpy as np
 
 from onecat.bands import Bands
 from onecat.config import DetectConfig
+from onecat.matched import (
+    NullTable,
+    band_maps,
+    correlate,
+    effective_templates_vectors,
+    flux_scales,
+    gaussian_kernels,
+    null_table,
+    statistic,
+    template_snr,
+)
 from onecat.noise import NoiseFactors, rescaled_rms
 from onecat.significance import (
     effective_templates_weights,
@@ -31,7 +49,7 @@ from onecat.significance import (
     smooth,
 )
 from onecat.stack import matched_stack
-from onecat.templates import Template
+from onecat.templates import Template, log_priors
 
 log = logging.getLogger(__name__)
 
@@ -50,8 +68,16 @@ class DetectionImage:
         sigmas: smoothed noise of each template (units of D_k).
         k_eff: effective number of independent templates.
         thresh_sigma: catalog threshold on g.
-        thresh_flag: single-template threshold on S_k.
-        kernel_fwhm: FWHM (px) of the smoothing kernel.
+        thresh_flag: single-template threshold on S_k (exact filter: the threshold on the statistic, which template k
+            alone reaches where its term does).
+        kernel_fwhm: FWHM (px) of the smoothing kernel (exact filter: of the default Gaussian kernels).
+        filter: "stack" or "exact" (DetectConfig.filter).
+        combine: union, weighted or bayes (exact filter).
+        kernels: per-band kernels of the exact filter.
+        corr: band correlation matrix of the exact filter (None: independent bands).
+        null: G as a function of the statistic (exact filter with null "mc"; None: K_eff).
+        flux_scale: F0_k of the Bayesian flux prior (bayes).
+        smax: S/N of the winning template (exact filter; float32, -inf without data).
     """
 
     g: np.ndarray
@@ -65,6 +91,13 @@ class DetectionImage:
     thresh_sigma: float
     thresh_flag: float
     kernel_fwhm: float
+    filter: str = "stack"
+    combine: str = "union"
+    kernels: list[np.ndarray] | None = None
+    corr: np.ndarray | None = None
+    null: NullTable | None = None
+    flux_scale: np.ndarray | None = None
+    smax: np.ndarray | None = None
 
     @property
     def names(self) -> list[str]:
@@ -73,16 +106,22 @@ class DetectionImage:
 
     @classmethod
     def build(cls, bands: Bands, bank: Sequence[Template], cfg: DetectConfig = DetectConfig(), negate: bool = False,
-              like: DetectionImage | None = None) -> DetectionImage:
+              like: DetectionImage | None = None, kernels: Sequence[np.ndarray] | None = None,
+              corr: np.ndarray | None = None) -> DetectionImage:
         """Build the detection image of `bands` with the template `bank`.
 
         Args:
-            bands: the bands (one PSF, one grid).
+            bands: the bands (one grid; one PSF unless cfg.filter is "exact").
             bank: SED templates with one weight per band, in the order of bands.names.
-            cfg: kernel, threshold, strips and sampling grid.
+            cfg: kernel, threshold, strips, sampling grid and filter.
             negate: build from the negated science images (purity test).
             like: reuse the noise factors, sigma_k, K_eff and thresholds of this image (negated, injected or simulated
-                images). Required with negate=True.
+                images), and for the exact filter its kernels, band correlations, null table and flux prior. Required
+                with negate=True.
+            kernels: exact filter: one odd-sized kernel per band (matched.gaussian_kernels or profile_kernels);
+                default the Gaussian of cfg.kernel_fwhm for every band.
+            corr: exact filter: band correlation matrix of the smoothed noise (matched.band_correlation); None:
+                independent bands.
         """
         bank = list(bank)
         if any(len(t.weights) != len(bands.names) for t in bank):
@@ -93,6 +132,10 @@ class DetectionImage:
             raise ValueError("a negated build reuses the data image's meta: pass like=<data DetectionImage>")
         if like is not None and (like.bands != bands.names or like.names != [t.name for t in bank]):
             raise ValueError("like= must have the same bands and templates")
+        if (cfg.filter if like is None else like.filter) == "exact":
+            return cls._build_exact(bands, bank, cfg, negate, like, kernels, corr)
+        if cfg.filter != "stack" or cfg.combine != "union" or cfg.null != "keff":
+            raise ValueError("the stack filter supports combine='union' and null='keff' only; use filter='exact'")
         kernel = gaussian_kernel(cfg.kernel_fwhm if like is None else like.kernel_fwhm)
         if like is None:
             noise = [NoiseFactors(thresholds=np.array([]), factors=np.array([1.0])) for _ in bands.names]   # weight maps
@@ -117,11 +160,67 @@ class DetectionImage:
     def template_image(self, bands: Bands, name: str, negate: bool = False, strip_rows: int = 1024) -> np.ndarray:
         """S_X, the smoothed, noise-normalized image of one template (post-hoc selection on X; -inf without data)."""
         k = self.names.index(name)
+        if self.filter == "exact":
+            out_img = np.full(bands.shape, -np.inf, np.float32)
+            for out, inner, scis, rmss in strips(bands, self.noise, strip_rows, _largest(self.kernels),
+                                                 -1.0 if negate else 1.0):
+                nm, wm, om = band_maps(scis, rmss, self.kernels)
+                out_img[out] = template_snr([m[inner] for m in nm], [m[inner] for m in wm], [m[inner] for m in om],
+                                            self.bank[k].weights, self.corr)[0]
+            return out_img
         kernel = gaussian_kernel(self.kernel_fwhm)
         out_img = np.full(bands.shape, -np.inf, np.float32)
         for out, inner, scis, rmss in strips(bands, self.noise, strip_rows, kernel, -1.0 if negate else 1.0):
             out_img[out] = smooth(matched_stack(scis, rmss, self.bank[k].weights), kernel)[inner] / self.sigmas[k]
         return out_img
+
+    @classmethod
+    def _build_exact(cls, bands: Bands, bank: Sequence[Template], cfg: DetectConfig, negate: bool,
+                     like: DetectionImage | None, kernels: Sequence[np.ndarray] | None,
+                     corr: np.ndarray | None) -> DetectionImage:
+        """The exact-filter build (onecat.matched): sample pass for the null and the flux prior, then the strips."""
+        weights = np.array([t.weights for t in bank], float)
+        logw = log_priors(bank)
+        if like is None:
+            if cfg.combine not in ("union", "weighted", "bayes"):
+                raise ValueError(f"combine must be union, weighted or bayes, not {cfg.combine!r}")
+            if cfg.null == "keff" and cfg.combine != "union":
+                raise ValueError("null='keff' holds for combine='union' only; use null='mc'")
+            n_b = len(bands.names)
+            kern = (gaussian_kernels(n_b, cfg.kernel_fwhm) if kernels is None
+                    else [np.asarray(k, float) / np.sum(k) for k in kernels])
+            if len(kern) != n_b:
+                raise ValueError(f"{len(kern)} kernels for {n_b} bands")
+            noise = [NoiseFactors(thresholds=np.array([]), factors=np.array([1.0])) for _ in bands.names]
+            a = _sample_vectors(bands, weights, noise, kern, cfg)
+            combine, thresh_sigma, fwhm = cfg.combine, cfg.thresh_sigma, cfg.kernel_fwhm
+            fscale = flux_scales(a, corr, cfg.flux_snr) if combine == "bayes" else None
+            if cfg.null == "mc":
+                null, k_eff = null_table(a, combine, logw, fscale, corr, cfg.null_draws), float("nan")
+            else:
+                null, k_eff = None, effective_templates_vectors(a, corr)
+        else:
+            kern, corr, null, fscale = like.kernels, like.corr, like.null, like.flux_scale
+            noise, k_eff, combine, thresh_sigma, fwhm = (like.noise, like.k_eff, like.combine, like.thresh_sigma,
+                                                         like.kernel_fwhm)
+        thresh = null.from_sigma(thresh_sigma) if null is not None else flag_threshold(thresh_sigma, k_eff)
+        ny, nx = bands.shape
+        g = np.zeros((ny, nx), np.float32)
+        kmax = np.full((ny, nx), -1, np.int16)
+        smax = np.full((ny, nx), -np.inf, np.float32)
+        bits = np.zeros((ny, nx), np.int32 if len(bank) <= 32 else np.int64)
+        for out, inner, scis, rmss in strips(bands, noise, cfg.strip_rows, _largest(kern), -1.0 if negate else 1.0):
+            nm, wm, om = band_maps(scis, rmss, kern)
+            st, kmax[out], smax[out], bits[out] = statistic(nm, wm, om, weights, combine, logw, fscale, corr, thresh,
+                                                             inner)
+            g[out] = null.to_sigma(st) if null is not None else gaussianize(st.astype(np.float32), k_eff)
+        (log.info if like is None else log.debug)(
+            "detection image %s(exact filter, %s): %d templates, threshold %.3f sigma, on the statistic %.3f",
+            "(negated) " if negate else "", combine, len(bank), thresh_sigma, thresh)
+        return cls(g=g, kmax=kmax, bits=bits, bank=list(bank), bands=list(bands.names), noise=noise,
+                   sigmas=np.ones(len(bank)), k_eff=float(k_eff), thresh_sigma=float(thresh_sigma),
+                   thresh_flag=float(thresh), kernel_fwhm=float(fwhm), filter="exact", combine=combine,
+                   kernels=list(kern), corr=corr, null=null, flux_scale=fscale, smax=smax)
 
 
 def strips(bands: Bands, noise: Sequence[NoiseFactors], strip_rows: int, kernel: np.ndarray,
@@ -193,3 +292,29 @@ def _sigmas_and_k_eff(bands: Bands, bank: Sequence[Template], noise: Sequence[No
     pick = np.random.default_rng(0).choice(len(ivar), size=min(len(ivar), 4000), replace=False)
     weights = np.array([t.weights for t in bank], float)
     return np.full(len(bank), kernel_norm(kernel)), effective_templates_weights(weights, ivar[pick])
+
+
+def _largest(kernels: Sequence[np.ndarray]) -> np.ndarray:
+    """The kernel with the largest half-width (sets the strip margin)."""
+    return max(kernels, key=lambda k: max(k.shape))
+
+
+def _sample_vectors(bands: Bands, weights: np.ndarray, noise: Sequence[NoiseFactors], kernels: Sequence[np.ndarray],
+                    cfg: DetectConfig, n_pix: int = 4000) -> np.ndarray:
+    """a = t_k sqrt(W_b) (P, K, N) at up to n_pix pixels of a fixed global grid (every step-th row and column) where
+    some band has data: the depths that set the template correlations, the null and the flux prior."""
+    ny, nx = bands.shape
+    step = max(3, int(np.sqrt(ny * nx / cfg.grid_pixels)))
+    rows = []
+    for out, inner, _, rmss in strips(bands, noise, cfg.strip_rows, _largest(kernels), 1.0):
+        sel = np.arange(out.start, out.stop) % step == 0
+        w = []
+        for r, k in zip(rmss, kernels, strict=True):
+            ok = np.isfinite(r)
+            iv = np.where(ok, 1.0 / np.where(ok, r, 1.0) ** 2, 0.0).astype(np.float32)
+            w.append(np.maximum(correlate(iv, np.square(k)), 0.0)[inner][sel, ::step].ravel())
+        rows.append(np.array(w).T)
+    wpix = np.concatenate(rows)
+    wpix = wpix[wpix.sum(axis=1) > 0]
+    pick = np.random.default_rng(0).choice(len(wpix), size=min(len(wpix), n_pix), replace=False)
+    return weights[None, :, :] * np.sqrt(wpix[pick])[:, None, :]

@@ -32,16 +32,26 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class Template:
-    """An SED template: a name and the relative flux in each band (in the order of the bands it was made for)."""
+    """An SED template: a name, the relative flux in each band (in the order of the bands it was made for) and its
+    prior weight (relative; the weighted and Bayesian combinations of onecat.matched normalize the bank to sum 1)."""
 
     name: str
     weights: np.ndarray
+    prior: float = 1.0
 
     def __post_init__(self) -> None:
         w = np.asarray(self.weights, float)
         if w.ndim != 1 or not np.all(np.isfinite(w)) or np.any(w < 0) or not np.any(w > 0):
             raise ValueError(f"template {self.name}: weights must be finite, non-negative and not all zero")
+        if not (np.isfinite(self.prior) and self.prior > 0):
+            raise ValueError(f"template {self.name}: prior must be positive")
         object.__setattr__(self, "weights", w)
+
+
+def log_priors(bank: Sequence[Template]) -> np.ndarray:
+    """ln w_k: the templates' prior weights normalized to sum 1."""
+    p = np.array([t.prior for t in bank], float)
+    return np.log(p / p.sum())
 
 
 def _edges(bands: Sequence[str], edges: Mapping[str, tuple[float, float]]) -> tuple[np.ndarray, np.ndarray]:

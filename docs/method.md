@@ -78,6 +78,136 @@ s_b assumes a sky level of zero. A constant offset of a few percent of the pixel
 (0.19 times the pixel rms for white noise) and the positive sum does not average it out: the background of every
 band must be flat and zero to that level.
 
+## Exact filter: per-band matched filters (Lang & Hogg 2026)
+
+`DetectConfig(filter="exact")` builds the detection image from one matched-filter map per band, as Lang & Hogg (2026,
+AJ 171, 231) derive it (`onecat.matched`). Each band b is correlated with its own kernel K_b, and every pixel is
+weighted by its inverse variance:
+
+    N_b = K_b ⋆ (sci_b / rms_b²)
+    W_b = K_b² ⋆ (1 / rms_b²)
+
+K_b is the profile of a source in band b, with unit sum: one Gaussian for every band (the default, FWHM `kernel_fwhm`),
+or the band's PSF convolved with a source profile (`profile_kernels`). N_b / W_b is the maximum-likelihood flux of a
+source with that profile centered on the pixel, and 1 / √W_b its error. For a template k with relative fluxes t_kb:
+
+    A_k = Σ_b t_kb N_b
+    B_k = Σ_b t_kb² W_b
+    F_k = A_k / B_k
+    S_k = A_k / √B_k
+
+F_k is the maximum-likelihood flux of a source with that SED, in the flux units of a band with t = 1, and S_k its S/N
+(Lang & Hogg Eqs. 26 and 27). The bands are not PSF-matched: each keeps its own resolution, and a band with a much
+broader PSF (MIRI, IRAC) enters with its own kernel. Injections then render the source with each band's PSF. S_k is
+linear in the science images, so a window rebuild with an injected source is exact, as for the stack filter.
+
+Where all bands share one kernel and the depth is flat, S_k equals the stack filter's (K ∗ D_k) / ‖K‖ (test:
+G within 0.03 σ). On white noise both filters have unit variance also at depth steps, holes and coverage edges (mock
+patch: 1.00 ± 0.02 for either). The exact filter adds the per-band kernel, the flux F_k, and the combinations below.
+
+**Coadd against detection maps.** Two bands with Gaussian PSFs of σ = 1.5 and 3 px and equal single-band S/N: any
+coadd, whatever its weight, followed by detection with the coadd's PSF reaches at most 0.948 of the S/N of the
+combined detection maps (analytic; measured on injected sources within 1%). Lang & Hogg Fig. 1 shows the same.
+
+![Coadd-then-detect against detection maps](img/lang_fig1_coadd.png)
+
+### Combination over the bank
+
+One term per template and one statistic per pixel:
+
+    union      term_k = S_k                         statistic = max_k term_k
+    weighted   term_k = ln w_k + S_k |S_k| / 2      statistic = max_k term_k
+    bayes      term_k = ln w_k + ln BF_k            statistic = ln Σ_k exp(term_k)
+
+w_k are the prior weights of the templates (`Template.prior`, normalized to sum 1). The union is the maximum over the
+bank, the same set of detections as the stack filter's S_max. In the weighted union, template k alone reaches a
+threshold T on the statistic at
+
+    S_k = √(2 (T − ln w_k))
+
+so a rare template needs a higher S/N: for T = 12.5 + ln w_max, a template ten times rarer than the most common one
+needs 5.44 σ where the common one needs 5. BF_k is the Bayes factor of a source with SED k against noise, marginalized
+over its flux with the exponential prior p(F) = exp(−F / F0_k) / F0_k (Lang & Hogg Eq. 38, written in the S/N of the
+template):
+
+    ln BF_k = ln β_k + ln Φ(S_k − β_k) − ln φ(S_k − β_k)
+    β_k     = σ_F,k / F0_k
+
+σ_F,k = √V_k / B_k is the flux error of template k at the pixel (1 / √B_k for independent bands; V_k below). F0_k is `flux_snr` (default 1) times the median of
+σ_F,k over the image: the prior expects every template at the same S/N at the median depth, whatever the normalization
+of its weights. A fixed F0 in physical units would depend on that normalization (Lang & Hogg Fig. 4).
+
+### Significance G
+
+`null="mc"`: G = Φ⁻¹(F_0(statistic)), with F_0 the distribution of the statistic on Gaussian noise, pooled over the
+pixels of the image. At up to 4000 pixels of a fixed grid, noise draws of the band maps give the body of F_0 (500
+draws per pixel). Above a survival of 10⁻³, the union bound Σ_k P(term_k > statistic), scaled to the Monte Carlo at
+that point, gives the tail. Against the exact distribution of the maximum of two correlated templates (ρ = 0.6) G is
+within 0.006 σ from 2 to 6 σ. On noise of the mock patch, P(G > 3) is 0.132%, 0.137% and 0.138% for union, weighted
+and Bayes (unit normal: 0.135%), P(G > 4) 0.0031%, 0.0035% and 0.0030% (0.0032%). G is a monotonic function of the
+statistic, so the catalog at a threshold does not depend on it; SEP's deblending and the meaning of a threshold in σ do.
+`null="keff"` keeps G = Φ⁻¹(Φ(S_max)^K_eff) (union only).
+
+### Band correlations
+
+Bands that share a detector and pointing correlate on blank sky (6-24% on the UDS section for in-channel bands whose
+exposures are aligned; studies/detection/sim/noise_diag). With `corr=R`, the correlation matrix of the smoothed band
+noise (`band_correlation`, measured outside a grown segmentation map), the template variance becomes
+
+    V_k = Σ_bc t_kb t_kc R_bc √(W_b W_c)
+    S_k = A_k / √V_k
+
+The combination weights stay those of independent bands. On a mock with band correlations of 5-20%, P(G > 3) is
+0.218% with `corr=None` and 0.138% with the measured R (unit normal: 0.135%). The correlations are off by default
+until their cause and stability on the mosaics are settled.
+
+### Chi-mean on its exact null
+
+`ChiMeanImage.build(..., scale="exact")` maps χ² = Σ_b max(z_b, 0)² to G through its exact distribution on
+independent unit-normal bands (Lang & Hogg Eq. 41): a binomial mixture of χ² distributions with k = 1..n degrees of
+freedom and weights C(n, k) / 2ⁿ, plus an atom of weight 2⁻ⁿ at zero (all bands negative). P(C > 3) on noise is
+0.134-0.135% for n = 1, 4 and 19 (unit normal: 0.135%).
+
+### Deblending, local contrast and p_astro
+
+`SegmentConfig(backend="saddle")` replaces SEP's deblending with the saddle test of legacypipe: peaks are taken
+brightest first, and a peak is a new source only if the image drops by at least max(saddle_min, saddle_fraction ×
+peak) (2 σ, 10%) between it and every source found before. Pixels above the threshold go to the peaks by a watershed.
+`detection_columns(..., annulus=(10, 20))` adds `det_contrast`: the peak of G minus the 16th percentile of G in a
+10-20 px annulus, legacypipe's guard against detections on the wings of bright sources. `pastro` turns the purity
+table into p_astro(det_snr) = 1 − N_negated / N_data, the empirical counterpart of Lang & Hogg Eq. 15 with the negated
+data as the null hypothesis.
+
+### Mock patch: completeness and flux at equal false detections
+
+Six bands with Gaussian PSFs of FWHM 2.0-5.6 px, Gaussian point sources at a quadrature S/N of 5, every method at 2
+false detections per 512² px image of noise (`studies/detection/lang/validate_patch.py`; results in
+`detection_strategies/v01/lang_validation/v01`). Completeness (%):
+
+| SED (f_ν ∝ λ^slope) | −4 | −2 | 0 | +2 | +4 | +6 | line in band 4 | line in band 2 |
+|---|---|---|---|---|---|---|---|---|
+| union, PSF kernels | 40 | 50 | 65 | 81 | 71 | 55 | 80 | 2 |
+| weighted, PSF kernels | 42 | 53 | 73 | 86 | 75 | 60 | 71 | 3 |
+| Bayes, PSF kernels | 39 | 53 | 74 | 84 | 73 | 57 | 63 | 3 |
+| union, one Gaussian (FWHM 3.5 px) | 32 | 44 | 55 | 72 | 71 | 57 | 77 | 2 |
+| stack filter, PSF-matched to the broadest PSF | 8 | 15 | 33 | 69 | 62 | 44 | 72 | 0 |
+| positive chi-mean, exact null | 29 | 35 | 50 | 63 | 62 | 59 | 61 | 34 |
+
+Bank: flat, red (slope +2), blue (−2) and a line in band 4, with prior weights 0.45, 0.30, 0.20 and 0.05. The priors
+gain 4-9 percentage points (pp) on the SEDs they favor and lose 9 pp (weighted) and 17 pp (Bayes) on the line in band
+4. A line in band 2 has no template: only the chi-mean finds it. PSF matching to the broadest PSF costs point sources
+up to 32 pp in the sharp bands; one Gaussian for every band costs 5-10 pp on blue point sources (less for galaxies,
+whose profiles are broader than the sharp PSFs).
+
+Every selection raises the mean measured flux of the detected sources near the threshold. At a quadrature S/N of 5,
+the mean flux of the true SED at the true position (unbiased before selection) over the true flux is 1.05-1.14 for
+the union with PSF kernels. On the SEDs the prior favors (slopes −1 to +3) the weighted union and Bayes give 1.04-1.06
+against 1.05-1.08 for the union; on the line in band 4, which the prior disfavors, Bayes gives 1.09 against 1.05. The
+prior moves completeness and flux boost from the SEDs it disfavors to those it favors: injections with the right mix
+of SEDs measure both.
+
+![Completeness and flux boost on the mock patch](img/lang_completeness_bias.png)
+
 ## Completeness
 
 Sources (Sérsic, default exponential with r_e = 0.07", convolved with the one PSF, scaled per band by an SED) are added

@@ -64,13 +64,24 @@ class CatalogRun:
 
 def purity_threshold(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectConfig(),
                      seg_cfg: SegmentConfig = SegmentConfig(),
-                     cat_cfg: CatalogConfig = CatalogConfig()) -> tuple[DetectionImage, float, Table]:
+                     cat_cfg: CatalogConfig = CatalogConfig(), kernels: list[np.ndarray] | None = None,
+                     corr: np.ndarray | None = None) -> tuple[DetectionImage, float, Table]:
     """(scan image, threshold on G, purity table): the lowest threshold with at most max_false negated detections in the
-    faintest factor of two (det_snr), from detections at scan_sigma in the data and the negated data."""
-    scan = DetectionImage.build(bands, bank, replace(cfg, thresh_sigma=cat_cfg.scan_sigma))
-    snr_data, snr_neg = negated_snr(bands, scan, seg_cfg)
-    t_snr = threshold_for_purity(snr_data, snr_neg, scan.thresh_flag, cat_cfg.max_false)
-    t_g = float(gaussianize(np.array([t_snr]), scan.k_eff)[0])
+    faintest factor of two (det_snr; exact filter: G), from detections at scan_sigma in the data and the negated data.
+    kernels, corr: exact filter (DetectionImage.build)."""
+    scan = DetectionImage.build(bands, bank, replace(cfg, thresh_sigma=cat_cfg.scan_sigma), kernels=kernels, corr=corr)
+    if scan.filter == "exact":
+        # the statistic of a weighted or Bayesian combination is not a function of det_snr alone: the purity bins and
+        # the threshold are on G (det_peak), whose scale is unit normal on noise
+        neg = DetectionImage.build(bands, bank, negate=True, like=scan)
+        snr_data, snr_neg = (np.asarray(detection_columns(segment(img.g, scan.thresh_sigma, seg_cfg).segmap, img,
+                                                          seg_cfg.minarea)["det_peak"]) for img in (scan, neg))
+        t_g = threshold_for_purity(snr_data, snr_neg, scan.thresh_sigma, cat_cfg.max_false)
+        t_snr = t_g
+    else:
+        snr_data, snr_neg = negated_snr(bands, scan, seg_cfg)
+        t_snr = threshold_for_purity(snr_data, snr_neg, scan.thresh_flag, cat_cfg.max_false)
+        t_g = float(gaussianize(np.array([t_snr]), scan.k_eff)[0])
     tab = purity_table(snr_data, snr_neg, t_snr)
     tab.meta.update(threshold_det_snr=t_snr, threshold_sigma=t_g, scan_sigma=cat_cfg.scan_sigma, max_false=cat_cfg.max_false)
     log.info("purity threshold: det_snr %.3f (G %.3f sigma) for at most %.0f%% false in the faintest x2",
@@ -100,10 +111,11 @@ def aperture_photometry(bands: Bands, noise: list[NoiseFactors], x: np.ndarray, 
 
 def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectConfig(),
                  seg_cfg: SegmentConfig = SegmentConfig(), cat_cfg: CatalogConfig = CatalogConfig(),
-                 path: str | Path | None = None, header: fits.Header | None = None) -> CatalogRun:
+                 path: str | Path | None = None, header: fits.Header | None = None,
+                 kernels: list[np.ndarray] | None = None, corr: np.ndarray | None = None) -> CatalogRun:
     """Detection image, purity threshold, SEP once, detection columns and aperture fluxes; written next to `path` (G)
-    if given (header: e.g. the WCS)."""
-    scan, t_g, pur = purity_threshold(bands, bank, cfg, seg_cfg, cat_cfg)
+    if given (header: e.g. the WCS). kernels, corr: exact filter (DetectionImage.build)."""
+    scan, t_g, pur = purity_threshold(bands, bank, cfg, seg_cfg, cat_cfg, kernels, corr)
     det = DetectionImage.build(bands, bank, like=replace(scan, thresh_sigma=t_g))
     seg = segment(det.g, det.thresh_sigma, seg_cfg)
     o = seg.objects

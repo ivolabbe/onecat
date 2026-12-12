@@ -4,20 +4,37 @@ Segmentation and deblending belong to the catalog pipeline (SEP in aperpy). onec
 repeat the detection experiment itself: completeness simulations (onecat.inject) and the negated-data purity
 (onecat.purity). The image is already smoothed, so SEP runs without a filter, at an absolute threshold (G is
 unit-normal, so the threshold is in sigma).
+
+The alternative backend "saddle" (SegmentConfig.backend) splits sources by saddle points, as the Legacy Surveys
+detection does. Every local maximum above the threshold is a candidate peak. Going from the brightest to the faintest,
+a candidate becomes a source only if the image drops by at least max(saddle_min, saddle_fraction * peak) on every path
+to a brighter source; otherwise it belongs to that source. A watershed of the pixels above the threshold, seeded at the
+accepted peaks, then gives each source its segment. Unlike SEP's multi-threshold deblending, the split depends on
+absolute saddle depths in sigma, so noise peaks on the wings of a bright source do not become separate sources.
+
+saddle_peaks reimplements the peak test of sed_matched_detection in py/legacypipe/detection.py of legacypipe
+(Lang et al., DESI Legacy Imaging Surveys; https://github.com/legacysurvey/legacypipe, commit ce11c33,
+BSD-3-Clause license).
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 import numpy as np
 from astropy.table import Table
+from scipy import ndimage
 
 from onecat.config import SegmentConfig
+
+log = logging.getLogger(__name__)
+
+SADDLE_RADIUS = 50      # px; as legacypipe, a candidate is compared only with sources within this box half-width
 
 
 @dataclass
 class Segmentation:
-    """SEP's segmentation map (0 background, labels 1..n) and objects (row i has label i + 1)."""
+    """Segmentation map (0 background, labels 1..n) and objects (row i has label i + 1)."""
 
     segmap: np.ndarray
     objects: Table
@@ -27,7 +44,15 @@ class Segmentation:
 
 
 def segment(image: np.ndarray, thresh: float, cfg: SegmentConfig = SegmentConfig()) -> Segmentation:
-    """sep.extract on a pre-smoothed image, no filter, absolute threshold; non-finite pixels are masked."""
+    """Segmentation of a pre-smoothed image at an absolute threshold; non-finite pixels are masked.
+
+    cfg.backend "sep": sep.extract without a filter (the release). "saddle": saddle-point peaks (saddle_peaks) and a
+    watershed of the pixels above the threshold.
+    """
+    if cfg.backend == "saddle":
+        return _segment_saddle(image, thresh, cfg)
+    if cfg.backend != "sep":
+        raise ValueError(f"unknown segmentation backend {cfg.backend!r} (sep or saddle)")
     import sep
 
     sep.set_extract_pixstack(max(sep.get_extract_pixstack(), min(image.size, 50_000_000)))
@@ -39,3 +64,111 @@ def segment(image: np.ndarray, thresh: float, cfg: SegmentConfig = SegmentConfig
                                   deblend_cont=cfg.deblend_cont, clean=cfg.clean, clean_param=cfg.clean_param,
                                   segmentation_map=True)
     return Segmentation(segmap=segmap.astype(np.int32), objects=Table(objects))
+
+
+def saddle_peaks(image: np.ndarray, thresh: float, saddle_min: float = 2.0, saddle_fraction: float = 0.1) -> np.ndarray:
+    """Peaks above thresh separated from every brighter source by a saddle; (n, 2) int (row, column), brightest first.
+
+    Candidates are the pixels above thresh that are >= their 8 neighbors (border pixels excluded). For a candidate of
+    height Y, the level is Y - max(saddle_min, saddle_fraction * Y). Its region is the 4-connected region above that
+    level of the image grey-dilated with a 4-connected footprint, restricted to the candidate's connected region at
+    the lowest saddle level thresh - saddle_min, to the box within SADDLE_RADIUS px, and with its holes filled. The
+    candidate is rejected if its region holds an accepted peak. Either way the region joins a veto map: later
+    (fainter) candidates inside it are rejected without a test. Non-finite pixels count as below the threshold.
+    """
+    if not saddle_min > 0:
+        raise ValueError(f"saddle_min must be positive, got {saddle_min}")
+    img = np.where(np.isfinite(image), image, -np.inf)
+    cand = (img > thresh) & (img >= ndimage.maximum_filter(img, size=3))
+    cand[0, :] = cand[-1, :] = cand[:, 0] = cand[:, -1] = False
+
+    four = ndimage.generate_binary_structure(2, 1)
+    dil = ndimage.grey_dilation(img, footprint=four)
+    lowest = ndimage.binary_dilation(dil > thresh - saddle_min, structure=four)  # 1 px margin, as legacypipe
+    blobs, _ = ndimage.label(lowest)
+    slices = ndimage.find_objects(blobs)
+
+    py, px = np.nonzero(cand)
+    order = np.argsort(-img[py, px], kind="stable")
+    py, px = py[order], px[order]
+    keep = np.zeros(len(py), bool)
+    veto = np.zeros(img.shape, bool)
+    accepted = np.zeros(img.shape, bool)
+    r = SADDLE_RADIUS
+    n_veto = 0
+    for i, (y, x) in enumerate(zip(py, px)):
+        if veto[y, x]:
+            n_veto += 1
+            continue
+        peak = float(img[y, x])
+        level = peak - max(saddle_min, saddle_fraction * peak)
+        blob = blobs[y, x]
+        sy, sx = slices[blob - 1]
+        y0, x0 = max(y - r, sy.start), max(x - r, sx.start)
+        win = (slice(y0, min(y + r + 1, sy.stop)), slice(x0, min(x + r + 1, sx.stop)))
+        regions, _ = ndimage.label((dil[win] > level) & (blobs[win] == blob))
+        region = ndimage.binary_fill_holes(regions == regions[y - y0, x - x0])
+        keep[i] = not np.any(accepted[win] & region)
+        veto[win] |= region
+        accepted[y, x] = keep[i]
+    log.debug("saddle peaks: %d candidates, %d in the veto map, %d cut by the saddle test, %d kept",
+              len(py), n_veto, len(py) - n_veto - np.count_nonzero(keep), np.count_nonzero(keep))
+    return np.column_stack([py[keep], px[keep]]).astype(np.int64)
+
+
+def _segment_saddle(image: np.ndarray, thresh: float, cfg: SegmentConfig) -> Segmentation:
+    """Saddle peaks as markers of a watershed on -image over the pixels >= thresh.
+
+    The mask keeps 8-connected components of at least cfg.minarea pixels. Labels 1..n follow the peaks (brightest
+    first); a component whose peaks all lost the saddle test to a source outside it stays unlabeled (0).
+    """
+    from skimage.segmentation import watershed
+
+    finite = np.isfinite(image)
+    with np.errstate(invalid="ignore"):
+        above = finite & (image >= thresh)
+    comps, n_comp = ndimage.label(above, structure=np.ones((3, 3), bool))
+    npix_comp = np.bincount(comps.ravel(), minlength=n_comp + 1)
+    mask = above & (npix_comp[comps] >= cfg.minarea)
+
+    peaks = saddle_peaks(image, thresh, cfg.saddle_min, cfg.saddle_fraction)
+    peaks = peaks[mask[peaks[:, 0], peaks[:, 1]]]
+    n = len(peaks)
+    markers = np.zeros(image.shape, np.int32)
+    markers[peaks[:, 0], peaks[:, 1]] = np.arange(1, n + 1)
+    segmap = watershed(-np.where(finite, image, 0.0), markers, mask=mask, connectivity=2).astype(np.int32)
+    return Segmentation(segmap=segmap, objects=_saddle_objects(image, thresh, segmap, peaks))
+
+
+def _saddle_objects(image: np.ndarray, thresh: float, segmap: np.ndarray, peaks: np.ndarray) -> Table:
+    """x, y, a, b, theta, npix, peak, xpeak, ypeak per label 1..n; moments weighted by the pixel value, as SEP.
+
+    a, b, theta follow SEP: a and b are the rms along the major and minor axes, theta = 0.5 atan2(2 xy, x2 - y2) in
+    radians from the x axis, and a segment with nearly singular moments (x2 y2 - xy^2 < 1/144) gets 1/12 px^2 added
+    to x2 and y2. x, y are zero-based pixel coordinates.
+    """
+    n = len(peaks)
+    sel = np.flatnonzero(segmap)
+    lab = segmap.ravel()[sel] - 1
+    rows, cols = np.divmod(sel, segmap.shape[1])
+    w = image.ravel()[sel].astype(np.float64)
+    dx = (cols - peaks[lab, 1]).astype(np.float64)             # relative to the peak: no round-off on large images
+    dy = (rows - peaks[lab, 0]).astype(np.float64)
+    sw = np.bincount(lab, w, n)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mx = np.bincount(lab, w * dx, n) / sw
+        my = np.bincount(lab, w * dy, n) / sw
+        x2 = np.bincount(lab, w * dx * dx, n) / sw - mx**2
+        y2 = np.bincount(lab, w * dy * dy, n) / sw - my**2
+        xy = np.bincount(lab, w * dx * dy, n) / sw - mx * my
+    singular = x2 * y2 - xy**2 < 1.0 / 144.0
+    x2 = np.where(singular, x2 + 1.0 / 12.0, x2)
+    y2 = np.where(singular, y2 + 1.0 / 12.0, y2)
+    half = 0.5 * (x2 + y2)
+    root = np.sqrt(0.25 * (x2 - y2) ** 2 + xy**2)
+    return Table({"x": peaks[:, 1] + mx, "y": peaks[:, 0] + my,
+                  "a": np.sqrt(half + root), "b": np.sqrt(np.maximum(half - root, 0.0)),
+                  "theta": 0.5 * np.arctan2(2.0 * xy, x2 - y2),
+                  "npix": np.bincount(lab, minlength=n).astype(np.int64),
+                  "peak": image[peaks[:, 0], peaks[:, 1]].astype(np.float64),
+                  "xpeak": peaks[:, 1], "ypeak": peaks[:, 0]})
