@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>onecat detection method</title>
-<meta name="claude:search" content="Explainer of the onecat detection method for JWST imaging catalogs: SED-weighted optimal stacks of the bands, their pixel-wise maximum, the Gaussianization that restores unit-normal noise, and what the search over templates costs and gains. A diagram of a four-band example with one medium band inside a broad band, a tail-probability chart and short tables, in the style of a methods figure page. It also covers the noise model of the detection images and correlated noise between pixels and between bands.">
+<meta name="claude:search" content="Explainer of the onecat detection method for JWST imaging catalogs: SED-weighted optimal stacks of the bands, their pixel-wise maximum, the Gaussianization that restores unit-normal noise, and what the search over templates costs and gains. A diagram of a four-band example with one medium band inside a broad band, a tail-probability chart and short tables, in the style of a methods figure page. It also covers the noise model of the detection images, how correlated noise between pixels and between bands is measured, and the options for setting the detection threshold.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
@@ -113,10 +113,11 @@ code{font-size:14px;overflow-wrap:anywhere}
 <h2>Gaussianization corrects the noise for the maximum over K draws</h2>
 <p>In pure noise each S<sub>k</sub> is N(0,1). The maximum is not: noise gets K chances to fluctuate upward, so the maximum sits higher and has a fatter upper tail. For K independent maps, P(S<sub>max</sub>&nbsp;&lt;&nbsp;s) = Φ(s)<sup>K</sup>. The Gaussianization relabels each value of S<sub>max</sub> as the single-map significance with the same tail probability:</p>
 <p class="eq">G = Φ<sup>−1</sup>( Φ(S<sub>max</sub>)<sup>K<sub>eff</sub></sup> )</p>
-<p>G is N(0,1) again, so a threshold t on G has the false rate per pixel of one stack at t, and SEP, <code>det_snr</code> and the threshold work as for any S/N map. The transform is monotonic: it is the same as keeping S<sub>max</sub> and raising each map's threshold to t′ = Φ<sup>−1</sup>(Φ(t)<sup>1/K<sub>eff</sub></sup>).</p>
+<p>For K<sub>eff</sub> independent maps G is N(0,1) again, so a threshold t on G has the false rate per pixel of one stack at t, and SEP, <code>det_snr</code> and the threshold work as for any S/N map. The transform is monotonic: it is the same as keeping S<sub>max</sub> and raising each map's threshold to t′ = Φ<sup>−1</sup>(Φ(t)<sup>1/K<sub>eff</sub></sup>).</p>
 <ul>
 <li><b>K<sub>eff</sub>, not K.</b> The maps share noise (the flat f<sub>ν</sub> stack contains every band), so the maximum behaves like fewer independent draws: 3.8 of 5 here, 14.3 of 21 for the UDS bank (17 line templates and 4 SEDs). For K independent maps the median m of the maximum obeys Φ(m)<sup>K</sup> = 1/2, so onecat measures K<sub>eff</sub> = ln(1/2) / ln Φ(m), with m the median of max<sub>k</sub>(−S<sub>k</sub>), which sources do not reach (m = 0.97 in the example), and assumes the Φ<sup>K<sub>eff</sub></sup> shape holds into the tail.</li>
 <li><b>Per pixel, not per object.</b> The correction holds for the false rate per pixel. SEP counts objects, and the maximum of several maps can hold more separate noise peaks per area than one map. Purity is therefore measured on the negated data (below), never assumed.</li>
+<li><b>Only as good as the noise model.</b> The Φ<sup>K<sub>eff</sub></sup> form matches the median of the maximum, not its tails: on ideal, independent band noise G has a MAD spread of 1.06 and P(G&nbsp;&gt;&nbsp;3)&nbsp;=&nbsp;0.18%. Correlated band noise widens it further (below). The threshold is therefore set on the data, not at a fixed G.</li>
 </ul>
 </div>
 <div class="panel">
@@ -202,18 +203,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 </div>
 </div></section>
 
-<section class="band"><div class="wrap two">
-<div>
-<h2>The threshold comes from the negated data</h2>
-<p>Negating every band keeps the real correlated noise and artifacts and turns every source negative, so detections on the negated data are false. onecat sets the threshold so that they are at most about 10% of the detections in the faintest factor of two in <code>det_snr</code>, detects somewhat deeper than a science sample needs, and sets <code>use_det</code> where <code>det_snr</code>&nbsp;≥&nbsp;5. Purity per sample is measured the same way. This needs a signed detection image: the chi-mean is sign-blind, so its false rate cannot be measured.</p>
-</div>
-<div class="panel">
-<div class="fig" id="neg" style="min-height:330px"><svg role="img" aria-label="Detections per det_snr bin in the UDS data and in the negated data, with the threshold where the false fraction in the faintest factor of two is 10 percent"></svg></div>
-<p class="cap">UDS section (5.8&nbsp;arcmin²), onecat default bank: detections per bin of <code>det_snr</code> in the data and in the negated data (validation v01). The false fraction in the faintest factor of two falls to 10% at <code>det_snr</code>&nbsp;=&nbsp;4.22 (G&nbsp;=&nbsp;3.67σ); <code>use_det</code> marks <code>det_snr</code>&nbsp;≥&nbsp;5. Negated detections above <code>det_snr</code>&nbsp;≈&nbsp;12 (1–13% per bin) are artifacts around bright sources.</p>
-</div>
-</div></section>
-
-<section class="band alt"><div class="wrap">
+<section class="band"><div class="wrap">
 <h2>Noise model: the pixel rms times a correlation factor</h2>
 <p>G is a unit normal only if every band's noise is right. The table gives G on blank sky for five noise models of the PSF-matched bands (UDS section, 4096², 21 templates; blank sky: the segmentation map grown 10&nbsp;px, 46% of the section).</p>
 <div class="scroll"><table>
@@ -249,7 +239,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 </div>
 </div></section>
 
-<section class="band"><div class="wrap">
+<section class="band alt"><div class="wrap">
 <h2>Noise correlation: between pixels, between bands, and near sources</h2>
 <div class="two">
 <div>
@@ -288,7 +278,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 </tbody></table></div>
 <div class="two">
 <div>
-<p><b>Between bands.</b> onecat takes the noise of different bands as independent. On blank sky it is not: bands that share a detector channel and were observed together correlate at the pixel scale, at every distance from sources.</p>
+<p><b>Between bands.</b> The stack filter of onecat (max-matched) takes the noise of different bands as independent. On blank sky it is not: bands that share a detector channel and were observed together correlate at the pixel scale, at every distance from sources.</p>
 <div class="scroll"><table>
 <thead><tr><th>bands</th><th class="n">correlation of smoothed S/N</th></tr></thead>
 <tbody>
@@ -317,17 +307,110 @@ code{font-size:14px;overflow-wrap:anywhere}
 <p class="cap">Three steps separate G from a unit normal. K<sub>eff</sub> matches only the median of the maximum (1.06). Band correlations add noise to the SED templates (1.12). The data hold positive sky signal that the negated image lacks: sources below the detection limit, and halos within 0.8″ of the brightest 1% of sources, where P(G&nbsp;&gt;&nbsp;3) is 2.3 times the field value (1.6% of the blank pixels).</p>
 </div>
 </div>
-<p><b>Not yet in the noise model.</b> The band correlations (the noise of each template could come from the band correlation matrix, or be measured per template on blank sky). The sky near sources: within 1.6″ of any detected source G is lower by 0.10–0.15 and P(G&nbsp;&lt;&nbsp;−3) is 0.6–0.7%, against 0.2–0.35% further out, as expected from background oversubtraction. Residuals on scales beyond the measured lag add at most 2% to the aperture noise in this section. Until these are modeled, the threshold from the negated data absorbs them.</p>
+<p><b>Not yet in the noise model.</b> The band correlations, except in the exact filter with a measured matrix (next sections). The sky near sources: within 1.6″ of any detected source G is lower by 0.10–0.15 and P(G&nbsp;&lt;&nbsp;−3) is 0.6–0.7%, against 0.2–0.35% further out, as expected from background oversubtraction. Residuals on scales beyond the measured lag add at most 2% to the aperture noise in this section. Until these are modeled, the threshold from the negated data absorbs them.</p>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>How the correlations are measured</h2>
+<div class="two">
+<div>
+<p><b>Within a band: the pixel autocorrelation.</b> One measurement per band, on blank sky, gives the noise of every linear filter of that band.</p>
+<ol>
+<li><b>Pixel rms.</b> The weight map is split into three weight regions, and in each region 1/sqrt(wht) is rescaled to the noise measured in the negative half of the pixel histogram (sources only add to the positive half): rms<sub>b</sub>.</li>
+<li><b>Normalized noise.</b> z<sub>b</sub> = sci<sub>b</sub> / rms<sub>b</sub> on the blank-sky mask m (outside the segmentation map, grown).</li>
+<li><b>Autocorrelation</b> over pairs of blank pixels, by FFT on a 2048² cutout, normalized to 1 at zero lag and kept within ±R&nbsp;px (R&nbsp;=&nbsp;6):</li>
+</ol>
+<p class="eq">ρ<sub>b</sub>(Δ) ∝ Σ<sub>x</sub> m(x) m(x+Δ) z<sub>b</sub>(x) z<sub>b</sub>(x+Δ) / Σ<sub>x</sub> m(x) m(x+Δ)</p>
+<ol start="4">
+<li><b>Coloring kernel n<sub>b</sub>:</b> the inverse Fourier transform of the square root of the power spectrum of ρ<sub>b</sub> (negative values set to 0), scaled to unit sum of squares. White noise convolved with n<sub>b</sub> has the autocorrelation ρ<sub>b</sub>.</li>
+<li><b>Correlation factor of a filter f:</b> the noise of f&nbsp;∗&nbsp;z<sub>b</sub> over its white-noise value,</li>
+</ol>
+<p class="eq">κ = ‖f ∗ n<sub>b</sub>‖ / ‖f‖</p>
+<p>Each detection image takes κ for its own filter. PSF-matched bands (f = K&nbsp;∗&nbsp;k<sub>b</sub>, K the detection kernel, k<sub>b</sub> the matching kernel): rms<sub>m,b</sub> = c<sub>b</sub>&nbsp;κ<sub>b</sub>&nbsp;rms<sub>b</sub>, with c<sub>b</sub> = ‖K&nbsp;∗&nbsp;k<sub>b</sub>‖ / ‖K‖ the drop of PSF matching for white pixels. Native bands (f = K<sub>b</sub>, the band's own kernel): rms<sub>b</sub>&nbsp;κ<sub>n,b</sub>. An aperture: f is the aperture mask, which gives σ<sub>ap</sub>² = σ<sub>pix</sub>² Σ<sub>Δ</sub> ρ(Δ) A(Δ). On the 8192² UDS section κ<sub>b</sub> is 1.44–1.59 in the HST and short-wavelength bands and 1.67–1.85 in the long-wavelength bands; in white noise it is 1.00.</p>
+</div>
+<div>
+<p><b>Across bands: the band correlation matrix.</b> The same blank sky, after the filter of the detection image.</p>
+<ol>
+<li><b>Band maps:</b> each band correlated with its kernel and divided by its noise, so that it has unit variance at every pixel (the band term of the exact filter):</li>
+</ol>
+<p class="eq">y<sub>b</sub> = K<sub>b</sub> ∗ (sci<sub>b</sub>/rms<sub>b</sub>²) / √( K<sub>b</sub>² ∗ (1/rms<sub>b</sub>²) )</p>
+<ol start="2">
+<li><b>Pixels:</b> blank sky, every second row and column (neighbors are correlated through the kernel), without pixels where any band has |y<sub>b</sub>|&nbsp;&gt;&nbsp;4 (residual sources and artifacts).</li>
+<li><b>R<sub>ab</sub></b> = the Pearson correlation of y<sub>a</sub> and y<sub>b</sub> over the pixels both bands cover (at least 1000; otherwise 0).</li>
+<li><b>Use.</b> The noise of template k becomes V<sub>k</sub> = Σ<sub>ab</sub> t<sub>a</sub> t<sub>b</sub> R<sub>ab</sub> √(W<sub>a</sub> W<sub>b</sub>) instead of Σ<sub>b</sub> t<sub>b</sub>² W<sub>b</sub>, and K<sub>eff</sub> and the null distribution of the statistic are drawn from noise with correlation R.</li>
+</ol>
+<p><b>R follows the exposures, not the sky.</b> Two bands correlate only where they share exposures on the same detector at the same pointing, so R changes across a mosaic and is measured on the area it is used for. On the 4096² section of the noise tests F250M&nbsp;×&nbsp;F335M is 24% (both mostly from one program there); on the 8192² section of the injection runs F250M&nbsp;×&nbsp;F300M is 29%. Two checks: same-channel pairs without aligned exposures correlate at 0.1–1.6%, like pairs on different detectors, and the correlation drops to about 1% at a lag of 8&nbsp;px.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+<h2>What sets the threshold</h2>
+<p>The threshold fixes the false-detection rate. A comparison of detection strategies needs the same false rate on the same noise for every image; a catalog needs a known purity. There are five ways to set it.</p>
+<div class="scroll"><table>
+<thead><tr><th>option</th><th>how</th><th>gets right</th><th>misses</th><th>onecat use</th></tr></thead>
+<tbody>
+<tr><td>1. fixed G</td><td>a threshold in σ, e.g. 5</td><td>nothing to calibrate</td><td>G is not a unit normal on the data (MAD spread 1.18–1.22, P(G&nbsp;&gt;&nbsp;3) 5–8 times nominal on UDS blank sky), and the excess differs between strategies</td><td><code>use_det</code> (<code>det_snr</code>&nbsp;≥&nbsp;5) only</td></tr>
+<tr><td>2. equal count in simulated noise</td><td>the threshold at which each image gives 10 detections per 8192² section in noise drawn at the pixel rms with each band's pixel correlations</td><td>one rule for every image, the sign-blind chi-mean included</td><td>band correlations, background residuals, detector patterns, artifacts: at this threshold the negated data give 97–597 detections, depending on the strategy (table)</td><td>injection grids v20–v22, as run</td></tr>
+<tr><td>3. equal count on the negated data</td><td>the threshold at which every image gives the same number of detections in the negated data</td><td>the real noise: band correlations, residuals, patterns, artifacts</td><td>needs a signed image; positive-only artifacts stay unseen, and troughs around bright sources turn into peaks; 100–600 detections per section, so a Poisson error of 4–10%</td><td>strategy comparisons, after the run (<code>equal_negated.py</code>)</td></tr>
+<tr><td>4. purity target on the negated data</td><td>the lowest threshold with negated detections at most 10% of the data detections in the faintest factor of two</td><td>the purity of the faintest catalog entries</td><td>depends on how many real faint sources an image finds: a deeper image reaches the target at a lower threshold with the same false rate, so it does not compare strategies</td><td>catalog threshold (<code>onecat.purity</code>)</td></tr>
+<tr><td>5. a complete noise model</td><td>G from the null distribution of the statistic, drawn with pixel and band correlations</td><td>options 2 and 3 then agree</td><td>not complete yet: with the band correlations the negated count falls from 321 to 97, still above 10</td><td>exact filter with a measured R</td></tr>
+</tbody></table></div>
+<div class="two">
+<div>
+<div class="scroll"><table>
+<thead><tr><th>image (rms × corr, flat f<sub>ν</sub> test)</th><th class="n">detections</th><th class="n">negated</th></tr></thead>
+<tbody>
+<tr><td>max-matched, PSF-matched bands</td><td class="n">33,308</td><td class="n">333</td></tr>
+<tr><td>max-matched, native bands</td><td class="n">36,090</td><td class="n">355</td></tr>
+<tr><td>exact filter, union</td><td class="n">35,993</td><td class="n">321</td></tr>
+<tr><td>exact filter, weighted union</td><td class="n">36,787</td><td class="n">597</td></tr>
+<tr><td>exact filter, Bayesian mixture</td><td class="n">35,806</td><td class="n">516</td></tr>
+<tr><td>exact filter, source-profile kernels</td><td class="n">30,927</td><td class="n">469</td></tr>
+<tr><td>exact filter, union with band correlations</td><td class="n">32,642</td><td class="n">97</td></tr>
+</tbody></table></div>
+<p class="cap">One 8192² UDS section (29.8&nbsp;arcmin²), every image at option 2 (10 detections in its simulated noise). The negated counts differ by a factor of 6. The priors of the weighted union and the Bayesian mixture favor the continuum templates, which sum over correlated bands (597 and 516), and taking R into account cuts the union from 321 to 97. Equal purity in simulated noise is therefore not equal purity on the data.</p>
+<p><b>What is best.</b></p>
+<ul>
+<li><b>Comparing strategies:</b> option 3. Raise each image's threshold to a common count of negated detections per area, then read the completeness from the per-injection records at those thresholds. The target must lie at or below the smallest count of the compared images at their run thresholds, because detections below a run threshold are not recorded.</li>
+<li><b>Sign-blind images</b> (the release chi-mean and the chi-mean smoothed first) have no negated test: they stay at option 2 and are marked as not matched in purity. The positive-only chi-mean is signed and joins option 3.</li>
+<li><b>The catalog:</b> option 4, with the completeness of every sample measured by injections at the catalog's own threshold.</li>
+<li><b>Thresholds in σ</b> mean the same for every image only with option 5. Until then, quote a threshold as a negated count per area or as a purity.</li>
+</ul>
+</div>
+<div class="panel">
+<div class="fig" id="neg" style="min-height:330px"><svg role="img" aria-label="Detections per det_snr bin in the UDS data and in the negated data, with the threshold where the false fraction in the faintest factor of two is 10 percent"></svg></div>
+<p class="cap">Option 4 on a UDS section (5.8&nbsp;arcmin²), onecat default bank: detections per bin of <code>det_snr</code> in the data and in the negated data (validation v01). The false fraction in the faintest factor of two falls to 10% at <code>det_snr</code>&nbsp;=&nbsp;4.22 (G&nbsp;=&nbsp;3.67σ); <code>use_det</code> marks <code>det_snr</code>&nbsp;≥&nbsp;5. Negated detections above <code>det_snr</code>&nbsp;≈&nbsp;12 (1–13% per bin) are artifacts around bright sources. Negating every band keeps the noise, its correlations and the reduction artifacts and turns every source negative, so these detections are false.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>One set of choices for every strategy</h2>
+<p>A comparison of detection strategies is fair only if every image is built and thresholded by the same rules. The rules, and where the code does not follow them yet:</p>
+<div class="scroll"><table>
+<thead><tr><th>choice</th><th>rule for every image</th><th>not yet consistent</th></tr></thead>
+<tbody>
+<tr><td>band noise</td><td>pixel rms × κ for the image's own filter (rms × corr)</td><td>the onecat library's stack filter (<code>DetectionImage</code>, catalog runs) uses the weight-map rms without κ; the exact filter with source-profile kernels takes κ of the Gaussian kernel</td></tr>
+<tr><td>pixel correlation</td><td>ρ<sub>b</sub> within ±6&nbsp;px: enough for the detection kernel and apertures up to 0.32″ (0.50″ apertures need ±12&nbsp;px)</td><td></td></tr>
+<tr><td>band correlation</td><td>R in the noise of every multi-band image: V<sub>k</sub>, K<sub>eff</sub> and the null</td><td>only the exact filter with a measured R uses it; max-matched, the NIRCam opt stack, the union of single bands and the chi-means take the bands as independent</td></tr>
+<tr><td>blank-sky mask</td><td>one mask for every noise measurement</td><td>the injection runs grow the max-matched segmentation map by 5&nbsp;px; the noise diagnostics grow a segmentation map by 10&nbsp;px</td></tr>
+<tr><td>significance G</td><td>unit normal on the image's own noise model</td><td>max-matched: Φ<sup>K<sub>eff</sub></sup> matches only the median of the maximum (MAD 1.06 on ideal noise); the exact filter's null table holds over the whole distribution</td></tr>
+<tr><td>threshold, comparison</td><td>option 3: equal negated count per area</td><td>the v20–v22 grid tables are at option 2; option 3 comes from the records after the run</td></tr>
+<tr><td>threshold, catalog</td><td>option 4: 10% negated in the faintest factor of two</td><td></td></tr>
+<tr><td>completeness</td><td>from the per-injection records at the threshold the image is used at</td><td></td></tr>
+<tr><td>section and injections</td><td>the same section, positions, sources and noise draws for every image</td><td>the empty positions on the data follow each run's own segmentation map (214 of 220 shared between runs); compare on the shared positions</td></tr>
+</tbody></table></div>
 </div></section>
 
 <section class="band alt"><div class="wrap">
 <h2>What onecat does now</h2>
 <div class="flowrow"><div class="box mm"><b>onecat</b><br>G, the winning-template map and the flag maps; K<sub>eff</sub> and the thresholds in the header</div><div class="arr">→</div><div class="box"><b>aperpy</b><br>SEP segmentation and deblending (MINERVA v1.4 parameters), photometry, ABC-Kron totals, <code>det_*</code> columns</div></div>
-<p>Phase 1 writes G, the winning-template map and the flag maps, with K<sub>eff</sub> and the thresholds in the header. aperpy keeps segmentation and deblending (SEP with the MINERVA v1.4 parameters), photometry and ABC-Kron totals, and adds the <code>det_*</code> columns.</p>
+<p>Phase 1 writes G, the winning-template map and the flag maps, with K<sub>eff</sub> and the thresholds in the header. aperpy keeps segmentation and deblending (SEP with the MINERVA v1.4 parameters), photometry and ABC-Kron totals, and adds the <code>det_*</code> columns. The injection runs use rms × corr; the library's catalog run still takes the weight-map rms and sets its threshold from the negated data (option 4), which absorbs the difference.</p>
 </div></section>
 
 <section class="band"><div class="wrap">
-<p class="foot">Example numbers: Gaussian noise of equal depth in all bands, threshold 5, K<sub>eff</sub> from 2 million noise draws; F410M/F444W bandwidth ratio 0.43. UDS numbers: <code>maxmatched_test/v11</code> and <code>onecat_validation/v01</code> on OzStar, 2026-12-11; noise sections: <code>maxmatched_test/v20/noise_diag</code> and <code>studies/detection/sim/noise_diag</code>, 2026-12-12.</p>
+<p class="foot">Example numbers: Gaussian noise of equal depth in all bands, threshold 5, K<sub>eff</sub> from 2 million noise draws; F410M/F444W bandwidth ratio 0.43. UDS numbers: <code>maxmatched_test/v11</code> and <code>onecat_validation/v01</code> on OzStar, 2026-12-11; threshold table: test runs <code>maxmatched_test/v21_test</code> and <code>v22_test</code>, 2026-12-13; noise sections: <code>maxmatched_test/v20/noise_diag</code> and <code>studies/detection/sim/noise_diag</code>, 2026-12-12.</p>
 </div></section>
 
 <script>
