@@ -89,3 +89,23 @@ in cells covered by module A only (96 cells of 256 px) and 26.3 +- 0.2% in cells
 
 Not done: the same test with split mosaics of one filter (needs exposure-level data), and the pattern itself (a
 stack of source-masked exposures in detector coordinates, per detector).
+
+## onecat.background on real data (2026-12-12)
+
+`background_section_test.py <band> <out dir> [prior] [clip]` (cluster side, light): F250M `sci_bkgsub` on the v18
+section, region map from the WCS of the 49 exposures on the section (794 regions), one pedestal per exposure, fitted
+outside the grown segmentation map. Scatter of the blank-sky means over its white-noise value (correlated pixels alone
+give about 1.8):
+
+| fit | regions (413 with at least 400 px), rms | 128 px cells, rms | pedestals (pixel rms) |
+|---|---|---|---|
+| before | 2.25 | 2.01 | |
+| mask only, prior 0.05 pixel rms | 2.02 | 1.92 | -0.05 to +0.08 |
+| mask and 3 sigma residual clipping, prior 0.05 | 3.61 | 2.68 | -0.16 to +0.03 |
+| mask and 3 sigma residual clipping, no prior | 3.67 | 2.70 | -2.3 to +2.0 |
+
+The released background-subtracted mosaic has little step structure left in this section (a 10% gain). Residual
+clipping makes the background worse on real data: it removes fainter sources where more exposures overlap, so the
+fitted level follows the depth. Without a prior, exposures that only differ in slivers get pedestals of +-2 pixel rms
+of opposite sign. Not tested: the mosaic before background subtraction (`_drc_sci`, on CANFAR only), where the steps
+are large.

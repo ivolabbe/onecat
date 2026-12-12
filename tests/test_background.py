@@ -63,13 +63,13 @@ def test_sources_do_not_bias_the_fit():
     regions, members = footprint_regions(foot)
     design = exposure_design(regions, members, t)
     wht = np.where(wsum > 0, 1 / sigma ** 2, 0.0)
-    fit = fit_background(image, design, weight=wht, mask=detected)
+    fit = fit_background(image, design, weight=wht, mask=detected, clip=3.0)       # the mask misses the faint sources
     err = (fit.model - truth)[wsum > 0]
     assert abs(np.median(err)) < 0.01 and np.std(err) < 0.03      # noise 0.5 per pixel; steps of order 1
     assert fit.sigma == pytest.approx(1.0, abs=0.05)              # residuals at the noise of the weight map
     unmasked = fit_background(image, design, weight=wht, clip=0)
     assert np.median((unmasked.model - truth)[wsum > 0]) > 3 * abs(np.median(err))     # without mask and clipping: biased up
-    sub, _ = subtract_background(image, design, weight=wht, mask=detected)
+    sub, _ = subtract_background(image, design, weight=wht, mask=detected, clip=3.0)
     blank = (wsum > 0) & ~detected
     assert abs(np.median(sub[blank])) < 0.02
 
@@ -91,3 +91,22 @@ def test_pixels_without_region_stay_out():
     fit = fit_background(image, exposure_design(regions, members, t), clip=0)
     assert (fit.model[wsum == 0] == 0).all()
     assert np.abs(fit.model - truth)[wsum > 0].max() < 1e-5
+
+
+def test_prior_keeps_unconstrained_pedestals_at_the_mean():
+    """Two exposures that always occur together except in a sliver of 6 pixels: without a prior the sliver's noise
+    sets their difference; with a prior on the scatter of the pedestals the difference stays near zero."""
+    rng = np.random.default_rng(2)
+    n = 200
+    a = np.ones((n, n), bool)
+    b = np.ones((n, n), bool)
+    b[0, :6] = False                                             # exposure b misses 6 pixels
+    regions, members = footprint_regions([a, b])
+    design = exposure_design(regions, members)
+    image = 1.0 + rng.normal(0, 1.0, (n, n))                     # flat background of 1, unit noise
+    image[0, :6] = 4.0                                           # the sliver is 3 sigma high by chance
+    free = fit_background(image, design, clip=0)
+    prior = fit_background(image, design, clip=0, prior_sigma=0.05)
+    assert abs(free.coeffs[0] - free.coeffs[1]) > 3              # the sliver sets a large difference
+    assert abs(prior.coeffs[0] - prior.coeffs[1]) < 0.1
+    assert prior.model[5, 5] == pytest.approx(1.0, abs=0.02)     # the common level is not shrunk
