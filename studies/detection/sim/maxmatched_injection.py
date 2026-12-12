@@ -59,6 +59,12 @@ v20: the max-matched noise treatment is the option MM_NOISE_CORR (with MM_WEIGHT
 gen20.sh), 0 = c_b only (v16; the model of the onecat ebdbe30 run on the v18 section), now also with MM_NATIVE_CMP
 (native g_n,b = 1). Both use the DJA weight maps, which are right for NIRCam; MIRI bands must be weighted by their
 RMS maps (uds-sbkgsub-v3.1-80mas-<band>_drz_rms_extrabkg.fits), not wht.
+v21: MM_NOISE_CORR=acf is "rms x corr", the noise model of the sims from 2026-12-12 on: rms_m = c_b kappa_b rms_b, with
+rms_b the pixel rms (weight map times the empty-sky noise factors, as a release RMS map should be) and kappa_b =
+||K * k_b * n_b|| / ||K * k_b|| from the pixel autocorrelation measured on empty sky within MM_ACF_R px (6: enough for the
+detection kernel and apertures up to 8 px diameter; a 12.5 px aperture needs 12). Closed form, no simulated noise; the
+native max-matched rms is kappa_n,b rms_b with kappa_n,b = ||K * n_b|| / ||K|| (also right in the mock, whose noise is
+drawn at rms_b). results.json: noise_model "rms_acf", g_b holds kappa_b.
 v20: the default section is one 8192 px square near the middle of the UDS NIRCam footprint (DEFAULT_REGION), covered in
 the 19 default bands (16 NIRCam, all but F335M/F430M/F480M, plus F435W/F606W/F814W; worst band 97.6% on the 64 px
 coverage grid, the rest SW chip gaps); all 19 are required. v01-v19 used 24 bands, 19 of them required, and the
@@ -168,7 +174,8 @@ WEIGHT_NOISE = os.environ.get("MM_WEIGHT_NOISE", "0") == "1"  # v16: noise of th
 #   rms_b = c_b / sqrt(wht_b) with c_b = ||K * k_b|| / ||K|| (k_b: the band's matching kernel), so sigma_k = ||K|| for every
 #   template and K_eff follows from the template correlations; no noise measured on the data (user decision 2026-12-11)
 POSITIONS_FROM = os.environ.get("MM_POSITIONS", "")          # v16: injection positions of an earlier run (positions.npy)
-NOISE_CORR = os.environ.get("MM_NOISE_CORR", "0") == "1"      # v18: g_b, the pixel correlations in the PSF-matched noise
+NOISE_ACF = os.environ.get("MM_NOISE_CORR", "0") == "acf"     # v21: rms x corr, closed form from the measured autocorrelation
+NOISE_CORR = os.environ.get("MM_NOISE_CORR", "0") == "1" or NOISE_ACF   # v18: the pixel correlations in the PSF-matched noise (1: g_b)
 GB = {}   # v18: g_b per band
 SAVE_SECTION = os.environ.get("MM_SAVE_SECTION", "0") == "1"  # v18: section images and catalogs (one job per mode)
 NATIVE_CMP = os.environ.get("MM_NATIVE_CMP", "0") == "1"      # v19: max-matched native, positive chi-mean PSF-matched
@@ -264,6 +271,14 @@ def noise_kernel(z, mask, r=ACF_R, size=2048):
     psd = np.clip(np.fft.fft2(np.fft.ifftshift(pad)).real, 0, None)
     k = np.fft.fftshift(np.fft.ifft2(np.sqrt(psd)).real)[n // 2 - r:n // 2 + r + 1, n // 2 - r:n // 2 + r + 1]
     return (k / np.sqrt((k ** 2).sum())).astype(np.float32), float(rho[r, r + 1]), float(rho[r + 1, r])
+
+
+def acf_noise_factor(filt, nk):
+    """Noise of an image filtered with filt over its white-noise value, for pixel noise with the coloring kernel nk
+    (noise_kernel): ||filt * nk|| / ||filt||. Closed form: no simulated noise."""
+    from scipy.signal import fftconvolve
+    filt = np.asarray(filt, float)
+    return float(np.sqrt((fftconvolve(filt, np.asarray(nk, float)) ** 2).sum() / (filt ** 2).sum()))
 
 
 def colored_noise(rng, rmss, kernels):
@@ -699,7 +714,8 @@ def main() -> None:
     neg_imgs = images([-x for x in scis], rmss, rms0, [-x for x in scis_m], rmss_m)
     # white noise at the measured pixel noise (PSF-matched as the data): idealized, for relative comparison (its draws
     # also keep the injection positions of v01-v08)
-    if COLORED:                                                  # the data's pixel correlations, measured on empty sky
+    kernels = [None] * len(BANDS)
+    if COLORED or NOISE_ACF:                                     # the data's pixel correlations, measured on empty sky
         from scipy import ndimage
         _, segd = detect(full["max_matched"], "max_matched", segmentation_map=True)
         sky = ~ndimage.binary_dilation(segd > 0, iterations=5)
@@ -713,13 +729,24 @@ def main() -> None:
             k, rx, ry = noise_kernel(z, ok)
             kernels.append(k)
             log.info("%s: noise autocorrelation at 1 px: %.3f (x), %.3f (y)", BANDS[i], rx, ry)
+    if COLORED:
         noise = colored_noise(rng, rmss, kernels)
         log.info("calibration noise: colored with the measured pixel correlations of each band")
     else:
         noise = white_noise(rng, rmss)
     noise_m, _ = psf_match(noise, whts, kern)
     from scipy.signal import fftconvolve
-    if NOISE_CORR:
+    if NOISE_ACF:
+        # v21: rms x corr. rms_m = c_b kappa_b rms_b: rms_b the pixel rms (weight map times the empty-sky noise factors)
+        # and kappa_b = ||K * k_b * n_b|| / ||K * k_b||, n_b the coloring kernel of the measured pixel autocorrelation
+        # (within MM_ACF_R px). Closed form, no simulated noise; GB holds kappa_b.
+        for i, b in enumerate(BANDS):
+            if kernels[i] is None or b not in CB:
+                continue
+            GB[b] = round(acf_noise_factor(fftconvolve(KERNEL.astype(float), kern[b].astype(float)), kernels[i]), 4)
+            rmss_m[i] = np.where(whts[i] > 0, CB[b] * GB[b] * rmss[i], np.inf).astype(np.float32)
+        weight_noise_setup()
+    elif NOISE_CORR:
         # v18: c_b holds for white pixels only. With correlated pixels PSF matching lowers the noise less, by band. g_b:
         # the robust sigma of K * (noise_m / rms_m) on the calibration noise (no sources) over ||K||; rms_m *= g_b
         for i, (nm, rm) in enumerate(zip(noise_m, rmss_m)):
@@ -740,12 +767,15 @@ def main() -> None:
             ok = np.isfinite(r0) & (nz != 0)
             if ok.mean() < 0.05:
                 continue
+            if NOISE_ACF:                                        # v21: closed form, on the pixel rms
+                MN["g"][BANDS[i]] = round(acf_noise_factor(KERNEL, kernels[i]), 4) if kernels[i] is not None else 1.0
+                continue
             if not NOISE_CORR:
                 MN["g"][BANDS[i]] = 1.0
                 continue
             z = fftconvolve(np.where(ok, nz / np.where(ok, r0, 1), 0), KERNEL, mode="same")[::3, ::3][ok[::3, ::3]]
             MN["g"][BANDS[i]] = round(float(1.4826 * np.median(np.abs(z - np.median(z)))) / KN, 4)
-        MN["rms"] = [(r0 * MN["g"].get(b, 1.0)).astype(np.float32) for b, r0 in zip(BANDS, rms0)]
+        MN["rms"] = [(r0 * MN["g"].get(b, 1.0)).astype(np.float32) for b, r0 in zip(BANDS, rmss if NOISE_ACF else rms0)]
         iv = np.array([np.where(np.isfinite(r), 1 / np.where(np.isfinite(r), r, 1) ** 2, 0)[::16, ::16].ravel() for r in MN["rms"]]).T
         iv = iv[iv.sum(1) > 0]
         iv = iv[np.random.default_rng(0).choice(len(iv), size=min(len(iv), 4000), replace=False)]
@@ -919,7 +949,7 @@ def main() -> None:
                                    "max_abs_difference": round(float(np.max(np.abs(np.subtract(sel["full_pipeline"], sel["single_template"])))), 4),
                                    "offset_px_quantiles_50_90_99": [round(float(q), 3) for q in np.quantile(np.hypot(*np.array(offsets)[:, 1:].T), [0.5, 0.9, 0.99])] if offsets else None}}
         log.info("%s: m50 %s; minus chi-mean %s", name, {k: v["m50"] for k, v in fit.items()}, res[name]["delta_m50_vs_chi_mean"])
-    out = {"noise_model": ("weight_map_cb_gb" if NOISE_CORR else "weight_map_cb") if WEIGHT_NOISE else "measured", "c_b": CB, "g_b": GB or None,
+    out = {"noise_model": ("rms_acf" if NOISE_ACF else "weight_map_cb_gb" if NOISE_CORR else "weight_map_cb") if WEIGHT_NOISE else "measured", "c_b": CB, "g_b": GB or None,
            "calibration_noise": "colored" if COLORED else "white", "positions_from": POSITIONS_FROM or None,
            "section": {"x0": x0, "y0": y0, "size": SIZE, "regions": REGIONS or None, "gap": GAP if REGIONS else None,
                        "shape": [NY, NX], "bands": BANDS, "required": REQUIRED},

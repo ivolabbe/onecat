@@ -166,3 +166,23 @@ def test_release_loss_golden():
     r_e 1.75 px: 0.761 mag (explainer page, 2026-12-11)."""
     rc = importlib.import_module("release_chi")
     assert rc.release_loss()[2] == pytest.approx(0.761, abs=0.005)
+
+
+def test_acf_noise_factor_matches_colored_noise(mi):
+    """rms x corr (v21): the closed-form factor ||K * n|| / ||K|| from the measured autocorrelation equals the measured
+    noise of the smoothed image over its white-noise value, for noise colored with a known kernel."""
+    from scipy.signal import fftconvolve
+    rng = np.random.default_rng(5)
+    k = np.array([[0.0, 0.2, 0.0], [0.2, 1.0, 0.35], [0.0, 0.35, 0.1]])
+    k /= np.sqrt((k ** 2).sum())                                 # unit pixel variance
+    z = fftconvolve(rng.standard_normal((768, 768)), k, mode="same")
+    nk, rx, ry = mi.noise_kernel(z, np.ones(z.shape, bool))
+    assert rx > 0.3 and ry > 0.3                                 # correlated neighbours
+    kern = mi.KERNEL.astype(float)
+    truth = mi.acf_noise_factor(kern, k)                         # from the true coloring kernel
+    closed = mi.acf_noise_factor(kern, nk)                       # from the measured autocorrelation
+    measured = fftconvolve(z, kern, mode="same")[32:-32:3, 32:-32:3].std() / np.sqrt((kern ** 2).sum())
+    assert truth > 1.3                                           # far from white
+    assert closed == pytest.approx(truth, rel=0.02)
+    assert measured == pytest.approx(closed, rel=0.03)
+    assert mi.acf_noise_factor(kern, np.ones((1, 1))) == pytest.approx(1.0)      # white pixels: no change

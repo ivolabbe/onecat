@@ -1,0 +1,64 @@
+# Noise diagnostics of the max-matched G (v18 UDS section)
+
+Why G = Phi^-1(Phi(S_max)^K_eff) is wider than a unit normal on blank sky, and which noise model to use.
+Section: 4096^2 at (11584, 13952), 21 covered bands, v15 bank (21 templates). Blank sky: the v18 max-matched
+segmentation map grown 10 px, 20 px inside coverage (45.8% of the section).
+
+## Scripts
+
+Cluster side (OzStar; `MM_BASE` as for the driver). The first is a SLURM job (28 min, 15 GB); the others are light
+(20-30 s, 1.5-3 GB) and read only the section cache `$B/v01/section` and the v18 segmentation map.
+
+| script | output | content |
+|---|---|---|
+| `../noise_gauss_diag.py <out>` | `noise_gauss_diag.json/.png` | blank-sky G for six noise models, counts at the 10%-negated threshold |
+| `wht_sample.py <out.npz>` | `wht_sample.npz` | weight maps on a 16 px grid and the blank mask, for the Monte Carlos |
+| `band_xcorr.py <out.json>` | `band_xcorr.json` | cross-band correlation of the smoothed S/N against lag and distance to sources (6 bands) |
+| `band_xcorr_groups.py <out.json> [bands]` | `band_xcorr_groups.json`, `band_xcorr_21.json` | correlation matrix of the bands on blank sky |
+| `aperture_noise_scales.py <out.json>` | `aperture_noise_scales.json` | aperture noise from the pixel autocorrelation within R px against random apertures |
+
+Laptop side (`<dir>` holds the outputs above; needs the onecat package):
+
+| script | content |
+|---|---|
+| `pure_noise_mc.py <dir>` | G on independent Gaussian band noise (what the Phi^K_eff form leaves), and with a band-coherent signal |
+| `pure_noise_mc_cbgb.py <dir>` | the same baseline for the c_b g_b model with the per-band noise as measured |
+| `corr_noise_mc.py <dir>` | G with the measured band correlations; noise of each template over its independent-band value |
+| `source_xcorr.py <dir> <v18 section dir>` | G statistics on blank sky against the distance to detected sources, by F444W flux class |
+
+## Results (2026-12-12)
+
+Width of G on blank sky (empirical model: every band scaled to unit smoothed noise):
+
+| case | lower-half sigma | MAD sigma | P(G < -3) (%) | P(G > 3) (%) |
+|---|---|---|---|---|
+| unit normal | 1 | 1 | 0.135 | 0.135 |
+| Monte Carlo, independent bands | 1.074 | 1.061 | 0.286 | 0.177 |
+| Monte Carlo, measured band correlations | 1.139 | 1.120 | 0.522 | 0.277 |
+| negated data | 1.144 | 1.125 | 0.519 | 0.390 |
+| data | 1.186 | 1.178 | 0.617 | 0.667 |
+
+1. K_eff matches only the median of the maximum of the correlated S_k: on ideal noise G has MAD 1.06.
+2. Band noise is correlated between bands that share a detector channel and an observing program, at the pixel scale
+   and independent of the distance to sources: F277W/F356W/F410M/F444W 6-14%, F250M/F335M/F480M 17-24%,
+   F300M/F360M/F460M 9-13%, F090W/F115W/F150W/F200W 2.5-3.7%, F140M/F182M/F210M 4.5-5.1%. Same channel but
+   different program (F277W x F300M): 1.6%. Different channel or HST: 0-1.7%. A sky signal would correlate
+   neighbouring bands whatever the program, so this part is instrumental. With it the SED templates have 11-16% more
+   noise than sigma_k = ||K|| assumes (flat 1.138, quiescent 1.156, sf_z7 1.149, lrd 1.111); line templates 1.00-1.03.
+3. With the measured correlations the Monte Carlo reproduces the negated image. The data are wider than the negated
+   image by the positive sky signal: sources below the detection limit and, within 0.8 arcsec of the brightest 1% of
+   sources, their halos (median G +0.33, P(G > 3) 2.3 times the field value; 6% of the blank pixels). Near sources
+   of every class G is lower by 0.1-0.15 and P(G < -3) is 0.6-0.7% against 0.2-0.35% beyond 1.6 arcsec.
+
+Aperture noise over its white-noise value sqrt(N) rms_pix (F115W, F200W, F277W, F444W): closed form from the pixel
+autocorrelation within R px against random apertures on blank sky.
+
+| shape | R that reaches 99.9% | closed form, R = 32 | random apertures |
+|---|---|---|---|
+| D = 5 px (0.20 arcsec) | 4 | 1.365, 1.350, 1.632, 1.585 | 1.360, 1.347, 1.660, 1.606 |
+| D = 8 px (0.32 arcsec) | 6 | 1.479, 1.456, 1.730, 1.654 | 1.467, 1.443, 1.756, 1.676 |
+| D = 12.5 px (0.50 arcsec) | 12 | 1.631, 1.598, 1.842, 1.734 | 1.615, 1.582, 1.873, 1.756 |
+| detection kernel (FWHM 3.5 px) | 6 | 1.429, 1.411, 1.726, 1.669 | 1.418, 1.402, 1.749, 1.689 |
+
+The autocorrelation is needed only out to the aperture diameter (no pixel pair is further apart); the two methods
+agree within 2%.
