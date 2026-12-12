@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>onecat detection method</title>
-<meta name="claude:search" content="Explainer of the onecat detection method for JWST imaging catalogs: SED-weighted optimal stacks of the bands, their pixel-wise maximum, the Gaussianization that restores unit-normal noise, and what the search over templates costs and gains. A diagram of a four-band example with one medium band inside a broad band, a tail-probability chart and short tables, in the style of a methods figure page. It also covers the noise model of the detection images, how correlated noise between pixels and between bands is measured, and the options for setting the detection threshold.">
+<meta name="claude:search" content="Explainer of the onecat detection method for JWST imaging catalogs: SED-weighted optimal stacks of the bands, their pixel-wise maximum, the Gaussianization that restores unit-normal noise, and what the search over templates costs and gains. A diagram of a four-band example with one medium band inside a broad band, a tail-probability chart and short tables, in the style of a methods figure page. It also covers the noise model of the detection images, how correlated noise between pixels and between bands is measured, the options for setting the detection threshold, and an overview of the detection test suite.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
@@ -63,6 +63,8 @@ table.grid{border-collapse:separate;border-spacing:3px;width:auto;min-width:100%
 .box{background:var(--panel);border:2px solid var(--rule);border-radius:8px;padding:14px;font-size:15px}
 .box.mm{border-color:var(--mm)}
 .arr{font-size:28px;color:var(--mute)}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:6px 0 18px}
+.steps .box{font-size:14px;padding:12px}
 @media(max-width:600px){.flowrow{grid-template-columns:minmax(0,1fr)}.arr{justify-self:center;transform:rotate(90deg)}}
 .scroll{overflow-x:auto}
 ul{padding-left:20px;margin:0 0 12px}
@@ -77,6 +79,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 <section class="band"><div class="wrap">
 <h1>onecat detects on one image: the union of all single-SED detections</h1>
 <p class="lead">Each SED k gets its own optimal linear stack of the bands. The detection image G is the Gaussianized pixel-wise maximum over the K stacks, so detecting on G is the union of the K single-SED detections, merged at the pixel level before SEP runs once: one segmentation map, one catalog. At 5σ the search costs 0.05&nbsp;mag with 4 bands and 0.10&nbsp;mag with the UDS bank (17 lines + 4 SEDs), per pixel, for a source that a single stack was built for, and gains 0.75–1.6&nbsp;mag for the sources it was not built for. The bug-free chi-mean pays 0.38&nbsp;mag for every source in the 21 bands of the UDS test section.</p>
+<p><a href="#tests">The detection test suite</a> (near the end) lists every test behind the numbers on this page.</p>
 <div class="top">
 <div class="panel">
 <div class="fig" id="mech"><svg role="img" aria-label="Four bands on a wavelength axis, five SED templates as rows of band weights, feeding a pixel maximum, the Gaussianization and one SEP run"></svg></div>
@@ -403,13 +406,110 @@ code{font-size:14px;overflow-wrap:anywhere}
 </tbody></table></div>
 </div></section>
 
-<section class="band alt"><div class="wrap">
+<section class="band alt" id="tests"><div class="wrap">
+<h2>The detection test suite</h2>
+<p>The tests answer five questions. Does G mean what it claims on noise? Which detection image goes deepest at the same purity, for each kind of source? How clean is the catalog? Where do the false detections come from? Is the sky level right? Each question has its own layer of tests, from unit tests on mock data to injection runs on the UDS mosaics.</p>
+<p><b>One injection run, step by step.</b></p>
+<div class="steps">
+<div class="box"><b>1. Section</b><br>19 bands (16 NIRCam, 3 ACS) cut from the UDS mosaics, every one covering every position. Trial runs: the central 2048². Full runs: 8192².</div>
+<div class="box"><b>2. Noise model</b><br>pixel rms × κ per band and filter (rms × corr); pixel and band correlations measured on blank sky</div>
+<div class="box"><b>3. Detection images</b><br>about 16 images from the same bands (table below), each with its own significance G</div>
+<div class="box"><b>4. Thresholds</b><br>each image calibrated to the same false rate (options 2–4) from simulated noise or the negated data</div>
+<div class="box"><b>5. Injections</b><br>8 source classes × 220 empty positions × 33–35 magnitudes, into the data and into a white-noise mock</div>
+<div class="box"><b>6. Records</b><br>one row per injection and image; catalogs of the data, the negated data and the noise of every image</div>
+<div class="box mm"><b>7. Tables</b><br>depth (m<sub>50</sub>) and catalog quality per image and class, comparisons between runs, re-thresholding at equal negated counts</div>
+</div>
+<div class="scroll"><table>
+<thead><tr><th>layer</th><th>question</th><th>tests</th><th>status</th></tr></thead>
+<tbody>
+<tr><td>1. unit tests</td><td>do the building blocks do what they claim?</td><td>112 library tests (noise, stacks, chi-means, significance, exact filter, background, purity, injection, I/O) and 52 study tests (the injection driver's helpers give the library's numbers; the closed-form κ matches colored noise)</td><td>pass</td></tr>
+<tr><td>2. mock checks</td><td>does the method behave as designed on ideal data?</td><td>a 6-band mock patch with depth steps, gaps and PSFs of FWHM 2.0–5.6&nbsp;px: S<sub>k</sub> scatter 1.00&nbsp;±&nbsp;0.02 in every region; P(G&nbsp;&gt;&nbsp;3) 0.132–0.138% for union, weighted union and Bayesian mixture (0.135% expected); the coadd of two bands with PSFs a factor 2 apart reaches 0.948 of the detection-map S/N; analytic depth gains at the section's depths</td><td>pass</td></tr>
+<tr><td>3. noise model</td><td>is G a unit normal on blank sky, and which noise model gets it closest?</td><td>blank-sky G for six noise models; Monte Carlos with independent and with correlated band noise; pixel autocorrelation and aperture noise against random apertures; band correlation matrix, its spatial map, and its dependence on aligned exposures</td><td>rms × corr adopted; G still wider than a unit normal (MAD spread 1.12 on noise, 1.18 on data)</td></tr>
+<tr><td>4. injection grids</td><td>which image is deepest at equal purity, for each class?</td><td>the run above, on the data and on the white-noise mock; m<sub>50</sub> from a logistic fit to the per-injection records (recovered: a detection within 2.5&nbsp;px)</td><td>v20 done; v22 running</td></tr>
+<tr><td>5. purity</td><td>how many false detections, and where do they come from?</td><td>detections on the negated data, the bright ones among them, the faint false fraction; re-thresholding every image to the same negated count; radial profiles and stamps of bright negated detections; blank-sky G against the distance to sources</td><td>bright false detections from PSF-matching residuals; troughs and halos around bright sources</td></tr>
+<tr><td>6. catalog quality</td><td>are the faint detections real sources?</td><td>four photometric tests on the faintest 500 detections of each image (stack S/N&nbsp;&lt;&nbsp;2, no band above 3σ, at least 40% of the bands negative, negative S/N² share above ½); completeness at least 1&nbsp;mag brighter than m<sub>50</sub>; the same tests on the release catalog</td><td>19.5% of the release catalog has stack S/N&nbsp;&lt;&nbsp;2</td></tr>
+<tr><td>7. background</td><td>is the sky level right at exposure edges?</td><td>background as a superposition of maps on the exposure region map; stripe direction against the detector rows</td><td>steps at footprint edges small; F250M striped along the detector rows</td></tr>
+</tbody></table></div>
+<div class="two">
+<div>
+<p><b>Detection images compared</b></p>
+<div class="scroll"><table>
+<thead><tr><th>image</th><th>what it is</th></tr></thead>
+<tbody>
+<tr><td>chi-mean (release)</td><td>sum of squared band S/N, squared before smoothing; native bands</td></tr>
+<tr><td>chi-mean, smoothed first</td><td>each band's S/N smoothed before squaring</td></tr>
+<tr><td>positive-only chi-mean</td><td>only positive S/N counts, so it is signed; native and PSF-matched bands</td></tr>
+<tr><td>LW stack (release)</td><td>F277W + F356W + F444W</td></tr>
+<tr><td>NIRCam opt stack</td><td>flat f<sub>ν</sub> stack of the NIRCam bands above 1&nbsp;µm</td></tr>
+<tr><td>union of single bands</td><td>the maximum over single-band maps, Gaussianized</td></tr>
+<tr><td>max-matched</td><td>the maximum over 19 SED templates (4 SEDs, 15 lines), Gaussianized with K<sub>eff</sub>; PSF-matched and native bands</td></tr>
+<tr><td>exact filter (Lang &amp; Hogg 2026)</td><td>per-band matched filters on the native bands: union, weighted union, Bayesian mixture, source-profile kernels, and union with band correlations</td></tr>
+<tr><td>oracle</td><td>the optimal stack for each injected source's own SED: an upper bound, not a strategy</td></tr>
+</tbody></table></div>
+</div>
+<div>
+<p><b>Source classes injected</b></p>
+<div class="scroll"><table>
+<thead><tr><th>class</th><th>SED</th></tr></thead>
+<tbody>
+<tr><td>flat f<sub>ν</sub></td><td>the same f<sub>ν</sub> in every band</td></tr>
+<tr><td>LRD</td><td>the little red dot A2744-QSO1, z&nbsp;=&nbsp;7.04</td></tr>
+<tr><td>quiescent</td><td>a quiescent galaxy at z&nbsp;=&nbsp;3</td></tr>
+<tr><td>continuum z&nbsp;=&nbsp;8</td><td>flat f<sub>ν</sub> redward of Lyman α, nothing blueward</td></tr>
+<tr><td>catalog population</td><td>20 SEDs from the release catalog</td></tr>
+<tr><td>one line</td><td>a line in F410M, also in F444W at the bandwidth ratio</td></tr>
+<tr><td>two lines</td><td>[O III] and Hα at z&nbsp;=&nbsp;6.5</td></tr>
+<tr><td>random SED</td><td>20 SEDs with random band fluxes</td></tr>
+</tbody></table></div>
+<p class="cap">Sources are exponential disks of r<sub>e</sub>&nbsp;=&nbsp;0.07″ (the size of F444W&nbsp;≈&nbsp;30&nbsp;AB galaxies), convolved with each band's PSF, placed at empty positions in 128&nbsp;px windows.</p>
+</div>
+</div>
+<p><b>Run history</b></p>
+<div class="scroll"><table>
+<thead><tr><th>run</th><th>section</th><th>what changed</th><th>status</th></tr></thead>
+<tbody>
+<tr><td>v11–v12</td><td>4096²</td><td>equal purity in white noise (v11) and on the negated data (v12)</td><td>done</td></tr>
+<tr><td>v13</td><td>4096²</td><td>chi-mean smoothed first; positive-only chi-mean</td><td>done</td></tr>
+<tr><td>v14</td><td>4096²</td><td>one table design for theory (white-noise mock) and measurement (data); onecat bank</td><td>done</td></tr>
+<tr><td>v15</td><td>4096²</td><td>calibration noise colored with each band's pixel correlations</td><td>done</td></tr>
+<tr><td>v16–v17</td><td>4096²</td><td>noise of the PSF-matched bands from the weight maps (c<sub>b</sub> only)</td><td>done</td></tr>
+<tr><td>v18</td><td>4096²</td><td>correlation factor g<sub>b</sub>; per-injection records; section catalogs</td><td>done</td></tr>
+<tr><td>v19</td><td>two regions</td><td>native against PSF-matched bands</td><td>cancelled</td></tr>
+<tr><td>v20</td><td>8192²</td><td>one fully covered section, 19 bands; native against PSF-matched; c<sub>b</sub>&nbsp;g<sub>b</sub> against c<sub>b</sub> only</td><td>done</td></tr>
+<tr><td>v21</td><td>8192²</td><td>rms × corr</td><td>test only; contained in v22</td></tr>
+<tr><td>v22</td><td>8192²</td><td>v21 plus the exact-filter images</td><td>running</td></tr>
+</tbody></table></div>
+<div class="two">
+<div>
+<p><b>Conventions</b></p>
+<ul>
+<li>Trial runs on the central 2048² of the section; the full 8192² only when the method and settings are settled.</li>
+<li>Every run keeps its per-injection records and section catalogs. Tables are built from the records, never by running again.</li>
+<li>Every script and input that drives a run is in the onecat repository, and each run directory records the commit; one README per run version.</li>
+<li>Comparisons between runs use the injection positions that both runs share.</li>
+<li>One noise model and one threshold rule for every image (previous section).</li>
+</ul>
+</div>
+<div>
+<p><b>Open</b></p>
+<ul>
+<li>Depth tables at equal negated counts (option 3) for v22.</li>
+<li>Band correlations in max-matched and the other stacks; κ in the library's catalog run.</li>
+<li>Pixel and band correlations per region of the exposure region map, from the unfiltered cross-correlation function.</li>
+<li>The detector pattern in detector coordinates: per-detector stacks of source-masked exposures, and split halves of one filter.</li>
+<li>Row offsets per exposure (the 1/f stripes), before the mosaic is built.</li>
+</ul>
+</div>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
 <h2>What onecat does now</h2>
 <div class="flowrow"><div class="box mm"><b>onecat</b><br>G, the winning-template map and the flag maps; K<sub>eff</sub> and the thresholds in the header</div><div class="arr">→</div><div class="box"><b>aperpy</b><br>SEP segmentation and deblending (MINERVA v1.4 parameters), photometry, ABC-Kron totals, <code>det_*</code> columns</div></div>
 <p>Phase 1 writes G, the winning-template map and the flag maps, with K<sub>eff</sub> and the thresholds in the header. aperpy keeps segmentation and deblending (SEP with the MINERVA v1.4 parameters), photometry and ABC-Kron totals, and adds the <code>det_*</code> columns. The injection runs use rms × corr; the library's catalog run still takes the weight-map rms and sets its threshold from the negated data (option 4), which absorbs the difference.</p>
 </div></section>
 
-<section class="band"><div class="wrap">
+<section class="band alt"><div class="wrap">
 <p class="foot">Example numbers: Gaussian noise of equal depth in all bands, threshold 5, K<sub>eff</sub> from 2 million noise draws; F410M/F444W bandwidth ratio 0.43. UDS numbers: <code>maxmatched_test/v11</code> and <code>onecat_validation/v01</code> on OzStar, 2026-12-11; threshold table: test runs <code>maxmatched_test/v21_test</code> and <code>v22_test</code>, 2026-12-13; noise sections: <code>maxmatched_test/v20/noise_diag</code> and <code>studies/detection/sim/noise_diag</code>, 2026-12-12.</p>
 </div></section>
 
