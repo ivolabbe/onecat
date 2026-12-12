@@ -47,7 +47,7 @@ Width of G on blank sky (empirical model: every band scaled to unit smoothed noi
    noise than sigma_k = ||K|| assumes (flat 1.138, quiescent 1.156, sf_z7 1.149, lrd 1.111); line templates 1.00-1.03.
 3. With the measured correlations the Monte Carlo reproduces the negated image. The data are wider than the negated
    image by the positive sky signal: sources below the detection limit and, within 0.8 arcsec of the brightest 1% of
-   sources, their halos (median G +0.33, P(G > 3) 2.3 times the field value; 6% of the blank pixels). Near sources
+   sources, their halos (median G +0.33, P(G > 3) 2.3 times the field value; 1.6% of the blank pixels). Near sources
    of every class G is lower by 0.1-0.15 and P(G < -3) is 0.6-0.7% against 0.2-0.35% beyond 1.6 arcsec.
 
 Aperture noise over its white-noise value sqrt(N) rms_pix (F115W, F200W, F277W, F444W): closed form from the pixel

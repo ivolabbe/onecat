@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>onecat detection method</title>
-<meta name="claude:search" content="Explainer of the onecat detection method for JWST imaging catalogs: SED-weighted optimal stacks of the bands, their pixel-wise maximum, the Gaussianization that restores unit-normal noise, and what the search over templates costs and gains. A diagram of a four-band example with one medium band inside a broad band, a tail-probability chart and short tables, in the style of a methods figure page.">
+<meta name="claude:search" content="Explainer of the onecat detection method for JWST imaging catalogs: SED-weighted optimal stacks of the bands, their pixel-wise maximum, the Gaussianization that restores unit-normal noise, and what the search over templates costs and gains. A diagram of a four-band example with one medium band inside a broad band, a tail-probability chart and short tables, in the style of a methods figure page. It also covers the noise model of the detection images and correlated noise between pixels and between bands.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
@@ -214,13 +214,120 @@ code{font-size:14px;overflow-wrap:anywhere}
 </div></section>
 
 <section class="band alt"><div class="wrap">
+<h2>Noise model: the pixel rms times a correlation factor</h2>
+<p>G is a unit normal only if every band's noise is right. The table gives G on blank sky for five noise models of the PSF-matched bands (UDS section, 4096², 21 templates; blank sky: the segmentation map grown 10&nbsp;px, 46% of the section).</p>
+<div class="scroll"><table>
+<thead><tr><th>G on blank sky</th><th class="n">v15 (on data)</th><th class="n">c<sub>b</sub> only</th><th class="n">c<sub>b</sub>&nbsp;g<sub>b</sub></th><th class="n">rms × corr</th><th class="n">empirical</th><th class="n">unit normal</th></tr></thead>
+<tbody>
+<tr><td>median</td><td class="n">0.22</td><td class="n">0.70</td><td class="n">0.15</td><td class="n"><b>0.09</b></td><td class="n">0.03</td><td class="n">0</td></tr>
+<tr><td>std</td><td class="n">0.90</td><td class="n">1.42</td><td class="n">1.22</td><td class="n"><b>1.20</b></td><td class="n">1.19</td><td class="n">1</td></tr>
+<tr><td>MAD spread</td><td class="n">0.89</td><td class="n">1.35</td><td class="n">1.21</td><td class="n"><b>1.19</b></td><td class="n">1.18</td><td class="n">1</td></tr>
+<tr><td>P(G &gt; 3)</td><td class="n">0.21%</td><td class="n">5.8%</td><td class="n">1.1%</td><td class="n"><b>0.82%</b></td><td class="n">0.67%</td><td class="n">0.13%</td></tr>
+<tr><td>P(G &lt; −3)</td><td class="n">0.010%</td><td class="n">0.37%</td><td class="n">0.56%</td><td class="n"><b>0.59%</b></td><td class="n">0.62%</td><td class="n">0.13%</td></tr>
+<tr><td>K<sub>eff</sub></td><td class="n">7.9</td><td class="n">14.8</td><td class="n">14.5</td><td class="n"><b>14.5</b></td><td class="n">14.4</td><td class="n"></td></tr>
+</tbody></table></div>
+<ul>
+<li><b>c<sub>b</sub> only:</b> the weight-map rms times c<sub>b</sub>, the analytic noise drop of PSF matching for white pixels. It reproduces the numbers of the onecat ebdbe30 run on this mask (0.71, 1.50, 1.39, 6.7%, 0.43%).</li>
+<li><b>c<sub>b</sub>&nbsp;g<sub>b</sub>:</b> the same times g<sub>b</sub>, measured on simulated noise that carries the data's pixel correlations.</li>
+<li><b>rms × corr:</b> the realistic pixel rms times a closed-form factor for the measured pixel correlations. It needs no simulated noise.</li>
+<li><b>empirical:</b> each band is scaled so that its smoothed S/N has unit scatter on blank sky.</li>
+<li><b>v15:</b> noise factors, the noise of each template and K<sub>eff</sub> all measured on the data.</li>
+</ul>
+<div class="two">
+<div>
+<p><b>Why c<sub>b</sub> only finds more junk.</b> The F250M line template fires on noise. Smoothed noise in F250M is 1.80 times what c<sub>b</sub> predicts, so that template alone gives 3,971 detections, against 770 with c<sub>b</sub>&nbsp;g<sub>b</sub> and about 300 with the two better models. The 10%-negated criterion does not catch it, because only 417 of them appear in the negated image. In total c<sub>b</sub> only gives 1,956 more detections than c<sub>b</sub>&nbsp;g<sub>b</sub> (17%).</p>
+</div>
+<div>
+<p><b>onecat uses rms × corr for its simulations from now on.</b></p>
+<ul>
+<li><b>Per-band noise:</b> the smoothed S/N scatter is 1.00–1.06 in every band, against 1.00–1.16 for c<sub>b</sub>&nbsp;g<sub>b</sub> and 0.96–1.80 for c<sub>b</sub> only.</li>
+<li><b>Blank-sky G:</b> closer to a unit normal than c<sub>b</sub>&nbsp;g<sub>b</sub>, and nearly equal to the empirical scaling.</li>
+<li><b>The correlation factor is needed:</b> the realistic pixel rms without it gives P(G&nbsp;&gt;&nbsp;3)&nbsp;=&nbsp;23%, because the smoothed noise is 1.4–2.1 times the white-noise value.</li>
+<li><b>Depth:</b> not tested yet with rms × corr. With c<sub>b</sub> only, max-matched is 0.06–0.23&nbsp;mag shallower than with c<sub>b</sub>&nbsp;g<sub>b</sub> at equal purity (0.03–0.21&nbsp;mag at equal negated counts).</li>
+</ul>
+</div>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Noise correlation: between pixels, between bands, and near sources</h2>
+<div class="two">
+<div>
+<p><b>Between pixels of one band.</b> Drizzling correlates neighboring pixels (correlation at 1&nbsp;px: 0.15 in F115W and F200W, 0.36 in F277W and F444W). The noise of any linear filter f of the image then exceeds its white-noise value by</p>
+<p class="eq">κ = ‖f ∗ n‖ / ‖f‖</p>
+<p>with n the kernel that turns white noise into noise with the measured pixel autocorrelation ρ. For an aperture sum this is</p>
+<p class="eq">σ<sub>ap</sub>² = σ<sub>pix</sub>² Σ<sub>Δ</sub> ρ(Δ) A(Δ)</p>
+<p>where A(Δ) is the number of pixel pairs of the aperture at lag Δ. No pair is further apart than the aperture diameter D, so ρ is needed only out to D. In practice 0.6&nbsp;D gives 99%: ±4&nbsp;px for D&nbsp;=&nbsp;0.20″, ±6&nbsp;px for D&nbsp;=&nbsp;0.32″ and for the detection kernel, ±12&nbsp;px for D&nbsp;=&nbsp;0.50″. onecat measures ρ within ±6&nbsp;px.</p>
+</div>
+<div>
+<div class="scroll"><table>
+<thead><tr><th>noise over white-noise value</th><th class="n">F115W</th><th class="n">F200W</th><th class="n">F277W</th><th class="n">F444W</th></tr></thead>
+<tbody>
+<tr><td>D = 0.20″, autocorrelation</td><td class="n">1.37</td><td class="n">1.35</td><td class="n">1.63</td><td class="n">1.59</td></tr>
+<tr><td>D = 0.20″, random apertures</td><td class="n">1.36</td><td class="n">1.35</td><td class="n">1.66</td><td class="n">1.61</td></tr>
+<tr><td>D = 0.32″, autocorrelation</td><td class="n">1.48</td><td class="n">1.46</td><td class="n">1.73</td><td class="n">1.65</td></tr>
+<tr><td>D = 0.32″, random apertures</td><td class="n">1.47</td><td class="n">1.44</td><td class="n">1.76</td><td class="n">1.68</td></tr>
+<tr><td>D = 0.50″, autocorrelation</td><td class="n">1.63</td><td class="n">1.60</td><td class="n">1.84</td><td class="n">1.73</td></tr>
+<tr><td>D = 0.50″, random apertures</td><td class="n">1.62</td><td class="n">1.58</td><td class="n">1.87</td><td class="n">1.76</td></tr>
+<tr><td>detection kernel, autocorrelation</td><td class="n">1.43</td><td class="n">1.41</td><td class="n">1.73</td><td class="n">1.67</td></tr>
+<tr><td>detection kernel, measured</td><td class="n">1.42</td><td class="n">1.40</td><td class="n">1.75</td><td class="n">1.69</td></tr>
+</tbody></table></div>
+<p class="cap">UDS section, native 40&nbsp;mas pixels, blank sky. Autocorrelation: closed form from ρ within ±32&nbsp;px. Random apertures: scatter (lower half) of the sums in 0.4–0.6 million apertures that lie fully on blank sky. The two agree within 2%.</p>
+</div>
+</div>
+<p><b>Autocorrelation against random apertures.</b> Both measure the noise that the pixel rms misses.</p>
+<div class="scroll"><table>
+<thead><tr><th></th><th>pixel autocorrelation (rms × corr)</th><th>random apertures</th></tr></thead>
+<tbody>
+<tr><td>measures</td><td>ρ(Δ) of pixel pairs on blank sky, once per band</td><td>the scatter of sums in empty apertures of one size</td></tr>
+<tr><td>gives the noise of</td><td>any linear filter: apertures of every size up to the measured lag, the detection kernel, a PSF-matched and smoothed band</td><td>that aperture size only; other sizes need another run or a fitted power law</td></tr>
+<tr><td>position dependence</td><td>per pixel, through the rms map; ρ is taken as constant over the band</td><td>one number per region with enough empty apertures</td></tr>
+<tr><td>includes</td><td>stationary pixel correlations within the measured lag</td><td>everything in the empty apertures: correlations on all scales, background residuals, faint sources</td></tr>
+<tr><td>misses</td><td>residuals on scales beyond the measured lag, excess near sources</td><td>nothing that is present where apertures fit; it cannot be measured where the field is crowded</td></tr>
+<tr><td>use in onecat</td><td>noise of the detection images</td><td>photometric errors (aperpy), and the check of the closed form</td></tr>
+</tbody></table></div>
+<div class="two">
+<div>
+<p><b>Between bands.</b> onecat takes the noise of different bands as independent. On blank sky it is not: bands that share a detector channel and were observed together correlate at the pixel scale, at every distance from sources.</p>
+<div class="scroll"><table>
+<thead><tr><th>bands</th><th class="n">correlation of smoothed S/N</th></tr></thead>
+<tbody>
+<tr><td>F277W, F356W, F410M, F444W</td><td class="n">6–14%</td></tr>
+<tr><td>F250M, F335M, F480M</td><td class="n">17–24%</td></tr>
+<tr><td>F300M, F360M, F460M</td><td class="n">9–13%</td></tr>
+<tr><td>F090W, F115W, F150W, F200W</td><td class="n">2.5–3.7%</td></tr>
+<tr><td>F140M, F182M, F210M</td><td class="n">4.5–5.1%</td></tr>
+<tr><td>same channel, other group (F277W × F300M: 1.6%)</td><td class="n">0.2–1.7%</td></tr>
+<tr><td>short × long wavelength channel</td><td class="n">0.1–1.7%</td></tr>
+<tr><td>HST ACS × any band</td><td class="n">0–0.5%</td></tr>
+</tbody></table></div>
+<p class="cap">A sky signal would correlate neighboring bands in every group, so the group pattern points to the instrument: a pattern fixed in detector pixels that repeats in filters observed at the same pointings. This reading is not yet checked against the observing logs. F250M also correlates 4–6% with F300M, F360M and F460M.</p>
+</div>
+<div>
+<p><b>What it does to G.</b> With these correlations a stack over many bands has more noise than the independent-band value: 11–16% for the four SED templates, 0–3% for the single-band line templates. A Monte Carlo of G with the measured correlations reproduces the negated image.</p>
+<div class="scroll"><table>
+<thead><tr><th>G on blank sky (empirical model)</th><th class="n">MAD spread</th><th class="n">P(G &lt; −3)</th><th class="n">P(G &gt; 3)</th></tr></thead>
+<tbody>
+<tr><td>unit normal</td><td class="n">1</td><td class="n">0.13%</td><td class="n">0.13%</td></tr>
+<tr><td>simulated, independent bands</td><td class="n">1.06</td><td class="n">0.29%</td><td class="n">0.18%</td></tr>
+<tr><td>simulated, measured band correlations</td><td class="n">1.12</td><td class="n">0.52%</td><td class="n">0.28%</td></tr>
+<tr><td>negated data</td><td class="n">1.12</td><td class="n">0.52%</td><td class="n">0.39%</td></tr>
+<tr><td>data</td><td class="n">1.18</td><td class="n">0.62%</td><td class="n">0.67%</td></tr>
+</tbody></table></div>
+<p class="cap">Three steps separate G from a unit normal. K<sub>eff</sub> matches only the median of the maximum (1.06). Band correlations add noise to the SED templates (1.12). The data hold positive sky signal that the negated image lacks: sources below the detection limit, and halos within 0.8″ of the brightest 1% of sources, where P(G&nbsp;&gt;&nbsp;3) is 2.3 times the field value (1.6% of the blank pixels).</p>
+</div>
+</div>
+<p><b>Not yet in the noise model.</b> The band correlations (the noise of each template could come from the band correlation matrix, or be measured per template on blank sky). The sky near sources: within 1.6″ of any detected source G is lower by 0.10–0.15 and P(G&nbsp;&lt;&nbsp;−3) is 0.6–0.7%, against 0.2–0.35% further out, as expected from background oversubtraction. Residuals on scales beyond the measured lag add at most 2% to the aperture noise in this section. Until these are modeled, the threshold from the negated data absorbs them.</p>
+</div></section>
+
+<section class="band alt"><div class="wrap">
 <h2>What onecat does now</h2>
 <div class="flowrow"><div class="box mm"><b>onecat</b><br>G, the winning-template map and the flag maps; K<sub>eff</sub> and the thresholds in the header</div><div class="arr">→</div><div class="box"><b>aperpy</b><br>SEP segmentation and deblending (MINERVA v1.4 parameters), photometry, ABC-Kron totals, <code>det_*</code> columns</div></div>
 <p>Phase 1 writes G, the winning-template map and the flag maps, with K<sub>eff</sub> and the thresholds in the header. aperpy keeps segmentation and deblending (SEP with the MINERVA v1.4 parameters), photometry and ABC-Kron totals, and adds the <code>det_*</code> columns.</p>
 </div></section>
 
 <section class="band"><div class="wrap">
-<p class="foot">Example numbers: Gaussian noise of equal depth in all bands, threshold 5, K<sub>eff</sub> from 2 million noise draws; F410M/F444W bandwidth ratio 0.43. UDS numbers: <code>maxmatched_test/v11</code> and <code>onecat_validation/v01</code> on OzStar, 2026-12-11.</p>
+<p class="foot">Example numbers: Gaussian noise of equal depth in all bands, threshold 5, K<sub>eff</sub> from 2 million noise draws; F410M/F444W bandwidth ratio 0.43. UDS numbers: <code>maxmatched_test/v11</code> and <code>onecat_validation/v01</code> on OzStar, 2026-12-11; noise sections: <code>maxmatched_test/v20/noise_diag</code> and <code>studies/detection/sim/noise_diag</code>, 2026-12-12.</p>
 </div></section>
 
 <script>
