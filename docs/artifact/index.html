@@ -301,7 +301,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 <tr><td>short × long wavelength channel</td><td class="n">0.1–1.7%</td></tr>
 <tr><td>HST ACS × any band</td><td class="n">0–0.5%</td></tr>
 </tbody></table></div>
-<p class="cap">A sky signal would correlate neighboring bands in every group, so the group pattern points to the instrument: a pattern fixed in detector pixels that repeats in filters observed at the same pointings. This reading is not yet checked against the observing logs. F250M also correlates 4–6% with F300M, F360M and F460M.</p>
+<p class="cap">A sky signal would correlate neighboring bands in every group. The cause is a pattern fixed in detector pixels: within a program the filters of one channel repeat their pointings to 0.0015″, so the same detector pixels see the same sky pixels in every filter. Of 153 NIRCam band pairs, the 46 same-channel pairs without such aligned exposures correlate at 0.1–1.6%, like pairs on different detectors; every pair above 1.7% has them. The pattern depends on the detector: F335M × F480M is 17% under module A and 26% under module B. F250M mixes two programs and correlates with both groups (4–6% with F300M, F360M and F460M).</p>
 </div>
 <div>
 <p><b>What it does to G.</b> With these correlations a stack over many bands has more noise than the independent-band value: 11–16% for the four SED templates, 0–3% for the single-band line templates. A Monte Carlo of G with the measured correlations reproduces the negated image.</p>

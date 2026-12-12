@@ -16,6 +16,7 @@ Cluster side (OzStar; `MM_BASE` as for the driver). The first is a SLURM job (28
 | `band_xcorr.py <out.json>` | `band_xcorr.json` | cross-band correlation of the smoothed S/N against lag and distance to sources (6 bands) |
 | `band_xcorr_groups.py <out.json> [bands]` | `band_xcorr_groups.json`, `band_xcorr_21.json` | correlation matrix of the bands on blank sky |
 | `aperture_noise_scales.py <out.json>` | `aperture_noise_scales.json` | aperture noise from the pixel autocorrelation within R px against random apertures |
+| `band_xcorr_map.py <out.json> [cell] [pairs]` | `band_xcorr_map*.json` | the band correlation in square cells of the section |
 
 Laptop side (`<dir>` holds the outputs above; needs the onecat package):
 
@@ -25,6 +26,8 @@ Laptop side (`<dir>` holds the outputs above; needs the onecat package):
 | `pure_noise_mc_cbgb.py <dir>` | the same baseline for the c_b g_b model with the per-band noise as measured |
 | `corr_noise_mc.py <dir>` | G with the measured band correlations; noise of each template over its independent-band value |
 | `source_xcorr.py <dir> <v18 section dir>` | G statistics on blank sky against the distance to detected sources, by F444W flux class |
+| `band_xcorr_alignment.py <band_xcorr_21.json> <wcs dir> <mosaic>` | pair correlation against the share of exposures aligned between the two bands (exposure WCS tables `*_wcs.csv`) |
+| `band_xcorr_exposures.py <map.json> <wcs dir> <mosaic>` | the cell map against the detector module and the aligned share of each cell |
 
 ## Results (2026-12-12)
 
@@ -43,7 +46,8 @@ Width of G on blank sky (empirical model: every band scaled to unit smoothed noi
    and independent of the distance to sources: F277W/F356W/F410M/F444W 6-14%, F250M/F335M/F480M 17-24%,
    F300M/F360M/F460M 9-13%, F090W/F115W/F150W/F200W 2.5-3.7%, F140M/F182M/F210M 4.5-5.1%. Same channel but
    different program (F277W x F300M): 1.6%. Different channel or HST: 0-1.7%. A sky signal would correlate
-   neighbouring bands whatever the program, so this part is instrumental. With it the SED templates have 11-16% more
+   neighbouring bands whatever the program, so this part is instrumental (confirmed below: it needs exposures that
+   put the same detector pixels on the same sky pixels in both bands). With it the SED templates have 11-16% more
    noise than sigma_k = ||K|| assumes (flat 1.138, quiescent 1.156, sf_z7 1.149, lrd 1.111); line templates 1.00-1.03.
 3. With the measured correlations the Monte Carlo reproduces the negated image. The data are wider than the negated
    image by the positive sky signal: sources below the detection limit and, within 0.8 arcsec of the brightest 1% of
@@ -62,3 +66,26 @@ autocorrelation within R px against random apertures on blank sky.
 
 The autocorrelation is needed only out to the aperture diameter (no pixel pair is further apart); the two methods
 agree within 2%.
+
+## Cause of the band correlation (2026-12-12)
+
+Two bands are "aligned" where both have an exposure on the same detector at the same pointing (within 0.02 arcsec, a
+third of a LW pixel): the same detector pixels then see the same sky pixels in both bands. Exposures on the section,
+from the WCS of every exposure (`*_wcs.csv`): program 1837 (F090W, F115W, F150W, F200W, F277W, F356W, F410M, F444W),
+7814 (F162M, F300M, F360M, F460M; 30-45% of F140M, F182M, F210M, F250M) and 6368 (F335M, F480M; 55-70% of F140M,
+F182M, F210M, F250M). Within a program the filters of one channel repeat the pointings to 0.0015 arcsec (median).
+
+| NIRCam band pairs (153) | pairs | correlation, median (range) |
+|---|---|---|
+| short x long wavelength channel (different detectors) | 80 | 0.6% (-0.1 to 1.7%) |
+| same channel, no aligned exposures | 46 | 0.7% (0.1 to 1.6%) |
+| same channel, 50-90% of the exposure time aligned | 9 | 3.9% (1.7 to 23.9%) |
+| same channel, at least 90% aligned | 18 | 7.4% (2.5 to 21.8%) |
+
+Every pair above 1.7% has aligned exposures; every same-channel pair without them is at the level of pairs on
+different detectors. The correlation is therefore a pattern fixed in detector pixels, common to all exposures of a
+detector, and not a sky signal. It depends on the detector: F335M x F480M (one program, fully aligned) is 16.9 +- 0.2%
+in cells covered by module A only (96 cells of 256 px) and 26.3 +- 0.2% in cells covered by module B only (91 cells).
+
+Not done: the same test with split mosaics of one filter (needs exposure-level data), and the pattern itself (a
+stack of source-masked exposures in detector coordinates, per detector).

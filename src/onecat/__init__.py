@@ -4,6 +4,15 @@ One detection image, one segmentation map, one catalog.
 SED-matched multi-band detection (max-matched over a bank of SED templates), with the template bits needed to select
 and simulate a sample on one template after the fact, and the purity measured on the negated data.
 """
+from onecat.background import (
+                           BackgroundFit,
+                           RegionDesign,
+                           exposure_design,
+                           fit_background,
+                           footprint_regions,
+                           region_design,
+                           subtract_background,
+)
 from onecat.bands import BAND_EDGES, Bands
 from onecat.catalog import detection_columns, template_flags
 from onecat.chimean import ChiMeanImage, chi_mean, chi_moments, smoothed_snr
@@ -48,6 +57,7 @@ __version__ = "0.1.0.dev0"
 __all__ = [
                            "BAND_EDGES",
                            "SHAPE_TEMPLATES",
+                           "BackgroundFit",
                            "Bands",
                            "CatalogConfig",
                            "CatalogRun",
@@ -57,6 +67,7 @@ __all__ = [
                            "InjectConfig",
                            "NoiseFactors",
                            "PopulationMix",
+                           "RegionDesign",
                            "SegmentConfig",
                            "Segmentation",
                            "Template",
@@ -71,9 +82,12 @@ __all__ = [
                            "default_bank",
                            "detection_columns",
                            "empty_positions",
+                           "exposure_design",
                            "faint_false_fraction",
+                           "fit_background",
                            "flag_threshold",
                            "flux_stack",
+                           "footprint_regions",
                            "gaussian_kernel",
                            "gaussianize",
                            "identity_bank",
@@ -89,6 +103,7 @@ __all__ = [
                            "purity_table",
                            "purity_threshold",
                            "read_detection",
+                           "region_design",
                            "render_source",
                            "render_unit_pair",
                            "rescaled_rms",
@@ -97,6 +112,7 @@ __all__ = [
                            "smoothed_max",
                            "smoothed_snr",
                            "snr_from_significance",
+                           "subtract_background",
                            "template_flags",
                            "template_selection",
                            "threshold_for_purity",
