@@ -17,8 +17,18 @@ rms of v21 (rms_b times kappa_n,b):
 G of each image comes from the distribution of its statistic on Gaussian noise (onecat.matched.null_table). Every
 image is calibrated to equal purity like the others (10 detections in its white-noise image per section, v21's
 default). Prior weights (weighted, Bayes): the population mix at 28 AB assigned to the nearest continuum template
-(flat about 44%, sf_z7 38%, quiescent_z3 12%, lrd_z6 at the 1% floor), the 15 line templates 5% in total (0.33% each);
-the values of the run are in results.json under `lang`.
+at the section's depths: flat 44.0%, quiescent_z3 47.7% (the z = 2-3 classes have the break shape), sf_z7 2.3%,
+lrd_z6 1.0% (floor); the 15 line templates 5% in total (0.33% each). Values in results.json under `lang`.
+
+Test (2026-12-13, jobs 23016564/5, flat_fnu, 5 positions; 3.1 h): no errors. At 10 white-noise detections per
+section, data / negated detections and faint false fraction (negated over data in the faintest factor of two):
+max_matched_native 36090 / 355 / 2.6%, lang_union 35993 / 321 / 2.2%, lang_weighted 36787 / 597 / 4.0%, lang_bayes
+35806 / 516 / 3.6%, lang_union_prof 30927 / 469 / 4.6%, lang_union_corr 32642 / 97 / 0.8%. The white-noise
+calibration has no band correlations: on the real noise the priors, which favor the continuum templates, give more
+false detections, and the correlations taken into account give 3.3 times fewer. Band correlations measured on blank
+sky above 0.03: F250M-F300M 0.29, F300M-F460M 0.21, F250M-F460M 0.20, F300M-F360M 0.18, F250M-F360M 0.17, F277W-F356W
+0.14, F360M-F460M 0.15, other in-channel pairs 0.03-0.10. Equal purity on the negated data can be set after the run
+from the saved section images (flat_fnu data job) and the per-injection cpeak records.
 
 Check on a mock patch before the run (`studies/detection/lang/validate_patch.py`, outputs in
 `~/data/minerva/kron_injections/detection_strategies/v01/lang_validation/v01`): G is unit normal on noise for all three
