@@ -69,6 +69,11 @@ v20: the default section is one 8192 px square near the middle of the UDS NIRCam
 the 19 default bands (16 NIRCam, all but F335M/F430M/F480M, plus F435W/F606W/F814W; worst band 97.6% on the 64 px
 coverage grid, the rest SW chip gaps); all 19 are required. v01-v19 used 24 bands, 19 of them required, and the
 automatic MM_SIZE square: MM_REGIONS= (empty) with MM_BANDS and MM_REQUIRED restores it.
+v22: MM_LANG=1 (with MM_NATIVE_CMP) adds five detection images from per-band matched-filter maps on the native bands
+(onecat.matched, Lang & Hogg 2026, AJ 171, 231; lang_methods.py): union, weighted union and Bayesian mixture over the
+bank with one Gaussian (FWHM 3.5 px) for every band, the union with the injected source profile as each band's kernel,
+and the union with the band correlations measured on blank sky. Their rms is the native rms of MN["rms"]; G comes from
+the Monte Carlo null of each statistic; they are calibrated to equal purity like every other image.
 Writes results.json, completeness.png and selection_check.png into the output directory.
 """
 import json
@@ -90,6 +95,8 @@ from scipy.stats import chi as chidist
 BASE = Path(os.environ.get("MM_BASE", "/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0"))
 from mm_onecat import (BAND_EDGES, SHAPE_TEMPLATES, max_matched_arrays, noise_region_factors,  # noqa: E402
                          rescaled_rms, smoothed_template, template_bank, template_noise, template_selection)
+from lang_methods import LABELS as LANG_LABELS
+from lang_methods import METHODS as LANG_METHODS
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger("inject")
@@ -158,7 +165,8 @@ def sed_library(bands):
 
 MM = {}   # max-matched settings of the section: k_eff, sigmas, thresh_detect, thresh_flag (set in main)
 MATCH_BAND = "f444w"
-PRESMOOTHED = ("max_matched", "nircam_opt", "chi_smooth", "chi_pos", "union", "max_matched_native", "chi_pos_matched")
+PRESMOOTHED = ("max_matched", "nircam_opt", "chi_smooth", "chi_pos", "union", "max_matched_native", "chi_pos_matched",
+               *LANG_METHODS)
 ORIG = ("chi_mean", "max_matched", "nircam_opt", "lw_stack")   # the images that choose the empty positions (v01-v12)
 CHI_SMOOTH = os.environ.get("MM_CHI_SMOOTH", "0") == "1"      # add the chi-means smoothed before combining (v13)
 CHI_POS_REL = os.environ.get("MM_CHI_POS_REL", "0") == "1"   # v17: aperpy main's positive-only chi-mean (unsmoothed)
@@ -181,6 +189,8 @@ SAVE_SECTION = os.environ.get("MM_SAVE_SECTION", "0") == "1"  # v18: section ima
 NATIVE_CMP = os.environ.get("MM_NATIVE_CMP", "0") == "1"      # v19: max-matched native, positive chi-mean PSF-matched
 MN = {}            # v19: native max-matched: rms_n, k_eff, sigmas, g_n per band (main)
 CHISIG_M = []      # v19: smoothed S/N noise per PSF-matched band, measured on the data (main)
+LANG = os.environ.get("MM_LANG", "0") == "1"                  # v22: exact-filter detection maps (lang_methods.py)
+LG = {}            # v22: their kernels, priors, band correlations and null tables (main)
 ACF_R = int(os.environ.get("MM_ACF_R", "6"))                  # v15: half size (px) of the measured noise autocorrelation   # detection images smoothed before SEP (no filter, MM["thresh_detect"])
 
 
@@ -565,6 +575,8 @@ def main() -> None:
     # 1. coverage and section
     if NATIVE_CMP and not WEIGHT_NOISE:
         raise ValueError("MM_NATIVE_CMP needs MM_WEIGHT_NOISE=1")
+    if LANG and not NATIVE_CMP:
+        raise ValueError("MM_LANG needs MM_NATIVE_CMP=1 (the native rms)")
     if REGIONS:                                                  # v19: fixed regions, side by side on one canvas
         NY, NX = max(r[3] for r in REGIONS), sum(r[2] for r in REGIONS) + GAP * (len(REGIONS) - 1)
         x0 = y0 = sl = None
@@ -664,6 +676,9 @@ def main() -> None:
         if NATIVE_CMP and "k_eff" in MN:                            # v19: native against PSF-matched
             out["max_matched_native"] = max_matched_arrays(sc, rn, W, KERNEL, DET["thresh"], MN["k_eff"], MN["sigmas"], MM["sigma_ref"])[0]
             out["chi_pos_matched"] = chi_mean_smoothed(smoothed_snr(scm, rrm, CHISIG_M), positive=True)
+        if LANG and LG and rn is not None:                       # v22: exact-filter detection maps, native bands
+            from lang_methods import images as lang_images
+            out.update(lang_images(sc, rn, LG))
         return out
     # 3. detection images and counts
     # threshold in units of the smoothed noise: the release value, 1.2 over the smoothed noise of a native band (release
@@ -786,6 +801,10 @@ def main() -> None:
             CHISIG_M.append(float(1.4826 * np.median(np.abs(z - np.median(z)))) if z.size > 1000 else 1.0)
         log.info("native max-matched: g_n %s, K_eff %.2f; PSF-matched smoothed S/N noise per band %s", MN["g"],
                  MN["k_eff"], [round(x, 3) for x in CHISIG_M])
+        if LANG:                                                  # v22: kernels, priors, band correlations, nulls
+            from lang_methods import setup as lang_setup
+            LG.update(lang_setup(scis, MN["rms"], np.asarray(W, float), list(names), BANDS, prof,
+                                 sky if (COLORED or NOISE_ACF) else None))
     if NOISE_CORR or NATIVE_CMP:
         full = images(scis, rmss, rms0, scis_m, rmss_m, rn=MN.get("rms"))
         neg_imgs = images([-x for x in scis], rmss, rms0, [-x for x in scis_m], rmss_m, rn=MN.get("rms"))
@@ -833,7 +852,8 @@ def main() -> None:
         # release threshold (its false detections cannot be counted)
         t_mm = calibrate_false_fraction(full["max_matched"], neg_imgs["max_matched"], "max_matched", FALSE_FRAC, k_eff, 1.0, 10.0)
         n_false = len(detect(neg_imgs["max_matched"], "max_matched", t_mm))
-        CAL.update(max_matched=t_mm, **{k: calibrate(neg_imgs[k], k, n_false) for k in ("nircam_opt", "lw_stack")})
+        CAL.update(max_matched=t_mm, **{k: calibrate(neg_imgs[k], k, n_false)
+                                        for k in ("nircam_opt", "lw_stack", *(LANG_METHODS if LANG else ())) if k in neg_imgs})
         log.info("negated calibration: max-matched at %.2f faint false fraction, %d negated detections per section",
                  FALSE_FRAC, n_false)
     else:
@@ -847,7 +867,7 @@ def main() -> None:
     counts = count_all("equal-purity")
     keff_of = {"max_matched": k_eff, "max_matched_native": MN.get("k_eff", 1.0)}
     faint = {k: round(faint_false_fraction(full[k], neg_imgs[k], k, CAL[k], keff_of.get(k, 1.0)), 4)
-             for k in ("max_matched", "nircam_opt", "max_matched_native") if k in full}
+             for k in ("max_matched", "nircam_opt", "max_matched_native", *LANG_METHODS) if k in full}
     log.info("faint false fractions (negated over data, faintest factor of two): %s", faint)
     if SAVE_SECTION:
         tpl = {"max_matched": (W, names, MM["k_eff"], MM["sigmas"])}
@@ -965,6 +985,7 @@ def main() -> None:
                            "thresh_opt": round(MM["thresh_opt"], 4), "sigma_ref": round(MM["sigma_ref"], 5), "match_band": MATCH_BAND, "fwhm_matched_px": round(fwhm_m, 3),
                            "smoothing": "every template and the NIRCam opt stack from the bands PSF-matched to F444W, each "
                                         "smoothed with the release Gaussian (FWHM 3.5 px) before the maximum"},
+           "lang": __import__("lang_methods").summary(LG) if LG else None,
            "noise_factors": factors, "n_positions": len(positions), "detection_params": DET, "kernel_fwhm_pix": 3.5,
            "results": res, "seconds": round(time.time() - t0)}
     (OUT / "results.json").write_text(json.dumps(out, indent=1))
@@ -980,7 +1001,12 @@ def main() -> None:
                                    ("chi_pos_release", "Positive chi-mean (aperpy main)", "#e67e22", "--"),
                                    ("union", "Union of single bands", "#555555", "-."),
                                    ("max_matched_native", "Max-matched, native bands", "#00b894", "--"),
-                                   ("chi_pos_matched", "Positive chi-mean, PSF-matched", "#7f8c8d", "-."), ("oracle", "Best possible (own-SED stack)", "#000000", "-")):
+                                   ("chi_pos_matched", "Positive chi-mean, PSF-matched", "#7f8c8d", "-."), ("oracle", "Best possible (own-SED stack)", "#000000", "-"),
+                                   ("lang_union", LANG_LABELS["lang_union"], "#d35400", "-"),
+                                   ("lang_weighted", LANG_LABELS["lang_weighted"], "#d35400", "--"),
+                                   ("lang_bayes", LANG_LABELS["lang_bayes"], "#c0392b", "-"),
+                                   ("lang_union_prof", LANG_LABELS["lang_union_prof"], "#d35400", ":"),
+                                   ("lang_union_corr", LANG_LABELS["lang_union_corr"], "#d35400", "-.")):
             if meth not in r["completeness"]:
                 continue
             ax.plot(r["mags"], r["completeness"][meth], ls, color=col, lw=2.5,
