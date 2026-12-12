@@ -74,6 +74,11 @@ v22: MM_LANG=1 (with MM_NATIVE_CMP) adds five detection images from per-band mat
 bank with one Gaussian (FWHM 3.5 px) for every band, the union with the injected source profile as each band's kernel,
 and the union with the band correlations measured on blank sky. Their rms is the native rms of MN["rms"]; G comes from
 the Monte Carlo null of each statistic; they are calibrated to equal purity like every other image.
+v22 (relaunched 2026-12-13): MM_CAL=negated_frac calibrates every image with a negated-data test to the same relative
+purity, MM_FALSE_FRAC (0.10) negated over data detections in its faintest factor of two (bins in cpeak; single-template
+significance for the maximum images); the sign-blind chi-means keep MM_FA white-noise detections; the oracle stacks
+are calibrated the same way on the data and negated data. MM_CAL_FROM=<results.json of a data run> takes that run's
+thresholds (mock runs: pure noise has no relative purity of its own).
 Writes results.json, completeness.png and selection_check.png into the output directory.
 """
 import json
@@ -245,7 +250,10 @@ def psf_match(scis, whts, kern, base=None):
 CB = {}   # v16: c_b per band (weight-map noise)
 CAL = {}  # equal-purity thresholds per detection image (set in main; empty: release thresholds)
 FA_TARGET = int(os.environ.get("MM_FA", "10"))   # false detections per section in white noise, every detection image
-CAL_ON = os.environ.get("MM_CAL", "white_noise")   # equal purity from white noise, or "negated": from the negated data
+CAL_ON = os.environ.get("MM_CAL", "white_noise")   # equal purity from white noise, "negated" (equal negated count) or
+                                                    # "negated_frac" (v22: every image at FALSE_FRAC, relative)
+CAL_FROM = os.environ.get("MM_CAL_FROM", "")      # v22: thresholds from the results.json of a data run (mock runs)
+SIGN_BLIND = ("chi_mean", "chi_smooth")           # no negated-data test (the image does not change sign)
 FALSE_FRAC = float(os.environ.get("MM_FALSE_FRAC", "0.10"))   # negated: max-matched false fraction in its faintest x2
 NOISE_CLIP = float(os.environ.get("MM_NOISE_CLIP", "5"))   # white noise: zero where rms > NOISE_CLIP x band median
 
@@ -458,7 +466,7 @@ def single_snr(peak, k_eff: float):
 def faint_false_fraction(img, neg, meth, t: float, k_eff: float = 1.0) -> float:
     """Negated over data detections at threshold t with single-template significance between t' and 2 t' (t' that of t)."""
     ts = float(single_snr(t, k_eff))
-    n = [int(np.sum((s >= ts) & (s < 2 * ts))) for s in (single_snr(detect(x, meth, t)["peak"], k_eff) for x in (img, neg))]
+    n = [int(np.sum((s >= ts) & (s < 2 * ts))) for s in (single_snr(detect(x, meth, t)["cpeak"], k_eff) for x in (img, neg))]
     return n[1] / max(n[0], 1)
 
 
@@ -846,7 +854,22 @@ def main() -> None:
     np.save(OUT / "positions.npy", np.array(positions, np.int32))   # (y, x) in the section, for other codes on the same sources
     release = {k: threshold(k) for k in full}
     n_false = None
-    if CAL_ON == "negated":
+    keff_of = {"max_matched": k_eff, "max_matched_native": MN.get("k_eff", 1.0), "union": UN.get("k_eff", 1.0)}
+    if CAL_FROM:                                                # v22 mock: the thresholds of the data run
+        CAL.update({k: v for k, v in json.loads(Path(CAL_FROM).read_text())["thresholds"]["equal_purity"].items()
+                    if k in full})
+        log.info("thresholds from %s", CAL_FROM)
+    elif CAL_ON == "negated_frac":
+        # v22: relative purity for every image with a negated-data test: FALSE_FRAC negated over data detections in its
+        # faintest factor of two; the sign-blind chi-means keep FA_TARGET white-noise detections
+        for k in full:
+            if k in SIGN_BLIND:
+                CAL[k] = calibrate(noise_imgs[k], k, FA_TARGET)
+                continue
+            r = threshold(k)
+            CAL[k] = calibrate_false_fraction(full[k], neg_imgs[k], k, FALSE_FRAC, keff_of.get(k, 1.0), 0.3 * r, 3.0 * r)
+            log.info("%s: %.3f at a faint false fraction of %.2f", k, CAL[k], FALSE_FRAC)
+    elif CAL_ON == "negated":
         # equal purity on the real noise: max-matched at FALSE_FRAC negated over data detections in its faintest factor of
         # two, the NIRCam opt and LW stacks at the same number of negated detections; the sign-blind chi-mean keeps the
         # release threshold (its false detections cannot be counted)
@@ -862,12 +885,11 @@ def main() -> None:
     MM["thresh_detect"], MM["thresh_opt"] = CAL["max_matched"], CAL["nircam_opt"]
     MM["sigma_ref"] = DET["thresh"] / CAL["max_matched"]          # so that max_matched_arrays gives thresh_detect = CAL
     MM["thresh_flag"] = float(ndtri(np.exp(log_ndtr(CAL["max_matched"]) / k_eff)))
-    log.info("equal-purity thresholds (%d white-noise detections per section): %s (release %s)", FA_TARGET,
+    log.info("equal-purity thresholds (%s): %s (release %s)", f"from {CAL_FROM}" if CAL_FROM else CAL_ON,
              {k: round(v, 3) for k, v in CAL.items()}, {k: round(v, 3) for k, v in release.items()})
     counts = count_all("equal-purity")
-    keff_of = {"max_matched": k_eff, "max_matched_native": MN.get("k_eff", 1.0)}
     faint = {k: round(faint_false_fraction(full[k], neg_imgs[k], k, CAL[k], keff_of.get(k, 1.0)), 4)
-             for k in ("max_matched", "nircam_opt", "max_matched_native", *LANG_METHODS) if k in full}
+             for k in full if k not in SIGN_BLIND}
     log.info("faint false fractions (negated over data, faintest factor of two): %s", faint)
     if SAVE_SECTION:
         tpl = {"max_matched": (W, names, MM["k_eff"], MM["sigmas"])}
@@ -891,7 +913,14 @@ def main() -> None:
             comp["oracle"] = []
             orw = [np.array([sd.get(b, 0.0) for b in BANDS], float) for sd in sedlist]
             orsig = [MM["sigma_opt"] if WEIGHT_NOISE else float(template_noise(scis_m, rmss_m, w[None, :], KERNEL)[0]) for w in orw]
-            orthr = [calibrate(smoothed_template(noise_m, rmss_m, w, KERNEL, sg), "nircam_opt", FA_TARGET) for w, sg in zip(orw, orsig)]
+            if CAL_FROM:                                        # v22 mock: the data run's oracle thresholds
+                orthr = json.loads(Path(CAL_FROM).read_text())["results"][name]["oracle_thresholds"]
+            elif CAL_ON == "negated_frac":                      # v22: relative purity on the data and negated data
+                orthr = [calibrate_false_fraction(smoothed_template(scis_m, rmss_m, w, KERNEL, sg),
+                                                  smoothed_template([-x for x in scis_m], rmss_m, w, KERNEL, sg),
+                                                  "nircam_opt", FALSE_FRAC, 1.0, 1.0, 12.0) for w, sg in zip(orw, orsig)]
+            else:
+                orthr = [calibrate(smoothed_template(noise_m, rmss_m, w, KERNEL, sg), "nircam_opt", FA_TARGET) for w, sg in zip(orw, orsig)]
             log.info("%s: oracle stacks for %d SEDs, equal-purity thresholds %s", name, len(orw), [round(t, 3) for t in orthr])
         sel = {"full_pipeline": [], "single_template": [], "disagree": []}
         offsets = []                                               # catalog position - injected position (px), detected
@@ -960,6 +989,7 @@ def main() -> None:
         for meth, c in comp.items():
             fit[meth] = m50_of(mags[name], c)
         res[name] = {"normalization_band": norm_band[name], "n_seds": len(sedlist),
+                     "oracle_thresholds": [round(float(t), 5) for t in orthr] if ORACLE else None,
                      "sed": {k: round(v, 4) for k, v in sedlist[0].items() if v > 0},
                      "mags": mags[name].tolist(), "completeness": comp, "logistic": fit,
                      "delta_m50_vs_chi_mean": {k: (round(fit[k]["m50"] - fit["chi_mean"]["m50"], 3)
@@ -977,8 +1007,9 @@ def main() -> None:
            "injected_r_e_arcsec": RE_ARCSEC,
            "counts_release_thresholds": counts_release, "thresholds": {"equal_purity": {k: round(v, 4) for k, v in CAL.items()},
            "release": {k: round(v, 4) for k, v in release.items()}, "white_noise_false_detections_per_section": FA_TARGET,
-           "calibration": CAL_ON, "negated_false_detections_per_section": n_false,
+           "calibration": CAL_ON, "calibrated_from": CAL_FROM or None, "negated_false_detections_per_section": n_false,
            "max_matched_faint_false_fraction_target": FALSE_FRAC if CAL_ON == "negated" else None,
+           "faint_false_fraction_target": FALSE_FRAC if CAL_ON == "negated_frac" else None,
            "faint_false_fraction": faint},
            "max_matched": {"sigmas": [round(float(v), 5) for v in MM["sigmas"]], "thresh_detect": round(MM["thresh_detect"], 4),
                            "thresh_flag": round(MM["thresh_flag"], 4), "sigma_opt": round(MM["sigma_opt"], 5),
