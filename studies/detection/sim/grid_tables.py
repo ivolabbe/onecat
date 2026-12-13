@@ -43,7 +43,10 @@ ROWS = {"oracle": "Best possible (oracle)", "max_matched": "Max-matched, PSF-mat
         "nircam_opt": "NIRCam opt stack (flat f<sub>ν</sub> &gt; 1&nbsp;µm)", "chi_pos": "Positive-only chi-mean, native bands",
         "chi_pos_matched": "Positive-only chi-mean, PSF-matched bands",
         "lw_stack": "LW stack (release)", "union": "Union of single bands", "chi_smooth": "Chi-mean, smoothed first",
-        "chi_mean": "Chi-mean (release)"}
+        "chi_mean": "Chi-mean (release)", "chi_pos_release": "Positive-only chi-mean (aperpy main)",
+        "lang_union": "Exact filter, union (native bands)", "lang_weighted": "Exact filter, weighted union",
+        "lang_bayes": "Exact filter, Bayesian mixture", "lang_union_prof": "Exact filter, source-profile kernels",
+        "lang_union_corr": "Exact filter, union with band correlations"}
 REF = "chi_smooth"
 SIGN_BLIND = ("chi_mean", "chi_smooth")         # the negated image gives the same chi-mean
 R_MATCH, N_FAINT, BRIGHT_OFFSET, EXPECTED_FALSE = 2.5, 500, 1.0, 10
