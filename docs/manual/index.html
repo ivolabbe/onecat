@@ -207,6 +207,11 @@ ln BF_k = ln β_k + ln Φ(S_k − β_k) − ln φ(S_k − β_k),  β_k = σ_F,k 
 </section>
 
 <section class="band">
+<h2>Two bands: how the methods decide</h2>
+<figure><img src="img/lh_two_band.png" alt="Decision boundaries of four detection methods in the plane of g and r band S/N, detection rate against source color, and colors of false detections"><figcaption>Lang &amp; Hogg Figs. 6–8 with onecat's statistics, every method at the false-positive rate of a 4σ Gaussian. Top: a pixel is detected above and to the right of a method's line; the union (logical OR of the SED maps, the pixel maximum) has straight segments perpendicular to its three SEDs, the Bayesian mixture rounds them and asks more of the rare r-only SED. Bottom left: detection rate against the source's color at a fixed total S/N. Bottom right: false detections of the chi-squared methods have a negative flux in a band; those of the SED methods have the colors of the SEDs.</figcaption></figure>
+</section>
+
+<section class="band">
 <h2>What each method finds on UDS</h2>
 <p>The v22 test section (8192² px, 19 bands), each method at equal false detections on noise, as Lang &amp; Hogg compare them. A source is "detected by A, not by B" where B's map stays below B's threshold at its pixel.</p>
 <figure><img src="img/uds_galleries.png" alt="4 by 4 grid of stamp sheets: detected by the column's method and not by the row's"><figcaption>Detected by the column's method, not by the row's (diagonal: all detections), brightest 18 on top and faintest 18 below (Lang &amp; Hogg Fig. 13). The differences between methods all sit at the threshold.</figcaption></figure>

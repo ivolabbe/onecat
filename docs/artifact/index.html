@@ -526,6 +526,8 @@ code{font-size:14px;overflow-wrap:anywhere}
 <section class="band alt"><div class="wrap">
 <h2>What each method finds that another misses</h2>
 <p>The figures of Lang &amp; Hogg on the UDS test section (8192² px, 19 bands, v22 test). The four methods sit at equal false detections in noise, as they compare: the chi-mean smoothed first (their χ²), its positive version (χ²<sub>+</sub>), the exact-filter union and the exact-filter Bayesian mixture. A source counts as detected by A and not by B where B's map stays below B's threshold at its pixel.</p>
+<img src="img/lh_two_band.png" alt="Decision boundaries of four detection methods in the plane of g and r band S/N, detection rate against source color, and colors of false detections" style="width:100%;height:auto;display:block;border-radius:4px;background:#fff">
+<p class="cap">Two bands, onecat's statistics (their Figs. 6–8), every method at the false-positive rate of a 4σ Gaussian. Top: a pixel is detected above and to the right of a method's line; the union is the logical OR of the SED maps (the pixel maximum), with straight segments perpendicular to its SEDs; the Bayesian mixture rounds them and asks more of the rare r-only SED. Bottom: detection rate against source color at a fixed total S/N, and the colors of the false detections.</p>
 <img src="img/uds_galleries.png" alt="4 by 4 grid of stamp sheets: detected by the column's method, not by the row's" style="width:100%;height:auto;display:block;border-radius:4px">
 <p class="cap">Detected by the column's method, not by the row's (diagonal: all), brightest 18 on top, faintest 18 below (their Fig. 13). Every difference sits at the threshold.</p>
 <div class="two">
