@@ -63,7 +63,8 @@ from onecat.templates import Template, log_priors
 log = logging.getLogger(__name__)
 
 ACF_SIZE = 2048      # px: central part of the image on which the pixel autocorrelation is measured
-MASK_SIGMA = 3.0     # threshold on the first-pass G above which pixels are not blank sky (grown by 5 px)
+MASK_SIGMA = 5.0     # threshold on the first-pass G above which pixels are not blank sky (grown by 5 px). 3 masked 78%
+                     # of a deep 2k UDS section (the first-pass G is wide) and biased the noise factors 4-7% low
 
 
 @dataclass
