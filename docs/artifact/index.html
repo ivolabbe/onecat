@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>onecat detection method</title>
-<meta name="claude:search" content="Explainer of the onecat detection method for JWST imaging catalogs: SED-weighted optimal stacks of the bands, their pixel-wise maximum, the Gaussianization that restores unit-normal noise, and what the search over templates costs and gains. A diagram of a four-band example with one medium band inside a broad band, a tail-probability chart and short tables, in the style of a methods figure page. It also covers the noise model of the detection images, how correlated noise between pixels and between bands is measured, the options for setting the detection threshold, and an overview of the detection test suite.">
+<meta name="claude:search" content="Explainer of the onecat detection method for JWST imaging catalogs: SED-weighted optimal stacks of the bands, their pixel-wise maximum, the Gaussianization that restores unit-normal noise, and what the search over templates costs and gains. A diagram of a four-band example with one medium band inside a broad band, a tail-probability chart and short tables, in the style of a methods figure page. It also covers the noise model of the detection images, how correlated noise between pixels and between bands is measured, the options for setting the detection threshold, and an overview of the detection test suite, a table of onecat's detection options, and galleries of what each detection method finds on real data.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
@@ -356,7 +356,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 <tr><td>1. fixed G</td><td>a threshold in σ, e.g. 5</td><td>nothing to calibrate</td><td>G is not a unit normal on the data (MAD spread 1.18–1.22, P(G&nbsp;&gt;&nbsp;3) 5–8 times nominal on UDS blank sky), and the excess differs between strategies</td><td><code>use_det</code> (<code>det_snr</code>&nbsp;≥&nbsp;5) only</td></tr>
 <tr><td>2. equal count in simulated noise</td><td>the threshold at which each image gives 10 detections per 8192² section in noise drawn at the pixel rms with each band's pixel correlations</td><td>one rule for every image, the sign-blind chi-mean included</td><td>band correlations, background residuals, detector patterns, artifacts: at this threshold the negated data give 97–597 detections, depending on the strategy (table)</td><td>injection grids v20–v22, as run</td></tr>
 <tr><td>3. equal count on the negated data</td><td>the threshold at which every image gives the same number of detections in the negated data</td><td>the real noise: band correlations, residuals, patterns, artifacts</td><td>needs a signed image; positive-only artifacts stay unseen, and troughs around bright sources turn into peaks; 100–600 detections per section, so a Poisson error of 4–10%</td><td>strategy comparisons, after the run (<code>equal_negated.py</code>)</td></tr>
-<tr><td>4. purity target on the negated data</td><td>the lowest threshold with negated detections at most 10% of the data detections in the faintest factor of two</td><td>the purity of the faintest catalog entries</td><td>depends on how many real faint sources an image finds: a deeper image reaches the target at a lower threshold with the same false rate, so it does not compare strategies</td><td>catalog threshold (<code>onecat.purity</code>)</td></tr>
+<tr><td>4. purity target on the negated data</td><td>p_astro at the threshold reaches 0.8: 1 − negated/data in a slice centered on the threshold, as narrow as holds 50 negated detections (Ivo, 2026-12-13). Before: at most 10% negated in the faintest factor of two, which is p_astro ≈ 0.65 at the threshold</td><td>the purity of the faintest catalog entries</td><td>depends on how many real faint sources an image finds: a deeper image reaches the target at a lower threshold with the same false rate, so it does not compare strategies</td><td>catalog threshold (<code>onecat.purity</code>)</td></tr>
 <tr><td>5. a complete noise model</td><td>G from the null distribution of the statistic, drawn with pixel and band correlations</td><td>options 2 and 3 then agree</td><td>not complete yet: with the band correlations the negated count falls from 321 to 97, still above 10</td><td>exact filter with a measured R</td></tr>
 </tbody></table></div>
 <div class="two">
@@ -377,7 +377,8 @@ code{font-size:14px;overflow-wrap:anywhere}
 <ul>
 <li><b>Comparing strategies:</b> option 3. Raise each image's threshold to a common count of negated detections per area, then read the completeness from the per-injection records at those thresholds. The target must lie at or below the smallest count of the compared images at their run thresholds, because detections below a run threshold are not recorded.</li>
 <li><b>Sign-blind images</b> (the release chi-mean and the chi-mean smoothed first) have no negated test: they stay at option 2 and are marked as not matched in purity. The positive-only chi-mean is signed and joins option 3.</li>
-<li><b>The catalog:</b> option 4, with the completeness of every sample measured by injections at the catalog's own threshold.</li>
+<li><b>The catalog:</b> option 4 at p_astro = 0.8, with the completeness of every sample measured by injections at the catalog's own threshold.</li>
+<li><b>Both in one run:</b> the v22 relaunch (<code>acf_pastro080</code>) runs every image at the lower of its own p_astro 0.8 threshold and the false count of max-matched at p_astro 0.8, so equal purity and equal false count both follow from the injection records.</li>
 <li><b>Thresholds in σ</b> mean the same for every image only with option 5. Until then, quote a threshold as a negated count per area or as a purity.</li>
 </ul>
 </div>
@@ -400,7 +401,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 <tr><td>blank-sky mask</td><td>one mask for every noise measurement</td><td>the injection runs grow the max-matched segmentation map by 5&nbsp;px; the noise diagnostics grow a segmentation map by 10&nbsp;px</td></tr>
 <tr><td>significance G</td><td>unit normal on the image's own noise model</td><td>max-matched: Φ<sup>K<sub>eff</sub></sup> matches only the median of the maximum (MAD 1.06 on ideal noise); the exact filter's null table holds over the whole distribution</td></tr>
 <tr><td>threshold, comparison</td><td>option 3: equal negated count per area</td><td>the v20–v22 grid tables are at option 2; option 3 comes from the records after the run</td></tr>
-<tr><td>threshold, catalog</td><td>option 4: 10% negated in the faintest factor of two</td><td></td></tr>
+<tr><td>threshold, catalog</td><td>option 4: p_astro 0.8 at the threshold (<code>threshold_for_pastro</code>)</td><td>the library's <code>make_catalog</code> still takes 10% negated in the faintest factor of two</td></tr>
 <tr><td>completeness</td><td>from the per-injection records at the threshold the image is used at</td><td></td></tr>
 <tr><td>section and injections</td><td>the same section, positions, sources and noise draws for every image</td><td>the empty positions on the data follow each run's own segmentation map (214 of 220 shared between runs); compare on the shared positions</td></tr>
 </tbody></table></div>
@@ -501,6 +502,40 @@ code{font-size:14px;overflow-wrap:anywhere}
 </ul>
 </div>
 </div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Detection options in onecat</h2>
+<p>Every option is a setting of one call; the defaults reproduce the release. The per-band matched filters and their combinations follow Lang &amp; Hogg (2026, AJ 171, 231).</p>
+<div class="scroll"><table>
+<thead><tr><th>option</th><th>values (default first)</th><th>what it does</th></tr></thead>
+<tbody>
+<tr><td><code>filter</code></td><td><code>stack</code>, <code>exact</code></td><td>stack: bands PSF-matched, each template's S/N stack smoothed with one Gaussian. exact: every band correlated with its own kernel and weighted by its inverse variance, then combined per template: no PSF matching, and the maximum-likelihood flux of each template</td></tr>
+<tr><td>kernels (exact)</td><td>one Gaussian, FWHM 3.5&nbsp;px, every band; each band's PSF times a source profile</td><td>the expected source profile per band</td></tr>
+<tr><td><code>combine</code> (exact)</td><td><code>union</code>, <code>weighted</code>, <code>bayes</code></td><td>union: maximum S/N over the bank (max-matched). weighted: a threshold per template, √(2&nbsp;(T&nbsp;−&nbsp;ln&nbsp;w<sub>k</sub>)) in S/N. bayes: likelihood ratio summed over the bank with prior weights w<sub>k</sub> and an exponential flux prior</td></tr>
+<tr><td><code>null</code></td><td><code>keff</code>, <code>mc</code></td><td>G = Φ⁻¹(Φ(S<sub>max</sub>)<sup>K<sub>eff</sub></sup>), or Φ⁻¹ of the statistic's distribution on Gaussian noise</td></tr>
+<tr><td>band correlations</td><td>off; R measured on blank sky</td><td>the template noise V<sub>k</sub> and the null with R</td></tr>
+<tr><td>bank</td><td>lines, flat, three shapes; one template per band; patchy bands dropped</td><td><code>default_bank</code>, <code>identity_bank</code>, <code>covered_bank</code>; <code>Template.prior</code> sets w<sub>k</sub></td></tr>
+<tr><td>threshold</td><td>p_astro 0.8 (option 4); equal negated count (option 3)</td><td>catalog; comparison of methods</td></tr>
+<tr><td>segmentation</td><td>SEP without a filter; legacypipe saddle test</td><td><code>SegmentConfig(backend="sep" | "saddle")</code></td></tr>
+<tr><td>flags</td><td>one bit per template</td><td>bit k where template k's own term reaches the threshold: S<sub>k</sub>&nbsp;≥&nbsp;T (union), its prior-dependent threshold (weighted), ln&nbsp;w<sub>k</sub>&nbsp;+&nbsp;ln&nbsp;BF<sub>k</sub>&nbsp;≥&nbsp;T (Bayes); <code>det_flag</code> and selection after the fact as before</td></tr>
+<tr><td>chi-mean benchmark</td><td>positive, scaled by its noise moments; sign-blind; exact null</td><td><code>ChiMeanImage(positive, scale="moments" | "exact")</code>; the exact null is Lang &amp; Hogg Eq. 41</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+<h2>What each method finds that another misses</h2>
+<p>The figures of Lang &amp; Hogg on the UDS test section (8192² px, 19 bands, v22 test). The four methods sit at equal false detections in noise, as they compare: the chi-mean smoothed first (their χ²), its positive version (χ²<sub>+</sub>), the exact-filter union and the exact-filter Bayesian mixture. A source counts as detected by A and not by B where B's map stays below B's threshold at its pixel.</p>
+<img src="img/uds_galleries.png" alt="4 by 4 grid of stamp sheets: detected by the column's method, not by the row's" style="width:100%;height:auto;display:block;border-radius:4px">
+<p class="cap">Detected by the column's method, not by the row's (diagonal: all), brightest 18 on top, faintest 18 below (their Fig. 13). Every difference sits at the threshold.</p>
+<div class="two">
+<div><img src="img/uds_median_stacks.png" alt="Median stamp of each cell" style="width:100%;height:auto;display:block;border-radius:4px">
+<p class="cap">Median stamp of each cell (their Fig. 15). Below the diagonal, the extra detections of the SED methods average to a real source; above it, those of the chi-squared methods to almost nothing.</p></div>
+<div><img src="img/lh_mock_completeness.png" alt="Completeness and flux ratio against injected SED on a mock" style="width:100%;height:auto;display:block;border-radius:4px">
+<p class="cap">Mock patch (Gaussian noise and point sources, 6 bands), equal false detections: completeness at S/N 5 by SED and the mean flux over the true flux of what is detected. Priors gain 4–9 percentage points on the SEDs they favor and lose 17 on a 5% line template; a line with no template is found only by the chi-mean.</p></div>
+</div>
+<img src="img/uds_by_template.png" alt="Brightest sources won by each template" style="width:100%;height:auto;display:block;border-radius:4px">
+<p class="cap">Brightest sources won by each template of the native max-matched image (their Fig. 10): red compact sources go to the little-red-dot template, compact blue and green ones to a line.</p>
 </div></section>
 
 <section class="band"><div class="wrap">
