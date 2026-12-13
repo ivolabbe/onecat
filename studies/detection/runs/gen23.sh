@@ -1,7 +1,7 @@
 #!/bin/bash
-# v23 (OzStar): the default regions of 2026-12-13, both centered on image pixel (14000, 14000) of the UDS mosaic:
-#   SIZE=small (default)  2000 x 2000 px (80 arcsec) at (13000, 13000)
-#   SIZE=large            8192 x 8192 px at (9904, 9904)
+# v23 (OzStar): the default regions of 2026-12-13, both centered on image pixel (14500, 14500) of the UDS mosaic:
+#   SIZE=small (default)  2000 x 2000 px (80 arcsec) at (13500, 13500)
+#   SIZE=large            8192 x 8192 px at (10404, 10404)
 # with the v22 driver (MM_LANG=1: exact-filter union, weighted union, Bayes, source-profile kernels, band correlations),
 # the rms x corr noise model (NOISE=acf), the bank v23_bank.json (onecat's default bank with the dropout templates and
 # the measured prior) and the thresholds from the negated data: CAL=pastro (default; p_astro PASTRO = 0.8 of the
@@ -18,8 +18,8 @@ B=/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/maxmatched_test
 V=$B/v23
 SIZE=${SIZE:-small}
 case $SIZE in
-  small) REGIONS="13000,13000,2000,2000"; MEM=${MEM:-16G}; HOURS=6;;   # peak 6.8 GiB on 2048 px (v22 quick)
-  large) REGIONS="9904,9904,8192,8192"; MEM=${MEM:-128G}; HOURS=12;;    # peak 66-77 GiB on 8192 px (v20-v22)
+  small) REGIONS="13500,13500,2000,2000"; MEM=${MEM:-16G}; HOURS=6;;   # peak 6.8 GiB on 2048 px (v22 quick)
+  large) REGIONS="10404,10404,8192,8192"; MEM=${MEM:-128G}; HOURS=12;;    # peak 66-77 GiB on 8192 px (v20-v22)
   *) echo "SIZE must be small or large" >&2; exit 1;;
 esac
 SEC=$B/sections/${REGIONS//,/_}; mkdir -p $SEC

@@ -1,8 +1,8 @@
 """UDS band-coverage overview: NIRCam band count with the default simulation regions; per-band coverage thumbnails.
 
 Usage: python plot_coverage.py [<dir with coverage.npz and coverage_miri.npz>]   (default: this directory)
-Default regions (2026-12-13): both centered on image pixel (14000, 14000); small 2000 x 2000 px (80 arcsec) at
-(13000, 13000), large 8192 x 8192 px at (9904, 9904); x0, y0 zero-based, as MM_REGIONS takes them.
+Default regions (2026-12-13): both centered on image pixel (14500, 14500); small 2000 x 2000 px (80 arcsec) at
+(13500, 13500), large 8192 x 8192 px at (10404, 10404); x0, y0 zero-based, as MM_REGIONS takes them.
 """
 import sys
 from pathlib import Path
@@ -20,7 +20,7 @@ D = Path(__file__).parent
 SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else D
 d = np.load(SRC / "coverage.npz")
 dm = np.load(SRC / "coverage_miri.npz")
-REGIONS = {"large": (9904, 9904, 8192, "k", 3.0), "small": (13000, 13000, 2000, "#e03e45", 2.4)}   # x0, y0, size
+REGIONS = {"large": (10404, 10404, 8192, "k", 3.0), "small": (13500, 13500, 2000, "#e03e45", 2.4)}   # x0, y0, size
 ACS = ["f435w", "f606w", "f775w", "f814w", "f850lp"]
 NRC = [k for k in d.files if k not in ACS]
 ny, nx = d[NRC[0]].shape
@@ -40,7 +40,7 @@ ax.contour(np.arange(nx) * B / 1e3 + 0.032, np.arange(ny) * B / 1e3 + 0.032, dm[
 for name, (x0, y0, n, col, lw) in REGIONS.items():
     ax.add_patch(Rectangle((x0 / 1e3, y0 / 1e3), n / 1e3, n / 1e3, fill=False, ec=col, lw=lw,
                            label=f"default region, {name}: {n} x {n} px at ({x0}, {y0}), {n * 0.04 / 60:.2f} arcmin on a side"))
-ax.plot([14.0], [14.0], "+", c="k", ms=9, mew=1.5, label="center of both: image pixel (14000, 14000)")
+ax.plot([14.5], [14.5], "+", c="k", ms=9, mew=1.5, label="center of both: image pixel (14500, 14500)")
 ax.plot([], [], ls=":", c="0.45", label="MIRI F770W footprint")
 ax.plot([1.5, 1.5 + 7.5], [1.2, 1.2], c="k", lw=2)
 ax.text(5.25, 1.5, "5 arcmin", ha="center", fontsize=9)

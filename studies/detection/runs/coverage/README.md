@@ -1,10 +1,10 @@
 # UDS band coverage and the default simulation regions
 
-Default regions from 2026-12-13 (v23), both centered on image pixel (14000, 14000): small 2000 x 2000 px at
-(13000, 13000), large 8192 x 8192 px at (9904, 9904). `plot_coverage.py [<dir with the npz files>]` draws them on the
-band-count map (`uds_nircam_count.png`). Worst band: small F200W 95.7%, large F435W 91.7% (64 px grid); long-wavelength
+Default regions from 2026-12-13 (v23), both centered on image pixel (14500, 14500): small 2000 x 2000 px at
+(13500, 13500), large 8192 x 8192 px at (10404, 10404). `plot_coverage.py [<dir with the npz files>]` draws them on the
+band-count map (`uds_nircam_count.png`). Worst required band: small F090W 97.3%, large F435W 95.3% (64 px grid); long-wavelength
 bands 100%. Every band above 10% coverage is in the band list of the simulations (Ivo, 2026-12-13): F335M and F480M
-(21% of the small region, 39% of the large one) join the 19 bands of v20; injection positions need only those 19. The text below describes the v20 section and the
+(53% of the small region, 37% of the large one) join the 19 bands of v20; injection positions need only those 19. The text below describes the v20 section and the
 window pairs searched on 2026-12-12; their rectangles are no longer drawn.
 
 

@@ -2,15 +2,16 @@
 
 Decisions (Ivo, 2026-12-13):
 
-- **Regions.** The default simulation regions move to image pixel (14000, 14000) of the UDS 40 mas mosaic:
-  small, 2000 x 2000 px (80 arcsec on a side, 1.78 arcmin^2) at (13000, 13000), the default, for trial runs; large,
-  8192 x 8192 px (29.8 arcmin^2) at (9904, 9904). x0, y0 are zero-based, as `MM_REGIONS` takes them. v20-v22 used
+- **Regions.** The default simulation regions move to image pixel (14500, 14500) of the UDS 40 mas mosaic (first
+  set at (14000, 14000), then shifted by +500 px in x and y the same day): small, 2000 x 2000 px (80 arcsec on a side,
+  1.78 arcmin^2) at (13500, 13500), the default, for trial runs; large, 8192 x 8192 px (29.8 arcmin^2) at
+  (10404, 10404). x0, y0 are zero-based, as `MM_REGIONS` takes them. v20-v22 used
   8192 px at (12800, 5760).
 - **Bands.** Every band that covers more than 10% of the regions is in the band list: the 19 of v20-v22 plus F335M and
-  F480M (21% of the small region, 39% of the large one), 21 bands. An injection position must be covered by the 19
-  bands of at least 90% coverage (`MM_REQUIRED`). Coverage (64 px grid): small, worst required band F200W 95.7%
-  (short-wavelength chip gaps), long-wavelength and ACS bands 100%; large, worst required band F435W 91.7%,
-  short-wavelength bands 96-98%, long-wavelength bands 100%. F430M, F775W and F850LP have no data there.
+  F480M (53% of the small region, 37% of the large one), 21 bands. An injection position must be covered by the 19
+  bands of at least 90% coverage (`MM_REQUIRED`). Coverage (64 px grid): small, worst required band F090W 97.3%
+  (short-wavelength chip gaps), long-wavelength and ACS bands 100%; large, worst required band F435W 95.3%,
+  short-wavelength bands 97-98%, long-wavelength bands 100%. F430M, F775W and F850LP have no data there.
   Figure: `coverage/uds_nircam_count.png` (`coverage/plot_coverage.py`).
 - **Thresholds.** Relative, from the negated data (`MM_CAL=pastro`, `gen23.sh` default): every image at p_astro = 0.8
   for its faintest entries (dynamic slice of 50 negated detections), and at the false count that max_matched has
