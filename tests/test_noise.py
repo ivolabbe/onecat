@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from onecat import noise_factors, rescaled_rms, white_noise
+from onecat import noise_factors, region_noise_factors, region_rms, rescaled_rms, white_noise
 
 
 def three_region_mock(seed: int = 1):
@@ -61,3 +61,53 @@ def test_white_noise_draws_do_not_depend_on_the_clip():
     white_noise(a, [r, r], clip=5.0)
     white_noise(b, [r, r], clip=np.inf)
     assert a.integers(0, 2**31) == b.integers(0, 2**31)
+
+
+def exposure_region_mock(seed: int = 2, n: int = 512):
+    """Four exposure regions of the same weight whose noise differs by a factor (the UDS F250M case: the noise
+    follows the exposure set, not the weight), plus a 30 x 30 px region too small to measure."""
+    rng = np.random.default_rng(seed)
+    wht = np.full((n, n), 4.0, np.float32)
+    regions = np.zeros((n, n), np.int64)
+    regions[n // 2:, :] = 1
+    regions[:, n // 2:] += 2
+    regions[10:40, 10:40] = 4
+    true = np.array([1.0, 1.3, 1.1, 0.9, 2.0])
+    sci = (rng.normal(size=(n, n)) * true[regions] / np.sqrt(wht)).astype(np.float32)
+    return sci, wht, regions, true
+
+
+def test_region_factors_recover_the_noise_of_each_exposure_region():
+    sci, wht, regions, true = exposure_region_mock()
+    rn = region_noise_factors(sci, wht, regions, min_pixels=20000, edge=0)
+    assert rn.measured.tolist() == [True, True, True, True, False]
+    assert np.allclose(rn.factors[:4], true[:4], rtol=0.03)
+    assert rn.factors[4] == rn.fallback                           # too small: the factor of all blank pixels
+
+
+def test_region_factors_at_a_kernel_scale_include_the_pixel_correlations():
+    """Noise correlated by a 3 x 3 box: at the scale of a Gaussian kernel the factor is the correlation factor
+    kappa > 1 (white noise with a correct weight map gives 1 at any kernel)."""
+    from scipy.ndimage import uniform_filter
+
+    rng = np.random.default_rng(4)
+    z = uniform_filter(rng.normal(size=(600, 600)), 3) * 3.0     # unit pixel variance, correlated over 3 px
+    wht = np.ones_like(z)
+    regions = np.zeros(z.shape, np.int64)
+    g = np.exp(-0.5 * (np.arange(-6, 7) / 1.5) ** 2)
+    kern = np.outer(g, g)
+    white = region_noise_factors(rng.normal(size=z.shape), wht, regions, kernel=kern, min_pixels=1000).factors[0]
+    corr = region_noise_factors(z, wht, regions, kernel=kern, min_pixels=1000).factors[0]
+    assert white == pytest.approx(1.0, abs=0.03)
+    assert corr > 1.5
+
+
+def test_region_rms_applies_the_factor_of_each_pixel():
+    sci, wht, regions, _ = exposure_region_mock()
+    rn = region_noise_factors(sci, wht, regions, min_pixels=20000, edge=0)
+    rms = region_rms(wht, regions, rn)
+    assert rms[300, 100] == pytest.approx(rn.factors[1] / 2.0)
+    assert rms[20, 20] == pytest.approx(rn.fallback / 2.0)
+    wht0 = wht.copy()
+    wht0[0, 0] = 0
+    assert np.isinf(region_rms(wht0, regions, rn)[0, 0])

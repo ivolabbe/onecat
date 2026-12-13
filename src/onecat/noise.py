@@ -64,6 +64,91 @@ def rescaled_rms(wht: np.ndarray, nf: NoiseFactors) -> np.ndarray:
     return np.where(good, rms * nf.factors[region], np.inf).astype(np.float32)
 
 
+@dataclass(frozen=True)
+class RegionNoise:
+    """Noise factor per exposure region (`region_noise_factors`).
+
+    Attributes:
+        factors: (R,) factor that turns the weight-map rms into the measured noise in each region; regions with too
+            few blank pixels hold `fallback`.
+        n_blank: (R,) blank pixels measured per region.
+        measured: (R,) True where the region had enough blank pixels for its own factor.
+        fallback: The factor measured over all blank pixels together.
+    """
+
+    factors: np.ndarray
+    n_blank: np.ndarray
+    measured: np.ndarray
+    fallback: float
+
+
+def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, mask: np.ndarray | None = None,
+                         kernel: np.ndarray | None = None, min_pixels: int = 20000, edge: int = 20) -> RegionNoise:
+    """Factors that rescale 1 / sqrt(wht) to the measured noise, one per region of an exposure region map.
+
+    The noise of a drizzled mosaic follows the sets of exposures that cover it (their read noise, 1/f residuals and
+    calibration differ), not the weight: on UDS F250M the noise relative to the weight map steps by +-15% between
+    regions of the same weight. In every region the factor is the lower-half sigma (median minus 15.87th percentile:
+    faint sources only add to the upper half, and a background offset does not enter) of z = sci sqrt(wht) on blank
+    sky. With a kernel, z is first filtered with kernel / ||kernel||, and the factor includes the pixel correlations
+    at the scale of that kernel (white noise with a correct weight map gives 1 at any kernel).
+
+    Args:
+        sci: Science image.
+        wht: Inverse-variance weight image (0 without data).
+        regions: Region map, values 0 .. R - 1 (negative: no region), e.g. from `onecat.background.footprint_regions`
+            or a rasterized mophongo PSF region map.
+        mask: True on sources (the grown segmentation map); these pixels are not measured.
+        kernel: Detection kernel at whose scale the noise is measured; None: the pixel noise.
+        min_pixels: Blank pixels a region needs for its own factor; smaller regions take the factor of all blank pixels.
+        edge: Pixels closer than this to the edge of the data are not measured (the filtered image mixes in zeros
+            there).
+
+    Returns:
+        RegionNoise with one factor per region.
+    """
+    from scipy import ndimage
+    from scipy.signal import fftconvolve
+
+    cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
+    z = np.where(cov, sci, 0).astype(np.float32) * np.sqrt(np.where(cov, wht, 0)).astype(np.float32)
+    if kernel is not None:
+        k = np.asarray(kernel, np.float64)
+        z = (fftconvolve(z, k, mode="same") / np.sqrt((k ** 2).sum())).astype(np.float32)
+    regions = np.asarray(regions)
+    blank = cov & (regions >= 0)
+    if edge > 0:
+        blank &= ndimage.distance_transform_edt(cov) > edge
+    if mask is not None:
+        blank &= ~np.asarray(mask, bool)
+    n_reg = int(regions.max()) + 1 if (regions >= 0).any() else 0
+    lab, v = regions[blank].astype(np.int64), z[blank]
+    if len(v) < 1000:
+        raise ValueError(f"only {len(v)} blank pixels: too few to measure the noise")
+    order = np.lexsort((v, lab))
+    lab_s, v_s = lab[order], v[order]
+    start = np.searchsorted(lab_s, np.arange(n_reg))
+    stop = np.searchsorted(lab_s, np.arange(n_reg), side="right")
+    n_blank = stop - start
+    fallback = _lower_half_sigma(np.sort(v))
+    factors = np.full(n_reg, fallback)
+    measured = n_blank >= min_pixels
+    for r in np.nonzero(measured)[0]:
+        factors[r] = _lower_half_sigma(v_s[start[r]:stop[r]])
+    return RegionNoise(factors=factors, n_blank=n_blank, measured=measured, fallback=fallback)
+
+
+def region_rms(wht: np.ndarray, regions: np.ndarray, rn: RegionNoise) -> np.ndarray:
+    """Per-pixel rms: 1 / sqrt(wht) times the factor of its region (`fallback` outside every region); inf without data
+    (float32)."""
+    good = (wht > 0) & np.isfinite(wht)
+    regions = np.asarray(regions)
+    f = np.where(regions >= 0, rn.factors[np.clip(regions, 0, len(rn.factors) - 1)] if len(rn.factors) else rn.fallback,
+                 rn.fallback)
+    rms = 1.0 / np.sqrt(np.where(good, wht, 1.0))
+    return np.where(good, rms * f, np.inf).astype(np.float32)
+
+
 def white_noise(rng: np.random.Generator, rmss: list[np.ndarray], clip: float = 5.0) -> list[np.ndarray]:
     """White noise of each band's per-pixel rms; zero without data and where the rms exceeds clip times the band's
     median (weight-map edges, rms up to 1e5 times the median, whose draws PSF matching or smoothing would spread into
@@ -146,6 +231,12 @@ def colored_noise(rng: np.random.Generator, rmss: list[np.ndarray], kernels: lis
         lim = clip * float(np.median(r[f])) if f.any() else 0.0
         out.append(np.where(f & (r <= lim), z * np.where(f, r, 0), 0).astype(np.float32))
     return out
+
+
+def _lower_half_sigma(x_sorted: np.ndarray) -> float:
+    """Median minus the 15.87th percentile of sorted values: the sigma of a Gaussian, from its lower half only."""
+    n = len(x_sorted)
+    return float(x_sorted[int(0.5 * n)] - x_sorted[int(0.15865 * n)])
 
 
 def _negative_half_sigma(x: np.ndarray) -> float:

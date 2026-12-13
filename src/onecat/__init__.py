@@ -47,9 +47,12 @@ from onecat.matched import (
 )
 from onecat.noise import (
                            NoiseFactors,
+                           RegionNoise,
                            correlation_factor,
                            noise_factors,
                            pixel_autocorrelation,
+                           region_noise_factors,
+                           region_rms,
                            rescaled_rms,
                            white_noise,
 )
