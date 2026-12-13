@@ -45,6 +45,19 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("config", help="TOML file (examples/detection_strategies/configs)")
     st.add_argument("step", choices=("prepare", "inject", "summarize", "all"), nargs="?", default="all")
     st.add_argument("--sed", help="inject: one SED class (default: every class of the config)")
+    nc = sub.add_parser("noise-check", parents=[common],
+                        help="noise width and background offset per exposure region for four noise models, per band "
+                             "and in the detection image (onecat.noisecheck)")
+    nc.add_argument("config", help="TOML file (examples/noise_check/configs)")
+    rm = sub.add_parser("region-map", parents=[common],
+                        help="mophongo PSF region map (GeoJSON) of a mosaic from its exposures' WCS (needs mophongo)")
+    rm.add_argument("wcs_csv", help="grizli <root>_wcs.csv next to <root>_drc_sci.fits")
+    rm.add_argument("out", help="GeoJSON to write")
+    rm.add_argument("--area-min", type=float, default=100.0,
+                    help="regions below this (arcsec^2) merge into a neighbor (default 100 = 62,500 px at 40 mas)")
+    rm.add_argument("--section", nargs=5, metavar=("MOSAIC", "X0", "Y0", "W", "H"),
+                    help="only the exposures that touch this section of the mosaic")
+    rm.add_argument("--name", default="band", help="label stored in the map")
     args = p.parse_args(argv)
     from onecat.logs import setup_logging
 
@@ -65,6 +78,18 @@ def main(argv: list[str] | None = None) -> int:
         cfg = StrategyConfig.load(args.config)
         setup_logging(args.log or Path(cfg.out) / "onecat.log", args.verbose, args.quiet)
         run(cfg, args.step, args.sed)
+    if args.cmd == "noise-check":
+        from onecat import noisecheck
+
+        cfg = noisecheck.NoiseCheckConfig.load(args.config)
+        setup_logging(args.log or Path(cfg.out) / "onecat.log", args.verbose, args.quiet)
+        noisecheck.run(cfg)
+    if args.cmd == "region-map":
+        setup_logging(args.log or Path(args.out).with_suffix(".log"), args.verbose, args.quiet)
+        from onecat.background import build_region_map
+
+        sec = None if args.section is None else (args.section[0], *(int(v) for v in args.section[1:]))
+        build_region_map(args.wcs_csv, args.out, args.area_min, sec, args.name)
     return 0
 
 

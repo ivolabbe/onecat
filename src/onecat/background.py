@@ -257,3 +257,50 @@ def rasterize_regions(geojson: str | Path | dict, wcs: WCS, x0: int, y0: int, nx
     log.debug("rasterized %d regions onto %d x %d px at (%d, %d); %.1f%% covered", len(frames), nx, ny, x0, y0,
               100 * float((reg >= 0).mean()))
     return RegionRaster(reg, frames)
+
+
+def build_region_map(wcs_csv: str | Path, out: str | Path, area_min: float = 100.0,
+                     section: tuple[str | Path, int, int, int, int] | None = None, name: str = "band") -> Path:
+    """mophongo PSF region map of a mosaic from the WCS of its exposures (grizli *_wcs.csv): one region per distinct set
+    of overlapping exposures, written as GeoJSON (rasterize_regions reads it onto a section).
+
+    Needs mophongo (mophongo.psf_map, with the iterative sliver merge of 2026-12-13: before it, one pass left most
+    slivers small and dropped GeometryCollection parts, about 10% of the area). mophongo runs in its own environment:
+    put onecat on its path (PYTHONPATH=<onecat>/src) and run `onecat region-map` there.
+
+    Args:
+        wcs_csv: the exposures' WCS table, next to <root>_drc_sci.fits.
+        out: GeoJSON to write.
+        area_min: regions smaller than this (arcsec^2) merge into their neighbor with the longest shared edge
+            (mophongo's default 100 arcsec^2 = 62,500 px at 40 mas).
+        section: (mosaic FITS, x0, y0, width, height): only the exposures that touch this section (5 arcsec margin).
+        name: label stored in the map.
+    """
+    try:
+        from mophongo.psf import DrizzlePSF
+        from mophongo.psf_map import PSFRegionMap
+    except ImportError as e:
+        raise ImportError("build_region_map needs mophongo (mophongo.psf_map); run it in mophongo's environment with "
+                          "onecat on PYTHONPATH") from e
+    wcs_csv = Path(wcs_csv)
+    _, _, footprints, _ = DrizzlePSF.read_wcs_csv(str(wcs_csv).replace("_wcs.csv", "_drc_sci.fits"),
+                                                  csv_file=str(wcs_csv))
+    n_all = len(footprints)
+    if section is not None:
+        from astropy.io import fits
+        from shapely.geometry import Polygon
+
+        mosaic, x0, y0, w, h = section
+        mos = WCS(fits.getheader(mosaic))
+        box = Polygon(np.column_stack(mos.all_pix2world([x0, x0 + w, x0 + w, x0], [y0, y0, y0 + h, y0 + h], 0)))
+        box = box.buffer(5 / 3600)
+        footprints = {k: f for k, f in footprints.items() if f.intersects(box)}
+    log.info("%s: %d of %d exposures%s", wcs_csv.name, len(footprints), n_all,
+             "" if section is None else f" touch the section {section[1:]}")
+    rmap = PSFRegionMap.from_footprints(footprints, area_factor=area_min, name=name)
+    n_frames = np.array([len(f) for f in rmap.regions["frame_list"]])
+    log.info("%d regions (below %.0f arcsec^2 merged into a neighbor); exposures per region: min %d, median %d, max %d",
+             len(n_frames), area_min, n_frames.min(), np.median(n_frames), n_frames.max())
+    out = Path(out)
+    rmap.to_file(str(out))
+    return out

@@ -41,8 +41,10 @@ src/onecat/
                      data/population_mix.json
   totals.py          total-magnitude image for ABC-Kron
   io.py              write_detection / read_detection (F13)
+  noisecheck.py      noise width and background offset per exposure region for four noise models, per band and
+                     in G (onecat noise-check <config.toml>; examples/noise_check)
   adapters/aperpy.py aperpy drop-in (A1)
-  cli.py             `onecat aperpy`
+  cli.py             `onecat aperpy`, `strategy`, `noise-check`, `region-map`
 scripts/             make_shape_templates.py (band values of the shapes), make_population_mix.py (population mix
                      from EAZY fits of DJA catalogs)
 validation/          uds_section.py (V9, on OzStar)
@@ -169,9 +171,10 @@ t = oc.threshold_for_purity(table, max_false=0.1)
   The region maps are mophongo PSF region maps (GeoJSON, one feature per exposure set, slivers below 100 arcsec^2
   merged), rasterized onto the section by `background.rasterize_regions`: `cut_section(..., regions=...)`, the
   strategy config's `data.regions` pattern, or `Bands(regions=...)`. Bands without a map take the weight-region
-  factors times kappa, with a warning. Evidence: `studies/background/` (noise_models_maps.py,
-  pipeline_noise_check.py); on a 4k UDS section 86 false detections above 4 sigma against 256 for the weight
-  regions.
+  factors times kappa, with a warning. Evidence: `onecat noise-check` (`noisecheck.py`; before 2026-12-13 the study
+  scripts noise_models_maps.py and pipeline_noise_check.py, in git history); on a 4k UDS section 86 false
+  detections above 4 sigma against 256 for the weight regions. `region_noise_factors` also logs the background
+  offset of every region (diagnostic, not subtracted) and warns above 0.1 sigma.
 
 ## Logging
 
