@@ -18,8 +18,8 @@ B=/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/maxmatched_test
 V=$B/v23
 SIZE=${SIZE:-small}
 case $SIZE in
-  small) REGIONS="13000,13000,2000,2000"; MEM=${MEM:-32G}; HOURS=6;;
-  large) REGIONS="9904,9904,8192,8192"; MEM=${MEM:-128G}; HOURS=12;;
+  small) REGIONS="13000,13000,2000,2000"; MEM=${MEM:-16G}; HOURS=6;;   # peak 6.8 GiB on 2048 px (v22 quick)
+  large) REGIONS="9904,9904,8192,8192"; MEM=${MEM:-128G}; HOURS=12;;    # peak 66-77 GiB on 8192 px (v20-v22)
   *) echo "SIZE must be small or large" >&2; exit 1;;
 esac
 SEC=$B/sections/${REGIONS//,/_}; mkdir -p $SEC
