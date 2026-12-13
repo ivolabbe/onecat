@@ -426,10 +426,14 @@ def _corrected_noise(bands: Bands, bank: Sequence[Template], kernels: Sequence[n
                                           region_factors=rn.factors)
             m = rn.factors[rn.measured]
             med = float(np.median(m)) if len(m) else rn.fallback
+            off = rn.offsets[rn.measured]
+            n_present = len(np.unique(reg[reg >= 0]))       # map ids are global: most are outside a section
             log.info("%s: noise factors of %d of %d exposure regions at the kernel scale: median %.3f, scatter %.1f%% "
-                     "(weight regions x kappa: %s)", name, len(m), len(rn.factors), med,
+                     "(weight regions x kappa: %s); background offset %+.3f sigma, per region scatter %.3f, "
+                     "max |offset| %.3f", name, len(m), n_present, med,
                      100 * float(np.std(m / np.median(m))) if len(m) else 0.0,
-                     np.round(factors[i].factors * kappa[i], 3).tolist())
+                     np.round(factors[i].factors * kappa[i], 3).tolist(), rn.offset_all,
+                     float(np.std(off)) if len(off) else 0.0, float(np.abs(off).max()) if len(off) else 0.0)
             check_range(log, f"{name}: median region factor / (weight-region factor x kappa)",
                         med / float(np.median(factors[i].factors * kappa[i])), 0.8, 1.25,
                         why="both measure the noise at the kernel scale; UDS differs by 2-5%")

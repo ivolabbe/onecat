@@ -20,6 +20,8 @@ from onecat.logs import check
 
 log = logging.getLogger(__name__)
 
+OFFSET_LIMIT = 0.1   # background offset (detection sigma) above which region_noise_factors warns
+
 
 @dataclass(frozen=True)
 class NoiseFactors:
@@ -93,12 +95,17 @@ class RegionNoise:
         n_blank: (R,) blank pixels measured per region.
         measured: (R,) True where the region had enough blank pixels for its own factor.
         fallback: The factor measured over all blank pixels together.
+        offsets: (R,) background offset of each region: median of z on blank sky over the region's factor, in units
+            of the region's noise at the kernel scale (NaN where not measured). Diagnostic only, nothing subtracts it.
+        offset_all: The same over all blank pixels together.
     """
 
     factors: np.ndarray
     n_blank: np.ndarray
     measured: np.ndarray
     fallback: float
+    offsets: np.ndarray | None = None
+    offset_all: float = float("nan")
 
 
 def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, mask: np.ndarray | None = None,
@@ -124,7 +131,7 @@ def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, 
             there).
 
     Returns:
-        RegionNoise with one factor per region.
+        RegionNoise with one factor and one background offset per region.
     """
     from scipy import ndimage
     from scipy.signal import fftconvolve
@@ -149,16 +156,26 @@ def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, 
     start = np.searchsorted(lab_s, np.arange(n_reg))
     stop = np.searchsorted(lab_s, np.arange(n_reg), side="right")
     n_blank = stop - start
-    fallback = _lower_half_sigma(np.sort(v))
+    v_all = np.sort(v)
+    fallback = _lower_half_sigma(v_all)
+    offset_all = float(v_all[len(v_all) // 2]) / fallback
     factors = np.full(n_reg, fallback)
+    offsets = np.full(n_reg, np.nan)
     measured = n_blank >= min_pixels
     for r in np.nonzero(measured)[0]:
-        factors[r] = _lower_half_sigma(v_s[start[r]:stop[r]])
-    log.debug("region noise factors: %d of %d regions measured, %d blank pixels, factor of all blank pixels %.4f",
-              int(measured.sum()), n_reg, len(v), fallback)
+        s = v_s[start[r]:stop[r]]
+        factors[r] = _lower_half_sigma(s)
+        offsets[r] = float(s[len(s) // 2]) / factors[r]
+    log.debug("region noise factors: %d of %d regions measured, %d blank pixels, factor of all blank pixels %.4f, "
+              "offset of all blank pixels %+.4f sigma", int(measured.sum()), n_reg, len(v), fallback, offset_all)
     for r in range(n_reg):
-        log.debug("  region %d: %d blank pixels, factor %.4f%s", r, int(n_blank[r]), factors[r],
-                  "" if measured[r] else " (too few pixels: factor of all blank pixels)")
+        log.debug("  region %d: %d blank pixels, factor %.4f, offset %+.4f sigma%s", r, int(n_blank[r]), factors[r],
+                  offsets[r], "" if measured[r] else " (too few pixels: factor of all blank pixels)")
+    bad = np.nonzero(measured & (np.abs(offsets) > OFFSET_LIMIT))[0]
+    check(log, abs(offset_all) <= OFFSET_LIMIT and not len(bad),
+          "background offset outside +-%.2f sigma (all blank pixels %+.3f; regions %s): an offset of 0.1 sigma "
+          "changes the false-detection rate at 5 sigma by a factor 1.7; check the background subtraction",
+          OFFSET_LIMIT, offset_all, {int(r): round(float(offsets[r]), 3) for r in bad})
     check(log, n_blank[~measured].sum() <= 0.1 * len(v),
           "%.1f%% of the blank pixels lie in regions with fewer than %d blank pixels, which take the factor of all "
           "blank pixels (expected below 10%%: regions are at least 100 arcsec^2)", 100 * n_blank[~measured].sum() / len(v),
@@ -169,7 +186,8 @@ def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, 
               "region noise factors range %.3f-%.3f times their median (expected within a factor of 1.5: steps "
               "between exposure sets are below 40%% on UDS); regions %s", rel.min(), rel.max(),
               np.nonzero(measured)[0][(rel <= 1 / 1.5) | (rel >= 1.5)].tolist())
-    return RegionNoise(factors=factors, n_blank=n_blank, measured=measured, fallback=fallback)
+    return RegionNoise(factors=factors, n_blank=n_blank, measured=measured, fallback=fallback, offsets=offsets,
+                       offset_all=offset_all)
 
 
 def region_rms(wht: np.ndarray, regions: np.ndarray, rn: RegionNoise) -> np.ndarray:
