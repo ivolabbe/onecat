@@ -113,16 +113,25 @@ also `det_contrast` (peak of G minus the 16th percentile of G in a 10-20 px annu
 ## Default templates
 
 One emission line per band (in every band that contains it, flux density ∝ 1/bandwidth), flat f_ν, a quiescent galaxy
-at z = 3, a typical star-forming galaxy at z = 7 and a little red dot at z = 6 (band values in
+at z = 3, a typical star-forming galaxy at the redshift where F090W, F115W, F150W, F200W or F277W has dropped out
+(Lyman α at the band's red half-power edge: z = 7.2, 9.5, 12.7, 17.3, 24.7; a dropout template needs its dropout band
+among the bands) and a little red dot at z = 6 (band values in
 `src/onecat/data/shape_templates.json`, made by `scripts/make_shape_templates.py` from EAZY templates, the odyssey
 average LRD SED and the EAZY filter curves). Line templates only for non-HST bands (a line in a broad HST band adds a few percent to its flux;
 HST bands still count in the SEDs). Templates whose main band covers less than 10% of the footprint are dropped
-(`covered_bank`, `DetectConfig.min_coverage`); on MINERVA-UDS this gives 17 lines + 4 SEDs.
+(`covered_bank`, `DetectConfig.min_coverage`); on the 19 bands of the MINERVA-UDS detection section this gives 15 lines + 8 SEDs.
 
 ![The default bank for the 19 bands of the UDS detection section](docs/img/default_bank.png)
 
 The figure (`scripts/plot_default_bank.py <out.png> [--bands ...]`) shows the bank for the 19 bands of the UDS
-detection section: the four continuum templates as flux density per band, and every template as a row of band weights.
+detection section: the continuum templates as flux density per band, and every template as a row of band weights.
+
+Prior weights for the weighted and Bayesian combinations, measured on the MINERVA UDS and EGS release catalogs
+(`scripts/make_bank_prior.py`; method and table in `docs/method.md`, "The template prior"):
+
+```python
+bank = oc.with_priors(oc.default_bank(bands.names))          # flat 64%, F115W dropout 16%, ..., one line 0.03-0.6%
+```
 
 ## Population mix
 

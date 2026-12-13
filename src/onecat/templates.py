@@ -6,10 +6,12 @@ The default bank, for any set of bands:
                    duplicates dropped)
     flat           flat f_nu in every band
     quiescent_z3   a quiescent galaxy at z = 3
-    sf_z7          a typical star-forming galaxy at z = 7
+    dropout_<band> a typical star-forming galaxy at the redshift where <band> has dropped out (Lyman alpha at the band's
+                   red half-power edge): F090W, F115W, F150W, F200W and F277W dropouts, z = 7.3, 9.6, 12.7, 17.3
+                   and 24.7
     lrd_z6         a little red dot at z = 6
-The three shapes are band averages of real SEDs through the EAZY filter curves (data/shape_templates.json, made by
-scripts/make_shape_templates.py, with their sources).
+The shapes are band averages of real SEDs through the EAZY filter curves (data/shape_templates.json, made by
+scripts/make_shape_templates.py, with their sources and redshifts).
 """
 from __future__ import annotations
 
@@ -46,6 +48,26 @@ class Template:
         if not (np.isfinite(self.prior) and self.prior > 0):
             raise ValueError(f"template {self.name}: prior must be positive")
         object.__setattr__(self, "weights", w)
+
+
+def with_priors(bank: Sequence[Template], priors: Mapping[str, float] | None = None,
+                line_default: float | None = None) -> list[Template]:
+    """The bank with prior weights by template name, for the weighted and Bayesian combinations.
+
+    Default: the measured prior of data/bank_prior.json (scripts/make_bank_prior.py): the share of release-catalog
+    sources at a template S/N of 7 to 10 (MINERVA UDS and EGS) that each template describes best, corrected for
+    noise. A line template without an estimate gets line_default (default: the median measured line weight); any
+    other template without one keeps its prior.
+    """
+    if priors is None:
+        data = json.loads(files("onecat").joinpath("data/bank_prior.json").read_text())
+        priors = data["prior"]
+        line_default = data["line_default"] if line_default is None else line_default
+    out = []
+    for t in bank:
+        p = priors.get(t.name, line_default if t.name.startswith("line_") and line_default else t.prior)
+        out.append(Template(t.name, t.weights, max(float(p), 1e-6)))
+    return out
 
 
 def log_priors(bank: Sequence[Template]) -> np.ndarray:
@@ -91,14 +113,23 @@ def continuum_templates(bands: Sequence[str]) -> list[Template]:
 
 
 def shape_templates(bands: Sequence[str], shapes: Mapping[str, Mapping[str, float]] = SHAPE_TEMPLATES) -> list[Template]:
-    """SED-shape templates from band values; a shape without a value for one of the bands is skipped with a warning."""
+    """SED-shape templates from band values; a shape without a value for one of the bands is skipped with a warning,
+    and so is a shape with no flux in any of the bands (a dropout template whose break lies redward of them all) and
+    a dropout template whose dropout band is not among the bands (without it the template is a plain red continuum)."""
     out = []
     for name, shape in shapes.items():
         lacking = [b for b in bands if b.lower() not in shape]
         if lacking:
             warnings.warn(f"template {name} skipped: no value for {lacking}", stacklevel=2)
             continue
-        out.append(Template(name, np.array([shape[b.lower()] for b in bands])))
+        w = np.array([shape[b.lower()] for b in bands])
+        if w.max() < 0.05 * max(shape.values()):                 # only the leak of a dropped band is left
+            log.info("template %s skipped: no flux in these bands", name)
+            continue
+        if name.startswith("dropout_") and name[8:] not in {b.lower() for b in bands}:
+            log.info("template %s skipped: its dropout band is not among the bands, so the break cannot show", name)
+            continue
+        out.append(Template(name, w))
     return out
 
 
@@ -126,5 +157,5 @@ def covered_bank(bank: Sequence[Template], coverage: Sequence[float], min_covera
 
 def default_bank(bands: Sequence[str], edges: Mapping[str, tuple[float, float]] = BAND_EDGES,
                  shapes: Mapping[str, Mapping[str, float]] = SHAPE_TEMPLATES) -> list[Template]:
-    """The line templates, 'flat', then the SED shapes (quiescent_z3, sf_z7, lrd_z6)."""
+    """The line templates, 'flat', then the SED shapes (quiescent_z3, the five dropout templates, lrd_z6)."""
     return line_templates(bands, edges) + continuum_templates(bands) + shape_templates(bands, shapes)

@@ -6,9 +6,13 @@ Run with an environment that has eazy-py and odyssey (e.g. ~/venvs/odyssey):
 For each shape: f_nu averaged over each band's transmission (EAZY FILTER.RES.latest; AB convention
 <f_nu> = int f_nu T dlam / lam / int T dlam / lam), IGM of Inoue+14 (eazy.igm), normalized to F444W.
     quiescent_z3  EAZY corr_sfhz_13_bin3_av0.01 (oldest population) at z = 3.0
-    sf_z7         EAZY corr_sfhz_13 bin0 (youngest SFH), the attenuation whose UV slope beta (1500-2500 A) is closest
-                  to -2.1 (typical of z ~ 7 galaxies), with H-beta + [O III] raised to a rest equivalent width of 800 A
-                  (user, 2026-12-10; added as H-beta : [O III] 4959 : 5007 = 1 : 2 : 6), at z = 7.0
+    dropout_<band>  a star-forming galaxy at the redshift where <band> has dropped out: Lyman alpha (1215.67 A) at
+                  the band's red half-power edge (EAZY filter curve), for F090W, F115W, F150W, F200W and F277W
+                  (z = 7.3, 9.6, 12.7, 17.3, 24.7; user, 2026-12-13, replacing the single sf_z7 template). SED: EAZY
+                  corr_sfhz_13 bin0 (youngest SFH), the attenuation whose UV slope beta (1500-2500 A) is closest to
+                  -2.1 at the F090W-dropout redshift, with H-beta + [O III] raised to a rest equivalent width of 800 A
+                  (user, 2026-12-10; added as H-beta : [O III] 4959 : 5007 = 1 : 2 : 6); the lines fall inside the
+                  NIRCam bands only for the F090W dropout
     lrd_z6        the average LRD SED of odyssey (odyssey.agn.lrd.average_lrd: fit to a photometric composite of
                   spectroscopic LRDs at 4.5 < z < 9) at z = 6.0
 """
@@ -47,6 +51,15 @@ def beta(wave_rest: np.ndarray, fnu: np.ndarray) -> float:
 
 
 HB_OIII = ((4862.7, 1.0), (4960.3, 2.0), (5008.2, 6.0))   # rest vacuum wavelength (A), relative flux
+DROPOUT_BANDS = ("f090w", "f115w", "f150w", "f200w", "f277w")
+LYA = 1215.67                                             # A
+
+
+def dropout_redshift(band: str, filters: FilterFile) -> float:
+    """Redshift at which Lyman alpha sits at the band's red half-power edge: the band has dropped out."""
+    f = filters[FILTER_INDEX[band]]
+    half = f.wave[f.throughput >= 0.5 * f.throughput.max()]
+    return round(float(half.max() / LYA - 1.0), 2)
 
 
 def hb_oiii_ew(wave: np.ndarray, flam: np.ndarray) -> tuple[float, np.ndarray]:
@@ -96,15 +109,20 @@ def main(eazy_dir: str) -> None:
     out = {}
     q, _, _ = eazy_shape(sfhz / "corr_sfhz_13_bin3_av0.01.fits", 3.0, filters, igm)
     out["quiescent_z3"] = {"bands": q, "z": 3.0, "source": "EAZY corr_sfhz_13_bin3_av0.01.fits (oldest population)"}
+    zdrop = {b: dropout_redshift(b, filters) for b in DROPOUT_BANDS}
     cands = {}
     for av in ("0.01", "0.25", "0.50"):
-        vals, b, info = eazy_shape(sfhz / f"corr_sfhz_13_bin0_av{av}.fits", 7.0, filters, igm, ew_hb_oiii=800.0)
-        cands[av] = (abs(b + 2.1), b, vals, info)
-        print(f"sf_z7 candidate bin0 av{av}: beta {b:.2f}")
-    av = min(cands, key=lambda a: cands[a][0])
-    out["sf_z7"] = {"bands": cands[av][2], "z": 7.0, "beta_uv": round(cands[av][1], 2), **cands[av][3],
-                    "source": f"EAZY corr_sfhz_13_bin0_av{av}.fits (youngest SFH; UV slope closest to -2.1), "
-                              "H-beta + [O III] raised to rest EW 800 A (user, 2026-12-10)"}
+        _, b, _ = eazy_shape(sfhz / f"corr_sfhz_13_bin0_av{av}.fits", zdrop["f090w"], filters, igm, ew_hb_oiii=800.0)
+        cands[av] = abs(b + 2.1)
+        print(f"dropout candidate bin0 av{av}: beta {b:.2f} at z = {zdrop['f090w']}")
+    av = min(cands, key=cands.get)
+    for band, z in zdrop.items():
+        vals, b, info = eazy_shape(sfhz / f"corr_sfhz_13_bin0_av{av}.fits", z, filters, igm, ew_hb_oiii=800.0)
+        out[f"dropout_{band}"] = {"bands": vals, "z": z, "dropout_band": band, "beta_uv": round(b, 2), **info,
+                                  "source": f"EAZY corr_sfhz_13_bin0_av{av}.fits (youngest SFH; UV slope closest to "
+                                            "-2.1 at the F090W-dropout redshift), H-beta + [O III] raised to rest EW "
+                                            "800 A (user, 2026-12-10), at the redshift where Lyman alpha is at the "
+                                            f"red half-power edge of {band.upper()} (user, 2026-12-13)"}
     from odyssey.agn.lrd import average_lrd
 
     sed = average_lrd()

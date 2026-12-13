@@ -6,7 +6,7 @@ Runs on OzStar next to the v11 run (its section cache, PSFs and data-preparation
 Same section, PSF-matched bands (v11's kernels) and white-noise recipe (seed 42: the same draws as v11), so the
 equal-purity thresholds compare directly. Three onecat detection images:
     v11_bank     v11's templates (lines, flat, z7, aperpy's quiescent_z3 and lrd_qso1): checks the implementation
-    default      onecat's default bank (lines, flat, quiescent_z3, sf_z7, lrd_z6): the effect of the new templates
+    default      onecat's default bank (lines, flat, quiescent_z3, the dropout templates, lrd_z6): the effect of the new templates
     z7           the z7 stack alone (v11's NIRCam opt stack)
 Completeness of v11's four SEDs (r_e = 0.07" exponentials, 0.15 mag steps) at 220 empty positions (onecat's own draw);
 the negated-data purity of the default image.

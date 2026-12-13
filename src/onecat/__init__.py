@@ -70,6 +70,7 @@ from onecat.templates import (
                            line_templates,
                            log_priors,
                            shape_templates,
+                           with_priors,
 )
 from onecat.totals import nircam_1_5um_weights, total_image, write_total_image
 
@@ -159,6 +160,7 @@ __all__ = [
                            "train_test_split",
                            "uniform_positions",
                            "white_noise",
+                           "with_priors",
                            "write_detection",
                            "write_total_image",
 ]

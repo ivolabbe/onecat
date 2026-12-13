@@ -19,13 +19,24 @@ import numpy as np
 from matplotlib.colors import LinearSegmentedColormap
 
 import onecat as oc
+from onecat.templates import _SHAPES
 
 log = logging.getLogger("plot_default_bank")
 UDS_BANDS = ("f435w,f606w,f814w,f090w,f115w,f140m,f150w,f162m,f182m,f200w,f210m,f250m,f277w,f300m,f356w,f360m,f410m,"
              "f444w,f460m")
 INK, MUTE, GRID, AXIS = "#191919", "#666666", "#e7e7e7", "#c2c2c2"
-SERIES = {"flat": ("#257de0", "flat f$_\\nu$"), "quiescent_z3": ("#f47230", "quiescent, z = 3"),
-          "sf_z7": ("#00b894", "star-forming, z = 7"), "lrd_z6": ("#f2a600", "little red dot, z = 6")}
+DROPOUT_RAMP = ("#7fdcc8", "#33c7a7", "#00a888", "#00866d", "#005e4c")   # one hue, light to dark with redshift
+
+
+def series(names: list[str]) -> dict[str, tuple[str, str]]:
+    """Color and label of every continuum template: flat, quiescent and little red dot in their own hues, the dropout
+    templates in one hue from light to dark with their redshift (label: band and equivalent redshift)."""
+    out = {"flat": ("#257de0", "flat f$_\\nu$"), "quiescent_z3": ("#f47230", "quiescent, z = 3")}
+    drops = [n for n in names if n.startswith("dropout_")]
+    for n, c in zip(drops, DROPOUT_RAMP[-len(drops):] if drops else (), strict=False):
+        out[n] = (c, f"{n[8:].upper()} dropout, z = {_SHAPES[n]['z']:.1f}")
+    out["lrd_z6"] = ("#f2a600", "little red dot, z = 6")
+    return {k: v for k, v in out.items() if k in names}
 FLOOR = 0.01                                                    # lower edge of the top panel
 
 
@@ -43,6 +54,7 @@ def main() -> None:
     names = [t.name for t in bank]
     cols = [bands[i].upper() for i in order]
     x = np.arange(len(cols))
+    SERIES = series(names)
 
     fig, (ax, am) = plt.subplots(2, 1, figsize=(10.5, 9.6), height_ratios=(1, 1.75), sharex=True,
                                  gridspec_kw={"hspace": 0.1})
@@ -53,14 +65,15 @@ def main() -> None:
         ok = v >= FLOOR
         ax.plot(x[ok], v[ok], "-", color=color, lw=2, zorder=3)
         ax.plot(x[ok], v[ok], "o", color=color, ms=7, mec="white", mew=1.5, zorder=4, label=label)
-        ax.plot(x[~ok] + 0.2 * (k - 1.5), np.full((~ok).sum(), FLOOR * 1.12), "v", color=color, ms=6, mec="white",
-                mew=1, zorder=4)                                   # side by side where several are below the floor
+        ax.plot(x[~ok] + 0.1 * (k - 0.5 * (len(SERIES) - 1)), np.full((~ok).sum(), FLOOR * 1.12), "v", color=color,
+                ms=5, mec="white", mew=0.8, zorder=4)              # side by side where several are below the floor
     ax.set_yscale("log")
     ax.set_ylim(FLOOR, 1.6)
     ax.set_yticks([0.01, 0.03, 0.1, 0.3, 1.0], ["0.01", "0.03", "0.1", "0.3", "1"])
     ax.set_ylabel("flux density per band\n(relative to the largest)", color=MUTE)
     ax.set_title("Continuum templates (triangles: below 1%)", loc="left", color=INK, fontsize=11)
-    ax.legend(frameon=False, loc="lower right", ncols=2, fontsize=9, labelcolor=INK)
+    ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(1.005, 1.02), fontsize=8.5, labelcolor=INK,
+              handletextpad=0.3, borderaxespad=0.0)
     ax.grid(axis="y", color=GRID, lw=0.8)
     ax.set_axisbelow(True)
 

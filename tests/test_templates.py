@@ -37,7 +37,8 @@ def test_shape_template_without_a_band_value_is_skipped_with_a_warning():
 
 def test_default_bank_order_and_unknown_band():
     names = [t.name for t in default_bank(BANDS)]
-    assert names[-4:] == ["flat", "quiescent_z3", "sf_z7", "lrd_z6"]
+    assert names[-8:] == ["flat", "quiescent_z3", "dropout_f090w", "dropout_f115w", "dropout_f150w", "dropout_f200w",
+                          "dropout_f277w", "lrd_z6"]
     with pytest.raises(KeyError, match="no bandpass"):
         default_bank(("f444w", "f999x"))
 
@@ -63,3 +64,17 @@ def test_no_line_templates_for_hst_bands_but_their_flux_counts():
     t = {x.name: x.weights for x in line_templates(names)}
     assert "line_f606w" not in t and "line_f814w" not in t
     assert t["line_f090w"][1] > 0                               # the F090W line also falls in F814W
+
+
+def test_dropout_templates_need_their_band_and_measured_priors_apply():
+    """A dropout template is in the bank only with its dropout band; with_priors sets the measured weights by name."""
+    from onecat.templates import SHAPE_SOURCES, log_priors, with_priors
+
+    names = [t.name for t in default_bank(("f115w", "f150w", "f200w", "f277w", "f356w", "f444w"))]
+    assert "dropout_f090w" not in names and {"dropout_f115w", "dropout_f150w", "dropout_f200w", "dropout_f277w"} <= set(names)
+    assert "z = 7.25" in SHAPE_SOURCES["dropout_f090w"] and "z = 24.72" in SHAPE_SOURCES["dropout_f277w"]
+    bank = with_priors(default_bank(BANDS))
+    pri = {t.name: t.prior for t in bank}
+    assert pri["flat"] > 0.5 > pri["dropout_f115w"] > pri["lrd_z6"] > 0
+    assert np.isclose(np.exp(log_priors(bank)).sum(), 1.0)
+    assert with_priors(default_bank(BANDS), {"flat": 3.0})[[t.name for t in bank].index("flat")].prior == 3.0

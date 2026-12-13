@@ -119,7 +119,7 @@ One term per template and one statistic per pixel:
     weighted   term_k = ln w_k + S_k |S_k| / 2      statistic = max_k term_k
     bayes      term_k = ln w_k + ln BF_k            statistic = ln Σ_k exp(term_k)
 
-w_k are the prior weights of the templates (`Template.prior`, normalized to sum 1). The union is the maximum over the
+w_k are the prior weights of the templates (`Template.prior`, normalized to sum 1; "The template prior" below). The union is the maximum over the
 bank, the same set of detections as the stack filter's S_max. In the weighted union, template k alone reaches a
 threshold T on the statistic at
 
@@ -136,6 +136,56 @@ template):
 σ_F,k = √V_k / B_k is the flux error of template k at the pixel (1 / √B_k for independent bands; V_k below). F0_k is `flux_snr` (default 1) times the median of
 σ_F,k over the image: the prior expects every template at the same S/N at the median depth, whatever the normalization
 of its weights. A fixed F0 in physical units would depend on that normalization (Lang & Hogg Fig. 4).
+
+### The template prior
+
+The union needs no weights. The weighted union and the Bayesian mixture need w_k, the prior weight of each
+template. `with_priors(bank)` sets the measured prior of `data/bank_prior.json`
+(`scripts/make_bank_prior.py`): w_k is the share of real sources near the detection limit that template k describes
+best, the sources it detects best.
+
+**How it is measured.** For every source of the MINERVA UDS (n3.0_m3.1_v1.2.1) and EGS (n2.0_m2.1_v1.3.1) release
+catalogs with `use_phot = 1` and data in every band of the field's medium-band area (UDS 19 bands, EGS 24), the S/N of
+each template follows from the catalog fluxes f_b and errors e_b:
+
+    S_k = Σ_b t_kb f_b / e_b² / √(Σ_b t_kb² / e_b²)
+
+The source goes to the template with the largest S_k (S_max). Noise moves faint sources to other templates, so the
+observed shares are corrected with a confusion matrix simulated with the sources' own error vectors (a flat source at
+S_max 7 to 10 stays flat in 95-97% of the cases). The adopted prior is the corrected share at S_max 7 to 10, pooled
+over the two fields (39,585 sources):
+
+| template | prior | S/N it needs where flat needs 5 | median z_phot of its sources (UDS / EGS) |
+|---|---|---|---|
+| flat f_ν | 63.7% | 5.00 | 2.1 / 2.1 |
+| F115W dropout (z = 9.5) | 16.3% | 5.27 | 2.4 / 2.5 |
+| F090W dropout (z = 7.2) | 5.45% | 5.47 | 5.3 / 5.2 |
+| quiescent, z = 3 | 4.93% | 5.49 | 4.2 / 4.1 |
+| F150W dropout (z = 12.7) | 3.90% | 5.53 | 3.4 / 3.4 |
+| F200W dropout (z = 17.3) | 1.38% | 5.72 | 4.9 / 5.2 |
+| little red dot, z = 6 | 0.23% | 6.02 | 6.1 / 6.0 |
+| F277W dropout (z = 24.7) | 0.19% | 6.05 | 6.7 / 6.8 |
+| one line (20 templates) | 3.85% in total, 0.03-0.60% each | 6.08 at the median weight (0.16%) | |
+
+The third column is the weighted union's threshold, √(25 + 2 ln(w_flat / w_k)).
+
+**What the photometric redshifts show.** They do not enter the weights; they describe what each template catches. A
+dropout template is "no flux blueward of a band, flat redward of it", and a Balmer break has that shape too: the
+sources of the F115W-dropout template have a median z_phot of 2.4, and only 15% (UDS) to 20% (EGS) have a z_phot that
+puts the Lyman break in or beyond F115W (z ≥ 7.3). For the F090W dropout that fraction is 41-43% (z ≥ 5.5), for F150W
+12-17% (z ≥ 9.9), for F200W 26-32% (z ≥ 13.4; photometric redshifts of faint sources, not vetted). At S_max 20 to 50
+the F115W-dropout sources are at z_phot 1.9-2.2 and 2-3% are Lyman breaks.
+
+**What it means.** The prior follows abundance. Templates of rare sources (little red dots, single lines, the F277W
+dropout) need about 6σ where the union asks 5σ of every template, about 0.2 mag less deep for them, in return for a
+slightly lower threshold on the common ones. Whether that trade is wanted depends on the science: a search for rare
+sources is better served by the union.
+
+**Limits.** The catalogs were detected on the chi-mean, which is less complete for single-line sources near its limit.
+The confusion matrix assumes the sources have exactly the template SEDs. Line templates of bands outside both fields
+get the median line weight.
+
+![Prior weight of each template](img/bank_prior.png)
 
 ### Significance G
 

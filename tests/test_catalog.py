@@ -8,12 +8,12 @@ from conftest import BANDS, mock_bands
 
 
 def mixed_field(seed=8, n=48, shape=(400, 400)):
-    """Sources on a grid: flat, sf_z7, lrd_z6 and a line in F335M, at S/N from faint to bright."""
+    """Sources on a grid: flat, an F090W dropout, lrd_z6 and a line in F335M, at S/N from faint to bright."""
     rng = np.random.default_rng(seed)
     bank = default_bank(BANDS)
     line = next(t.weights for t in bank if t.name == "line_f335m")
     seds = {"flat": np.ones(len(BANDS)), "line_f335m": line / line.max(),
-            "sf_z7": np.array([SHAPE_TEMPLATES["sf_z7"][b] for b in BANDS]),
+            "dropout_f090w": np.array([SHAPE_TEMPLATES["dropout_f090w"][b] for b in BANDS]),
             "lrd_z6": np.array([SHAPE_TEMPLATES["lrd_z6"][b] for b in BANDS])}
     names = list(seds)
     sources, truth = [], []
