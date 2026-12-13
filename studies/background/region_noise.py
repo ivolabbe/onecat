@@ -123,6 +123,8 @@ for ax, b in zip(axes.ravel(), bands):
     sc = ax.scatter(x, d, c=ne, s=10, cmap="viridis", zorder=2)
     ax.axhline(0, color="k", lw=0.8)
     ax.set_xscale("log"); ax.set_ylim(-40, 40)
+    ax.xaxis.set_minor_formatter(matplotlib.ticker.NullFormatter())
+    ax.xaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%g"))
     ax.set_title(b.upper(), fontsize=9)
     ax.tick_params(labelsize=8)
     fig.colorbar(sc, ax=ax, pad=0.01).set_label("exposures", fontsize=7)
