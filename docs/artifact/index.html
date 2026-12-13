@@ -11,7 +11,7 @@
 /* VOICE work: a methods note for the MINERVA team, the companion of the detection-images page
    IDEA a filter-and-template sheet: the bands on a wavelength axis, each SED a row of weights feeding one detection
    PICTURE the four-band example drawn as the mechanism: filters, five SED rows, max, Gaussianize, SEP once
-   COLOUR ice ground and ink of the detection page; blue for single stacks, green for the max-matched image, pink accent
+   COLOUR ice ground and ink of the detection page; blue for single stacks, green for the SED union image, pink accent
    TYPE Space Grotesk 500/700 for titles, equations and figures + Inter for text
    LAYOUT laptop: title and lead across, mechanism two thirds with key figures beside; phone: title, mechanism, figures */
 :root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#e3f2f7);--mute:light-dark(#3d5964,#9fbcc6);--panel:light-dark(#ffffff,#0c2a35);--rule:light-dark(#b9d3dc,#24505f);--acc:light-dark(#d1135f,#ff4f8e);--one:light-dark(#257de0,#338ced);--mm:light-dark(#00a383,#00b894);--fil:light-dark(#e9f3f7,#123644);--div-pos:light-dark(#1f63c0,#3a7fd9);--div-neg:light-dark(#c0392b,#d9503f);--div-mid:light-dark(#eeeded,#383835)}
@@ -91,7 +91,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 <div class="key"><div class="num">0.05 mag</div><div class="lab">the cost of the search: threshold 5 on G asks S/N 5.25 of each map instead of 5</div></div>
 <div class="key"><div class="num">0.46 mag</div><div class="lab">what a flat f<sub>ν</sub> stack alone loses on a line in F410M</div></div>
 <div class="key"><div class="num">0.75 mag</div><div class="lab">what it loses on a line in F444W only</div></div>
-<div class="key"><div class="num">0</div><div class="lab">what it loses on a flat f<sub>ν</sub> source; max-matched pays 0.05 on every source</div></div>
+<div class="key"><div class="num">0</div><div class="lab">what it loses on a flat f<sub>ν</sub> source; SED union pays 0.05 on every source</div></div>
 </div>
 </div>
 </div></section>
@@ -164,7 +164,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 <tbody>
 <tr><td class="row">Best possible (oracle)</td><td class="dlt" data-v="0.380">+0.38</td><td class="dlt" data-v="0.292">+0.29</td><td class="dlt" data-v="0.391">+0.39</td><td class="dlt" data-v="0.384">+0.38</td><td class="dlt" data-v="0.393">+0.39</td><td class="dlt" data-v="0.454">+0.45</td><td class="dlt" data-v="0.459">+0.46</td><td class="dlt" data-v="0.409">+0.41</td></tr>
 <tr class="sep"><td colspan="9"></td></tr>
-<tr><td class="row">Max-matched (4 SEDs + 17 lines)</td><td class="dlt" data-v="0.294">+0.29</td><td class="dlt" data-v="0.006">+0.01</td><td class="dlt" data-v="0.263">+0.26</td><td class="dlt" data-v="0.300">+0.30</td><td class="dlt" data-v="0.287">+0.29</td><td class="dlt" data-v="0.302">+0.30</td><td class="dlt" data-v="0.239">+0.24</td><td class="dlt" data-v="0.164">+0.16</td></tr>
+<tr><td class="row">SED union (4 SEDs + 17 lines)</td><td class="dlt" data-v="0.294">+0.29</td><td class="dlt" data-v="0.006">+0.01</td><td class="dlt" data-v="0.263">+0.26</td><td class="dlt" data-v="0.300">+0.30</td><td class="dlt" data-v="0.287">+0.29</td><td class="dlt" data-v="0.302">+0.30</td><td class="dlt" data-v="0.239">+0.24</td><td class="dlt" data-v="0.164">+0.16</td></tr>
 <tr><td class="row">NIRCam opt stack (flat f<sub>ν</sub> &gt; 1&nbsp;µm)</td><td class="dlt" data-v="0.336">+0.34</td><td class="dlt" data-v="-0.360">−0.36</td><td class="dlt" data-v="0.182">+0.18</td><td class="dlt" data-v="0.370">+0.37</td><td class="dlt" data-v="0.336">+0.34</td><td class="dlt" data-v="-0.566">−0.57</td><td class="dlt" data-v="-0.792">−0.79</td><td class="dlt" data-v="0.163">+0.16</td></tr>
 <tr><td class="row">Positive-only chi-mean</td><td class="dlt" data-v="0.232">+0.23</td><td class="dlt" data-v="0.155">+0.15</td><td class="dlt" data-v="0.185">+0.18</td><td class="dlt" data-v="0.202">+0.20</td><td class="dlt" data-v="0.205">+0.21</td><td class="dlt" data-v="0.072">+0.07</td><td class="dlt" data-v="0.082">+0.08</td><td class="dlt" data-v="0.188">+0.19</td></tr>
 <tr><td class="row">LW stack (release)</td><td class="dlt" data-v="-0.185">−0.18</td><td class="dlt" data-v="-0.158">−0.16</td><td class="dlt" data-v="0.011">+0.01</td><td class="dlt" data-v="-0.134">−0.13</td><td class="dlt" data-v="-0.181">−0.18</td><td class="dlt" data-v="-0.982">−0.98</td><td class="dlt" data-v="-0.418">−0.42</td><td class="dlt" data-v="-0.272">−0.27</td></tr>
@@ -174,7 +174,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 </tbody>
 <tfoot><tr><td></td><td colspan="5">science classes</td><td colspan="3">adversarial</td></tr></tfoot>
 </table></div>
-<p class="cap">Best possible (oracle): the stack weighted by the source's own SED, the best any detection image can do; in practice a separate catalog optimized for each science case, detected on the stack built for that case's SED. White-noise simulation (v15 mock): 220 sources per class injected into white noise at the section's pixel rms, PSF-matched like the data; every image detected with SEP at the threshold that gives it 10 false detections per section in the same noise; m50 from a logistic fit. The simulation reproduces the per-pixel analytic estimate within 0.1&nbsp;mag (oracle +0.38, release chi-mean −0.67). For the LRD class, the bank's average-LRD template differs from the A2744-QSO1 shape, so max-matched gains little there. The same test on the real UDS images follows once its results are understood.</p>
+<p class="cap">Best possible (oracle): the stack weighted by the source's own SED, the best any detection image can do; in practice a separate catalog optimized for each science case, detected on the stack built for that case's SED. White-noise simulation (v15 mock): 220 sources per class injected into white noise at the section's pixel rms, PSF-matched like the data; every image detected with SEP at the threshold that gives it 10 false detections per section in the same noise; m50 from a logistic fit. The simulation reproduces the per-pixel analytic estimate within 0.1&nbsp;mag (oracle +0.38, release chi-mean −0.67). For the LRD class, the bank's average-LRD template differs from the A2744-QSO1 shape, so SED union gains little there. The same test on the real UDS images follows once its results are understood.</p>
 </div></section>
 
 <section class="band"><div class="wrap">
@@ -236,7 +236,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 <li><b>Per-band noise:</b> the smoothed S/N scatter is 1.00–1.06 in every band, against 1.00–1.16 for c<sub>b</sub>&nbsp;g<sub>b</sub> and 0.96–1.80 for c<sub>b</sub> only.</li>
 <li><b>Blank-sky G:</b> closer to a unit normal than c<sub>b</sub>&nbsp;g<sub>b</sub>, and nearly equal to the empirical scaling.</li>
 <li><b>The correlation factor is needed:</b> the realistic pixel rms without it gives P(G&nbsp;&gt;&nbsp;3)&nbsp;=&nbsp;23%, because the smoothed noise is 1.4–2.1 times the white-noise value.</li>
-<li><b>Depth:</b> not tested yet with rms × corr. With c<sub>b</sub> only, max-matched is 0.06–0.23&nbsp;mag shallower than with c<sub>b</sub>&nbsp;g<sub>b</sub> at equal purity (0.03–0.21&nbsp;mag at equal negated counts).</li>
+<li><b>Depth:</b> not tested yet with rms × corr. With c<sub>b</sub> only, SED union is 0.06–0.23&nbsp;mag shallower than with c<sub>b</sub>&nbsp;g<sub>b</sub> at equal purity (0.03–0.21&nbsp;mag at equal negated counts).</li>
 </ul>
 </div>
 </div>
@@ -281,7 +281,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 </tbody></table></div>
 <div class="two">
 <div>
-<p><b>Between bands.</b> The stack filter of onecat (max-matched) takes the noise of different bands as independent. On blank sky it is not: bands that share a detector channel and were observed together correlate at the pixel scale, at every distance from sources.</p>
+<p><b>Between bands.</b> The stack filter of onecat (SED union) takes the noise of different bands as independent. On blank sky it is not: bands that share a detector channel and were observed together correlate at the pixel scale, at every distance from sources.</p>
 <div class="scroll"><table>
 <thead><tr><th>bands</th><th class="n">correlation of smoothed S/N</th></tr></thead>
 <tbody>
@@ -356,7 +356,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 <tr><td>1. fixed G</td><td>a threshold in σ, e.g. 5</td><td>nothing to calibrate</td><td>G is not a unit normal on the data (MAD spread 1.18–1.22, P(G&nbsp;&gt;&nbsp;3) 5–8 times nominal on UDS blank sky), and the excess differs between strategies</td><td><code>use_det</code> (<code>det_snr</code>&nbsp;≥&nbsp;5) only</td></tr>
 <tr><td>2. equal count in simulated noise</td><td>the threshold at which each image gives 10 detections per 8192² section in noise drawn at the pixel rms with each band's pixel correlations</td><td>one rule for every image, the sign-blind chi-mean included</td><td>band correlations, background residuals, detector patterns, artifacts: at this threshold the negated data give 97–597 detections, depending on the strategy (table)</td><td>injection grids v20–v22, as run</td></tr>
 <tr><td>3. equal count on the negated data</td><td>the threshold at which every image gives the same number of detections in the negated data</td><td>the real noise: band correlations, residuals, patterns, artifacts</td><td>needs a signed image; positive-only artifacts stay unseen, and troughs around bright sources turn into peaks; 100–600 detections per section, so a Poisson error of 4–10%</td><td>strategy comparisons, after the run (<code>equal_negated.py</code>)</td></tr>
-<tr><td>4. purity target on the negated data</td><td>p_astro at the threshold reaches 0.8: 1 − negated/data in a slice centered on the threshold, as narrow as holds 50 negated detections (from 2026-12-13). Before: at most 10% negated in the faintest factor of two, which is p_astro ≈ 0.65 at the threshold</td><td>the purity of the faintest catalog entries</td><td>depends on how many real faint sources an image finds: a deeper image reaches the target at a lower threshold with the same false rate, so it does not compare strategies</td><td>catalog threshold (<code>onecat.purity</code>)</td></tr>
+<tr><td>4. purity target on the negated data</td><td>p_astro at the threshold reaches 0.8 (from 2026-12-13). p_astro can only rise with det_snr, so the share of negated detections among all detections sorted by det_snr is fitted as a falling step function (isotonic regression); the pooling sets each step's width from the counts. Before: at most 10% negated in the faintest factor of two, which is p_astro ≈ 0.65 at the threshold</td><td>the purity of the faintest catalog entries</td><td>depends on how many real faint sources an image finds: a deeper image reaches the target at a lower threshold with the same false rate, so it does not compare strategies</td><td>catalog threshold (<code>onecat.purity</code>)</td></tr>
 <tr><td>5. a complete noise model</td><td>G from the null distribution of the statistic, drawn with pixel and band correlations</td><td>options 2 and 3 then agree</td><td>not complete yet: with the band correlations the negated count falls from 321 to 97, still above 10</td><td>exact filter with a measured R</td></tr>
 </tbody></table></div>
 <div class="two">
@@ -364,8 +364,8 @@ code{font-size:14px;overflow-wrap:anywhere}
 <div class="scroll"><table>
 <thead><tr><th>image (rms × corr, flat f<sub>ν</sub> test)</th><th class="n">detections</th><th class="n">negated</th></tr></thead>
 <tbody>
-<tr><td>max-matched, PSF-matched bands</td><td class="n">33,308</td><td class="n">333</td></tr>
-<tr><td>max-matched, native bands</td><td class="n">36,090</td><td class="n">355</td></tr>
+<tr><td>SED union, PSF-matched bands</td><td class="n">33,308</td><td class="n">333</td></tr>
+<tr><td>SED union, native bands</td><td class="n">36,090</td><td class="n">355</td></tr>
 <tr><td>exact filter, union</td><td class="n">35,993</td><td class="n">321</td></tr>
 <tr><td>exact filter, weighted union</td><td class="n">36,787</td><td class="n">597</td></tr>
 <tr><td>exact filter, Bayesian mixture</td><td class="n">35,806</td><td class="n">516</td></tr>
@@ -378,7 +378,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 <li><b>Comparing strategies:</b> option 3. Raise each image's threshold to a common count of negated detections per area, then read the completeness from the per-injection records at those thresholds. The target must lie at or below the smallest count of the compared images at their run thresholds, because detections below a run threshold are not recorded.</li>
 <li><b>Sign-blind images</b> (the release chi-mean and the chi-mean smoothed first) have no negated test: they stay at option 2 and are marked as not matched in purity. The positive-only chi-mean is signed and joins option 3.</li>
 <li><b>The catalog:</b> option 4 at p_astro = 0.8, with the completeness of every sample measured by injections at the catalog's own threshold.</li>
-<li><b>Both in one run:</b> the v22 relaunch (<code>acf_pastro080</code>) runs every image at the lower of its own p_astro 0.8 threshold and the false count of max-matched at p_astro 0.8, so equal purity and equal false count both follow from the injection records.</li>
+<li><b>Both in one run:</b> the v22 relaunch (<code>acf_pastro080</code>) runs every image at the lower of its own p_astro 0.8 threshold and the false count of SED union at p_astro 0.8, so equal purity and equal false count both follow from the injection records.</li>
 <li><b>Thresholds in σ</b> mean the same for every image only with option 5. Until then, quote a threshold as a negated count per area or as a purity.</li>
 </ul>
 </div>
@@ -397,11 +397,11 @@ code{font-size:14px;overflow-wrap:anywhere}
 <tbody>
 <tr><td>band noise</td><td>pixel rms × κ for the image's own filter (rms × corr)</td><td>the onecat library's stack filter (<code>DetectionImage</code>, catalog runs) uses the weight-map rms without κ; the exact filter with source-profile kernels takes κ of the Gaussian kernel</td></tr>
 <tr><td>pixel correlation</td><td>ρ<sub>b</sub> within ±6&nbsp;px: enough for the detection kernel and apertures up to 0.32″ (0.50″ apertures need ±12&nbsp;px)</td><td></td></tr>
-<tr><td>band correlation</td><td>R in the noise of every multi-band image: V<sub>k</sub>, K<sub>eff</sub> and the null</td><td>only the exact filter with a measured R uses it; max-matched, the NIRCam opt stack, the union of single bands and the chi-means take the bands as independent</td></tr>
-<tr><td>blank-sky mask</td><td>one mask for every noise measurement</td><td>the injection runs grow the max-matched segmentation map by 5&nbsp;px; the noise diagnostics grow a segmentation map by 10&nbsp;px</td></tr>
-<tr><td>significance G</td><td>unit normal on the image's own noise model</td><td>max-matched: Φ<sup>K<sub>eff</sub></sup> matches only the median of the maximum (MAD 1.06 on ideal noise); the exact filter's null table holds over the whole distribution</td></tr>
+<tr><td>band correlation</td><td>R in the noise of every multi-band image: V<sub>k</sub>, K<sub>eff</sub> and the null</td><td>only the exact filter with a measured R uses it; SED union, the NIRCam opt stack, the union of single bands and the chi-means take the bands as independent</td></tr>
+<tr><td>blank-sky mask</td><td>one mask for every noise measurement</td><td>the injection runs grow the SED union segmentation map by 5&nbsp;px; the noise diagnostics grow a segmentation map by 10&nbsp;px</td></tr>
+<tr><td>significance G</td><td>unit normal on the image's own noise model</td><td>SED union: Φ<sup>K<sub>eff</sub></sup> matches only the median of the maximum (MAD 1.06 on ideal noise); the exact filter's null table holds over the whole distribution</td></tr>
 <tr><td>threshold, comparison</td><td>option 3: equal negated count per area</td><td>the v20–v22 grid tables are at option 2; option 3 comes from the records after the run</td></tr>
-<tr><td>threshold, catalog</td><td>option 4: p_astro 0.8 at the threshold (<code>threshold_for_pastro</code>)</td><td>the library's <code>make_catalog</code> still takes 10% negated in the faintest factor of two</td></tr>
+<tr><td>threshold, catalog</td><td>option 4: p_astro 0.8 at the threshold (<code>threshold_for_pastro</code>, the default of <code>make_catalog</code>)</td><td></td></tr>
 <tr><td>completeness</td><td>from the per-injection records at the threshold the image is used at</td><td></td></tr>
 <tr><td>section and injections</td><td>the same section, positions, sources and noise draws for every image</td><td>the empty positions on the data follow each run's own segmentation map (214 of 220 shared between runs); compare on the shared positions</td></tr>
 </tbody></table></div>
@@ -443,7 +443,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 <tr><td>LW stack (release)</td><td>F277W + F356W + F444W</td></tr>
 <tr><td>NIRCam opt stack</td><td>flat f<sub>ν</sub> stack of the NIRCam bands above 1&nbsp;µm</td></tr>
 <tr><td>union of single bands</td><td>the maximum over single-band maps, Gaussianized</td></tr>
-<tr><td>max-matched</td><td>the maximum over 19 SED templates (4 SEDs, 15 lines), Gaussianized with K<sub>eff</sub>; PSF-matched and native bands</td></tr>
+<tr><td>SED union</td><td>the maximum over 19 SED templates (4 SEDs, 15 lines), Gaussianized with K<sub>eff</sub>; PSF-matched and native bands</td></tr>
 <tr><td>exact filter (Lang &amp; Hogg 2026)</td><td>per-band matched filters on the native bands: union, weighted union, Bayesian mixture, source-profile kernels, and union with band correlations</td></tr>
 <tr><td>oracle</td><td>the optimal stack for each injected source's own SED: an upper bound, not a strategy</td></tr>
 </tbody></table></div>
@@ -495,7 +495,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 <p><b>Open</b></p>
 <ul>
 <li>Depth tables at equal negated counts (option 3) for v22.</li>
-<li>Band correlations in max-matched and the other stacks; κ in the library's catalog run.</li>
+<li>Band correlations in SED union and the other stacks; κ in the library's catalog run.</li>
 <li>Pixel and band correlations per region of the exposure region map, from the unfiltered cross-correlation function.</li>
 <li>The detector pattern in detector coordinates: per-detector stacks of source-masked exposures, and split halves of one filter.</li>
 <li>Row offsets per exposure (the 1/f stripes), before the mosaic is built.</li>
@@ -506,13 +506,14 @@ code{font-size:14px;overflow-wrap:anywhere}
 
 <section class="band"><div class="wrap">
 <h2>Detection options in onecat</h2>
+<p><b>Names.</b> Method names follow Lang &amp; Hogg (2026): the SED union is the logical OR of the SED-matched maps, the pixel maximum over the bank (called max-matched before 2026-12-13; run keys <code>max_matched</code>, <code>lang_union</code>); SED Bayes is the Bayesian mixture; chi-squared is the chi-mean smoothed first and chi-positive its positive-only version; the single-band union has one template per band. Code and run records keep their keys.</p>
 <p>Every option is a setting of one call; the defaults reproduce the release. The per-band matched filters and their combinations follow Lang &amp; Hogg (2026, AJ 171, 231).</p>
 <div class="scroll"><table>
 <thead><tr><th>option</th><th>values (default first)</th><th>what it does</th></tr></thead>
 <tbody>
 <tr><td><code>filter</code></td><td><code>stack</code>, <code>exact</code></td><td>stack: bands PSF-matched, each template's S/N stack smoothed with one Gaussian. exact: every band correlated with its own kernel and weighted by its inverse variance, then combined per template: no PSF matching, and the maximum-likelihood flux of each template</td></tr>
 <tr><td>kernels (exact)</td><td>one Gaussian, FWHM 3.5&nbsp;px, every band; each band's PSF times a source profile</td><td>the expected source profile per band</td></tr>
-<tr><td><code>combine</code> (exact)</td><td><code>union</code>, <code>weighted</code>, <code>bayes</code></td><td>union: maximum S/N over the bank (max-matched). weighted: a threshold per template, √(2&nbsp;(T&nbsp;−&nbsp;ln&nbsp;w<sub>k</sub>)) in S/N. bayes: likelihood ratio summed over the bank with prior weights w<sub>k</sub> and an exponential flux prior</td></tr>
+<tr><td><code>combine</code> (exact)</td><td><code>union</code>, <code>weighted</code>, <code>bayes</code></td><td>union: maximum S/N over the bank (SED union). weighted: a threshold per template, √(2&nbsp;(T&nbsp;−&nbsp;ln&nbsp;w<sub>k</sub>)) in S/N. bayes: likelihood ratio summed over the bank with prior weights w<sub>k</sub> and an exponential flux prior</td></tr>
 <tr><td><code>null</code></td><td><code>keff</code>, <code>mc</code></td><td>G = Φ⁻¹(Φ(S<sub>max</sub>)<sup>K<sub>eff</sub></sup>), or Φ⁻¹ of the statistic's distribution on Gaussian noise</td></tr>
 <tr><td>band correlations</td><td>off; R measured on blank sky</td><td>the template noise V<sub>k</sub> and the null with R</td></tr>
 <tr><td>bank</td><td>lines, flat, three shapes; one template per band; patchy bands dropped</td><td><code>default_bank</code>, <code>identity_bank</code>, <code>covered_bank</code>; <code>Template.prior</code> sets w<sub>k</sub></td></tr>
@@ -537,7 +538,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 <p class="cap">Mock patch (Gaussian noise and point sources, 6 bands), equal false detections: completeness at S/N 5 by SED and the mean flux over the true flux of what is detected. Priors gain 4–9 percentage points on the SEDs they favor and lose 17 on a 5% line template; a line with no template is found only by the chi-mean.</p></div>
 </div>
 <img src="img/uds_by_template.png" alt="Brightest sources won by each template" style="width:100%;height:auto;display:block;border-radius:4px">
-<p class="cap">Brightest sources won by each template of the native max-matched image (their Fig. 10): red compact sources go to the little-red-dot template, compact blue and green ones to a line.</p>
+<p class="cap">Brightest sources won by each template of the native SED union image (their Fig. 10): red compact sources go to the little-red-dot template, compact blue and green ones to a line.</p>
 </div></section>
 
 <section class="band"><div class="wrap">

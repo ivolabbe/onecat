@@ -2,8 +2,10 @@
 catalog (detection columns and one circular aperture per band), written next to G.
 
     1. G at a low scan threshold (DetectConfig, scan_sigma).
-    2. The negated bands through the same detection: the catalog threshold is the lowest det_snr at which the negated
-       detections are at most max_false of the data detections in the faintest factor of two (onecat.purity).
+    2. The negated bands through the same detection: the catalog threshold is the det_snr above which p_astro, one
+       minus the negated over the data detections in a slice around the threshold, stays at or above 0.8
+       (CatalogConfig.rule "pastro", onecat.purity.threshold_for_pastro; rule "faint_fraction": the lowest det_snr with
+       at most max_false negated over data detections in the faintest factor of two).
     3. G with that threshold (same noise factors, sigma_k and K_eff; the flag map follows the new single-template
        threshold), SEP once with the release settings (SegmentConfig), detection columns (onecat.catalog).
     4. One circular aperture per band on the bands as given (PSF-matched for colors), errors from the rescaled rms
@@ -29,7 +31,7 @@ from onecat.config import DetectConfig, SegmentConfig
 from onecat.detimage import DetectionImage
 from onecat.io import sibling, write_detection
 from onecat.noise import NoiseFactors, rescaled_rms
-from onecat.purity import negated_snr, purity_table, threshold_for_purity
+from onecat.purity import negated_snr, purity_table, threshold_for_pastro, threshold_for_purity
 from onecat.segment import segment
 from onecat.significance import gaussianize
 from onecat.templates import Template
@@ -42,11 +44,17 @@ class CatalogConfig:
     """Threshold and photometry of the simple catalog.
 
     Attributes:
-        max_false: largest false fraction (negated / data detections) allowed in the faintest factor of two in det_snr.
+        rule: "pastro" (default): the faintest catalog entries are real with probability p_astro; "faint_fraction":
+            at most max_false negated over data detections in the faintest factor of two.
+        p_astro: target of the "pastro" rule (purity.threshold_for_pastro).
+        max_false: largest false fraction (negated / data detections) allowed in the faintest factor of two in det_snr
+            ("faint_fraction" rule).
         scan_sigma: threshold on G of the scan from which the purity threshold is chosen (below the expected result).
         aper_diam_pix: diameter (px) of the one circular aperture (8 px: 0.32" at 0.04"/px).
     """
 
+    rule: str = "pastro"
+    p_astro: float = 0.8
     max_false: float = 0.1
     scan_sigma: float = 3.0
     aper_diam_pix: float = 8.0
@@ -76,17 +84,27 @@ def purity_threshold(bands: Bands, bank: list[Template], cfg: DetectConfig = Det
         neg = DetectionImage.build(bands, bank, negate=True, like=scan)
         snr_data, snr_neg = (np.asarray(detection_columns(segment(img.g, scan.thresh_sigma, seg_cfg).segmap, img,
                                                           seg_cfg.minarea)["det_peak"]) for img in (scan, neg))
-        t_g = threshold_for_purity(snr_data, snr_neg, scan.thresh_sigma, cat_cfg.max_false)
+        t_g = _threshold(snr_data, snr_neg, scan.thresh_sigma, cat_cfg)
         t_snr = t_g
     else:
         snr_data, snr_neg = negated_snr(bands, scan, seg_cfg)
-        t_snr = threshold_for_purity(snr_data, snr_neg, scan.thresh_flag, cat_cfg.max_false)
+        t_snr = _threshold(snr_data, snr_neg, scan.thresh_flag, cat_cfg)
         t_g = float(gaussianize(np.array([t_snr]), scan.k_eff)[0])
     tab = purity_table(snr_data, snr_neg, t_snr)
-    tab.meta.update(threshold_det_snr=t_snr, threshold_sigma=t_g, scan_sigma=cat_cfg.scan_sigma, max_false=cat_cfg.max_false)
-    log.info("purity threshold: det_snr %.3f (G %.3f sigma) for at most %.0f%% false in the faintest x2",
-             t_snr, t_g, 100 * cat_cfg.max_false)
+    tab.meta.update(threshold_det_snr=t_snr, threshold_sigma=t_g, scan_sigma=cat_cfg.scan_sigma, rule=cat_cfg.rule,
+                    p_astro=cat_cfg.p_astro, max_false=cat_cfg.max_false)
+    log.info("purity threshold (%s): det_snr %.3f (G %.3f sigma)", cat_cfg.rule, t_snr, t_g)
     return scan, t_g, tab
+
+
+def _threshold(score_data: np.ndarray, score_neg: np.ndarray, scan: float, cat_cfg: CatalogConfig) -> float:
+    """The catalog threshold on the detections' score (det_snr, or G for the exact filter) by the rule of cat_cfg;
+    scan: the scan threshold in the same units."""
+    if cat_cfg.rule == "pastro":
+        return threshold_for_pastro(score_data, score_neg, cat_cfg.p_astro, scan)
+    if cat_cfg.rule == "faint_fraction":
+        return threshold_for_purity(score_data, score_neg, scan, cat_cfg.max_false)
+    raise ValueError(f"CatalogConfig.rule must be 'pastro' or 'faint_fraction', not {cat_cfg.rule!r}")
 
 
 def aperture_photometry(bands: Bands, noise: list[NoiseFactors], x: np.ndarray, y: np.ndarray, diam_pix: float) -> Table:
@@ -126,9 +144,9 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
     cat = hstack([cat, detection_columns(seg.segmap, det, seg_cfg.minarea, cfg.use_snr),
                   aperture_photometry(bands, det.noise, o["x"], o["y"], cat_cfg.aper_diam_pix)], join_type="exact")
     cat.meta.update(THRESH=round(det.thresh_sigma, 4), SNRTHR=round(float(det.thresh_flag), 4), KEFF=round(det.k_eff, 4),
-                    MAXFALSE=cat_cfg.max_false, APERDIAM=cat_cfg.aper_diam_pix,
+                    THRRULE=cat_cfg.rule, PASTRO=cat_cfg.p_astro, MAXFALSE=cat_cfg.max_false, APERDIAM=cat_cfg.aper_diam_pix,
                     NTEMPL=len(det.bank), TEMPLS=",".join(det.names))
-    log.info("catalog: %d sources at %.3f sigma on G (det_snr %.3f); faint false fraction at the scan %.3f",
+    log.info("catalog: %d sources at %.3f sigma on G (det_snr %.3f); faint false fraction at the threshold %.3f",
              len(cat), det.thresh_sigma, det.thresh_flag, pur.meta["faint_false_fraction"])
     if path is not None:
         write_detection(det, path, header=header)

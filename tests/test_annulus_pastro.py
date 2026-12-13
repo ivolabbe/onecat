@@ -107,8 +107,12 @@ def test_pastro_at_and_threshold_for_pastro():
     dens_real = 20_000 * 1.5 * 3.0 ** 1.5 * s ** -2.5
     p_true = dens_real / (dens_real + dens_neg)
     t_true = s[np.argmax(p_true >= 0.8)]
-    t = threshold_for_pastro(data, neg, 0.8, 4.0, n_min=200)
-    assert abs(t - t_true) < 0.06
+    t = threshold_for_pastro(data, neg, 0.8, 4.0)
+    assert abs(t - t_true) < 0.08
+    # one bright negated detection among many data detections does not move the threshold
+    assert threshold_for_pastro(data, np.append(neg, 9.0), 0.8, 4.0) == pytest.approx(t, abs=1e-9)
+    with pytest.raises(ValueError):
+        threshold_for_pastro(np.array([5.0]), np.array([4.0, 6.0, 7.0]), 0.8)
     assert threshold_for_count(neg, 100) == pytest.approx(np.sort(neg)[-101], rel=1e-6)
     lo, hi = 5.0 * 10 ** (-0.2 * w), 5.0 * 10 ** (0.2 * w)                # the slice holds n negated detections
     assert ((neg >= lo) & (neg <= hi)).sum() == n

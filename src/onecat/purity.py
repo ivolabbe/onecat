@@ -141,33 +141,34 @@ def pastro_at(snr_data: np.ndarray, snr_neg: np.ndarray, t: float, n_min: int = 
     return PastroCurve(snr_data, snr_neg, n_min, max_width, min_width)(t)
 
 
-def threshold_for_pastro(snr_data: np.ndarray, snr_neg: np.ndarray, p_target: float, t0: float, n_min: int = 50,
-                         max_width: float = 0.75, rtol: float = 1e-4) -> float:
-    """The lowest det_snr threshold t >= t0 above which p_astro (PastroCurve) reaches p_target everywhere it is
-    measured: the threshold of a catalog whose faintest entries are real with probability p_target.
+def threshold_for_pastro(snr_data: np.ndarray, snr_neg: np.ndarray, p_target: float, t0: float = 0.0) -> float:
+    """The lowest det_snr threshold t >= t0 at which p_astro reaches p_target: the threshold of a catalog whose
+    faintest entries are real with probability p_target.
 
-    A scan in steps of 1% up to 3 t0 finds the last step below p_target (noise can make p_astro dip below the target
-    after a first crossing; the last crossing is kept); bisection in that step then converges to a relative tolerance
-    rtol (7 steps for 1e-4). After the sort, each step costs a binary search. t0 must lie at least 10^(0.2 max_width)
-    above the scan threshold of the detections.
+    p_astro can only rise with det_snr, so the false ratio is fitted as a non-increasing step function of det_snr
+    (isotonic regression of "is a negated detection" over the data and negated detections sorted by det_snr): the fit
+    pools neighbours until the ratio falls monotonically, which sets the width of every step from the counts
+    themselves, and one bright negated detection among many data detections cannot move the threshold. With r the
+    fitted share of negated detections, N_neg / N_data = r / (1 - r) and p_astro = 1 - r / (1 - r); the threshold is
+    the lowest det_snr of the first step with p_astro >= p_target. One sort and one linear pass.
+
+    Raises ValueError if p_astro stays below p_target up to the brightest detection.
     """
-    curve = PastroCurve(snr_data, snr_neg, n_min, max_width)
-    ts = t0 * 1.01 ** np.arange(int(np.log(3.0) / np.log(1.01)) + 1)
-    p = np.array([curve(t)[0] for t in ts])
-    below = np.flatnonzero(np.isfinite(p) & (p < p_target))
-    if len(below) == 0:
-        return float(t0)
-    k = below[-1]
-    if k + 1 >= len(ts):
-        raise ValueError(f"p_astro stays below {p_target} up to det_snr {ts[-1]:.2f}")
-    lo, hi = ts[k], ts[k + 1]
-    while hi / lo - 1.0 > rtol:
-        mid = np.sqrt(lo * hi)
-        if curve(mid)[0] < p_target:
-            lo = mid
-        else:
-            hi = mid
-    return float(hi)
+    from scipy.optimize import isotonic_regression
+
+    d, n = np.asarray(snr_data, float), np.asarray(snr_neg, float)
+    d, n = d[np.isfinite(d) & (d >= t0)], n[np.isfinite(n) & (n >= t0)]
+    if len(d) == 0:
+        raise ValueError(f"no data detections at det_snr >= {t0}")
+    score = np.concatenate([d, n])
+    neg = np.concatenate([np.zeros(len(d)), np.ones(len(n))])
+    order = np.lexsort((neg, score))                             # at equal det_snr the data detection comes first
+    score, neg = score[order], neg[order]
+    r = isotonic_regression(neg, increasing=False).x
+    ok = np.flatnonzero(r <= (1.0 - p_target) / (2.0 - p_target) + 1e-12)
+    if len(ok) == 0:
+        raise ValueError(f"p_astro stays below {p_target} up to det_snr {score[-1]:.2f}")
+    return float(max(score[ok[0]], t0))
 
 
 def threshold_for_count(snr_neg: np.ndarray, n: int, t0: float = 0.0) -> float:

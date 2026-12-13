@@ -36,9 +36,9 @@ from onecat.matched import (
 
 log = logging.getLogger("inject")
 METHODS = ("lang_union", "lang_weighted", "lang_bayes", "lang_union_prof", "lang_union_corr")
-LABELS = {"lang_union": "Exact filter, union", "lang_weighted": "Exact filter, weighted union",
-          "lang_bayes": "Exact filter, Bayes mixture", "lang_union_prof": "Exact filter, source-profile kernels",
-          "lang_union_corr": "Exact filter, union, band correlations"}
+LABELS = {"lang_union": "SED union, exact filter", "lang_weighted": "Weighted SED union, exact filter",
+          "lang_bayes": "SED Bayes, exact filter", "lang_union_prof": "SED union, exact filter, source-profile kernels",
+          "lang_union_corr": "SED union, exact filter, band correlations"}
 STRIP = 1024
 LINE_SHARE, FLOOR, PRIOR_MAG = 0.05, 0.01, 28.0
 

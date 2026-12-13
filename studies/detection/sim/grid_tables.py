@@ -38,15 +38,15 @@ CLASSES = {"flat_fnu": "flat f<sub>ν</sub>", "lrd_qso1": "LRD<br>A2744-QSO1", "
            "continuum_z8": "continuum<br>z = 8", "catalog": "catalog<br>population", "line_f335m": "one line<br>(F335M, in F356W)",
            "line_f410m": "one line<br>(F410M, in F444W)",
            "two_lines": "two lines<br>([O III], Hα; z = 6.5)", "random": "random<br>SED"}
-ROWS = {"oracle": "Best possible (oracle)", "max_matched": "Max-matched, PSF-matched bands",
-        "max_matched_native": "Max-matched, native bands",
-        "nircam_opt": "NIRCam opt stack (flat f<sub>ν</sub> &gt; 1&nbsp;µm)", "chi_pos": "Positive-only chi-mean, native bands",
-        "chi_pos_matched": "Positive-only chi-mean, PSF-matched bands",
-        "lw_stack": "LW stack (release)", "union": "Union of single bands", "chi_smooth": "Chi-mean, smoothed first",
-        "chi_mean": "Chi-mean (release)", "chi_pos_release": "Positive-only chi-mean (aperpy main)",
-        "lang_union": "Exact filter, union (native bands)", "lang_weighted": "Exact filter, weighted union",
-        "lang_bayes": "Exact filter, Bayesian mixture", "lang_union_prof": "Exact filter, source-profile kernels",
-        "lang_union_corr": "Exact filter, union with band correlations"}
+ROWS = {"oracle": "Best possible (oracle)", "max_matched": "SED union, PSF-matched bands (max-matched)",
+        "max_matched_native": "SED union, native bands",
+        "lang_union": "SED union, exact filter", "lang_weighted": "Weighted SED union, exact filter",
+        "lang_bayes": "SED Bayes, exact filter", "lang_union_prof": "SED union, exact filter, source-profile kernels",
+        "lang_union_corr": "SED union, exact filter, band correlations",
+        "nircam_opt": "NIRCam opt stack (flat f<sub>ν</sub> &gt; 1&nbsp;µm)", "chi_pos": "Chi-positive, native bands",
+        "chi_pos_matched": "Chi-positive, PSF-matched bands", "chi_pos_release": "Chi-positive (aperpy main)",
+        "lw_stack": "LW stack (release)", "union": "Single-band union", "chi_smooth": "Chi-squared, smoothed first",
+        "chi_mean": "Chi-squared (release chi-mean)"}
 REF = "chi_smooth"
 SIGN_BLIND = ("chi_mean", "chi_smooth")         # the negated image gives the same chi-mean
 R_MATCH, N_FAINT, BRIGHT_OFFSET, EXPECTED_FALSE = 2.5, 500, 1.0, 10

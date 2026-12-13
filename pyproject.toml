@@ -11,7 +11,7 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
     "numpy>=1.24",
-    "scipy>=1.10",
+    "scipy>=1.12",           # optimize.isotonic_regression
     "astropy>=5.3",
     "scikit-image>=0.21",
     "sep==1.4.1",            # as aperpy

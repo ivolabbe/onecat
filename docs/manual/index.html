@@ -118,7 +118,7 @@ td code{white-space:nowrap}
 <rect class="bx" x="522" y="344" width="212" height="88" rx="6"/>
 <rect class="bx" x="516" y="350" width="212" height="88" rx="6"/>
 <text class="t" x="622" y="369" text-anchor="middle">d  Each stack: steps 1–6</text>
-<text class="s" x="622" y="386" text-anchor="middle">max-matched, NIRCam opt,</text>
+<text class="s" x="622" y="386" text-anchor="middle">SED union, NIRCam opt,</text>
 <text class="s" x="622" y="401" text-anchor="middle">union of bands, oracle;</text>
 <text class="s" x="622" y="416" text-anchor="middle">match ≤ 2.5 px, keep det_flag</text>
 <rect class="bx" x="516" y="464" width="224" height="72" rx="6"/>
@@ -169,7 +169,7 @@ td code{white-space:nowrap}
 <tbody>
 <tr><td><code>DetectConfig.filter</code></td><td><code>stack</code>, <code>exact</code></td><td>stack: bands PSF-matched, each template's per-pixel S/N stack smoothed with one Gaussian. exact: every band correlated with its own kernel and weighted by its inverse variance, then combined per template; no PSF matching</td></tr>
 <tr><td><code>kernels=</code> (exact)</td><td>one Gaussian of <code>kernel_fwhm</code> (3.5 px) for every band; <code>profile_kernels(psfs, profile)</code></td><td>the expected source profile per band: PSF differences ignored, or each band's PSF convolved with a source profile</td></tr>
-<tr><td><code>DetectConfig.combine</code> (exact)</td><td><code>union</code>, <code>weighted</code>, <code>bayes</code></td><td>union: maximum S/N over the bank (the max-matched image). weighted: a threshold per template from its prior weight. bayes: marginal likelihood ratio over the bank with an exponential flux prior</td></tr>
+<tr><td><code>DetectConfig.combine</code> (exact)</td><td><code>union</code>, <code>weighted</code>, <code>bayes</code></td><td>union: maximum S/N over the bank (the SED union image). weighted: a threshold per template from its prior weight. bayes: marginal likelihood ratio over the bank with an exponential flux prior</td></tr>
 <tr><td><code>Template.prior</code></td><td>1 for every template; <code>with_priors(bank)</code></td><td>prior weight of a template (weighted, bayes), normalized over the bank; <code>with_priors</code> sets the weights measured on the UDS and EGS catalogs</td></tr>
 <tr><td><code>DetectConfig.flux_snr</code></td><td>1.0</td><td>bayes: scale of the flux prior, in median flux errors of each template</td></tr>
 <tr><td><code>DetectConfig.null</code></td><td><code>keff</code>, <code>mc</code></td><td>how the statistic becomes the unit-normal G: Φ⁻¹(Φ(S<sub>max</sub>)<sup>K_eff</sup>) (union only), or its distribution on Gaussian noise (Monte Carlo body, union-bound tail)</td></tr>
@@ -183,17 +183,32 @@ td code{white-space:nowrap}
 </section>
 
 <section class="band">
-<h2>The bank is the prior: union, weighted, Bayes</h2>
+<h2>Names</h2>
+<p>Method names follow Lang &amp; Hogg (2026). Run records and code keep their keys.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Name</th><th>Earlier name</th><th>Key in run records</th><th>What it is</th></tr></thead>
+<tbody>
+<tr><td>SED union</td><td>max-matched</td><td><code>max_matched</code>, <code>max_matched_native</code>, <code>lang_union</code></td><td>logical OR of the SED-matched maps: the pixel maximum over the bank</td></tr>
+<tr><td>weighted SED union</td><td></td><td><code>lang_weighted</code></td><td>the OR with a threshold per template from its prior weight</td></tr>
+<tr><td>SED Bayes</td><td>Bayesian mixture</td><td><code>lang_bayes</code></td><td>likelihood ratio summed over the bank, with prior weights and a flux prior</td></tr>
+<tr><td>single-band union</td><td>union of single bands</td><td><code>union</code></td><td>SED union with one template per band</td></tr>
+<tr><td>chi-squared (χ²)</td><td>chi-mean, smoothed first</td><td><code>chi_smooth</code>; release: <code>chi_mean</code></td><td>sum of squared band S/N</td></tr>
+<tr><td>chi-positive (χ²<sub>+</sub>)</td><td>positive chi-mean</td><td><code>chi_pos</code>, <code>chi_pos_matched</code>, <code>chi_pos_release</code></td><td>the same with positive S/N only</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="band">
+<h2>The bank is the prior: SED union, weighted SED union, SED Bayes</h2>
 <p>Every template k has its own detection map S<sub>k</sub>: the bands stacked with inverse-variance weights for that one SED. This is the only place where bands are averaged. The three combinations differ in how they decide from the K maps, and in how much they assume about the sources.</p>
 <div class="scroll"><table class="stack">
-<thead><tr><th></th><th>Union</th><th>Weighted union</th><th>Bayes mixture</th></tr></thead>
+<thead><tr><th></th><th>SED union</th><th>Weighted SED union</th><th>SED Bayes</th></tr></thead>
 <tbody>
 <tr><td>Prior</td><td>the bank: which SED shapes exist, all equally likely</td><td>the bank, plus how common each template is (weights w<sub>k</sub>)</td><td>the bank, the weights w<sub>k</sub>, and a flux prior</td></tr>
 <tr><td>A pixel is detected if</td><td>S<sub>1</sub> ≥ t OR … OR S<sub>K</sub> ≥ t</td><td>S<sub>1</sub> ≥ t<sub>1</sub> OR … OR S<sub>K</sub> ≥ t<sub>K</sub></td><td>the sum over templates of w<sub>k</sub> × (likelihood ratio of a source with SED k against noise) ≥ a threshold</td></tr>
 <tr><td>Threshold per template</td><td>the same t for every template</td><td>t<sub>k</sub> = √(2 (T − ln w<sub>k</sub>)): lower for common templates, higher for rare ones</td><td>no single one: templates add up, and the level depends on the local depth through the flux prior</td></tr>
 <tr><td>As one image</td><td>the pixel maximum of S<sub>k</sub> (the logical OR and the maximum are the same statement)</td><td>the pixel maximum of ln w<sub>k</sub> + S<sub>k</sub>|S<sub>k</sub>|/2</td><td>ln Σ<sub>k</sub> w<sub>k</sub> BF<sub>k</sub></td></tr>
 <tr><td>Bit k of the flag map</td><td>S<sub>k</sub> ≥ t</td><td>S<sub>k</sub> ≥ t<sub>k</sub></td><td>template k's term alone reaches the threshold (a faint detection can carry no bit)</td></tr>
-<tr><td>Origin</td><td>Lang &amp; Hogg "SED union"; onecat's max-matched</td><td>onecat: their Bayes with the best-fit flux in place of the flux integral and the maximum in place of the sum, so it needs no flux prior</td><td>Lang &amp; Hogg Eq. 38</td></tr>
+<tr><td>Origin</td><td>Lang &amp; Hogg "SED union"; onecat's earlier "max-matched"</td><td>onecat: their Bayes with the best-fit flux in place of the flux integral and the maximum in place of the sum, so it needs no flux prior</td><td>Lang &amp; Hogg Eq. 38</td></tr>
 <tr><td>Set with</td><td><code>combine="union"</code></td><td><code>combine="weighted"</code>, <code>Template.prior</code></td><td><code>combine="bayes"</code>, <code>Template.prior</code>, <code>flux_snr</code></td></tr>
 </tbody></table></div>
 <figure><img src="img/default_bank.png" alt="The default bank: four continuum templates as flux density per band, and all 19 templates as rows of band weights over the 19 bands"><figcaption>The default bank (<code>default_bank</code>) for the 19 bands of the UDS detection section: 15 lines and 8 continuum templates. Top: the continuum templates, flux density per band relative to the template's largest. A dropout template is a typical star-forming galaxy at the redshift where its band has dropped out (Lyman α at the band's red half-power edge): F090W z = 7.2, F115W z = 9.5, F150W z = 12.7, F200W z = 17.3, F277W z = 24.7; it needs its dropout band among the bands. Bottom: every template as a row, every band as a column: a line template has weight in each band that contains the line (a line in F410M also counts in F444W), and the HST bands get no line template.</figcaption></figure>
@@ -278,7 +293,7 @@ ln BF_k = ln β_k + ln Φ(S_k − β_k) − ln φ(S_k − β_k),  β_k = σ_F,k 
 <figure><img src="img/uds_median_stacks.png" alt="Median stamps of each cell of the grid"><figcaption>Median stamp of each cell (Lang &amp; Hogg Fig. 15). The extra detections of the SED methods average to a real source; those of the chi-squared methods to almost nothing.</figcaption></figure>
 <figure><img src="img/uds_false_colors.png" alt="Colors of detections in the negated data for four methods"><figcaption>Colors of the false detections (negated data) of each method (Lang &amp; Hogg Fig. 8).</figcaption></figure>
 </div>
-<figure><img src="img/uds_by_template.png" alt="Brightest sources won by each template"><figcaption>Brightest sources won by each template of the native max-matched image (Lang &amp; Hogg Fig. 10): red compact sources go to the little-red-dot template, compact blue and green ones to a line.</figcaption></figure>
+<figure><img src="img/uds_by_template.png" alt="Brightest sources won by each template"><figcaption>Brightest sources won by each template of the native SED union image (Lang &amp; Hogg Fig. 10): red compact sources go to the little-red-dot template, compact blue and green ones to a line.</figcaption></figure>
 </section>
 
 <section class="band">
@@ -330,13 +345,13 @@ ln BF_k = ln β_k + ln Φ(S_k − β_k) − ln φ(S_k − β_k),  β_k = σ_F,k 
 <h2>How the threshold is set</h2>
 <p>SEP (Source Extractor in Python) marks pixels above a threshold, keeps groups of at least 3 connected pixels and splits blends (64 levels, contrast 10<sup>−5</sup>). G is already smoothed and has unit noise, so SEP runs without its filter and the threshold is in σ of G.</p>
 <p>The catalog threshold comes from the negated data. Every band is multiplied by −1 and detected the same way: real sources turn negative and drop out, while the noise, its pixel correlations and most artifacts stay. det_snr is the matched-filter S/N of the best template at the segment's peak, proportional to flux for a given SED.</p>
-<p><b>p_astro rule</b> (<code>threshold_for_pastro</code>, the injection runs from 2026-12-13): the faintest catalog entries must be real with probability 0.8.</p>
+<p><b>p_astro rule</b> (<code>threshold_for_pastro</code>, the default of <code>make_catalog</code>): the faintest catalog entries must be real with probability 0.8.</p>
 <ol>
-<li>One SEP scan of the data and of the negated data at 0.7 × the release threshold; keep each segment's peak.</li>
-<li>p_astro(t) = 1 − N<sub>neg</sub>/N<sub>data</sub> in a slice centered on t, as narrow as holds 50 negated detections (error about (1 − p)/√50, ±0.03 at 0.8). The width is the distance to the 50th nearest negated peak in log det_snr, from one sorted array.</li>
-<li>A 1% bracket scan finds the last t with p_astro below 0.8; bisection converges to 10⁻⁴ (27 ms for 330,000 detections).</li>
+<li>One SEP scan of the data and of the negated data at a low threshold; keep each segment's peak.</li>
+<li>Sort all peaks, data and negated together, by det_snr. p_astro can only rise with det_snr, so the share of negated detections is fitted as a falling step function (isotonic regression): neighbours are pooled until the share falls monotonically. The pooling sets the width of every step from the counts themselves; one bright negated detection among many real ones cannot move the threshold.</li>
+<li>With r the fitted share, N<sub>neg</sub>/N<sub>data</sub> = r/(1 − r) and p_astro = 1 − r/(1 − r). The threshold is the lowest det_snr of the first step with p_astro ≥ 0.8. One sort and one pass: 13 ms for 630,000 detections.</li>
 </ol>
-<p>The older rule, still <code>make_catalog</code>'s default, asks for at most 10% false in the faintest factor of two, [t, 2t). False detections pile up just above the threshold, so that average means about 30–40% false right at it (p_astro about 0.65).</p>
+<p>The older rule (<code>CatalogConfig(rule="faint_fraction")</code>) asks for at most 10% false in the faintest factor of two, [t, 2t). False detections pile up just above the threshold, so that average means about 30–40% false right at it (p_astro about 0.65).</p>
 <p><b>Comparing methods</b> uses an equal false count: the reference method at p_astro 0.8 sets the number of negated detections, every other method is set to the same number (<code>threshold_for_count</code>), as Lang &amp; Hogg compare at equal false-positive rate. Positive-only artifacts (halos, persistence) are not in the negated data, so stamps and the equal-count test back it up.</p>
 </div>
 <div>

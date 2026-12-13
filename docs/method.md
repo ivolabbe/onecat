@@ -46,9 +46,29 @@ catalog with bit X set; its completeness follows from injections and S_X alone (
 
 The negated bands, run through the same detection (same noise factors, σ_k, K_eff and threshold), turn sources into
 negative features that G does not detect; noise, its correlation and the reduction artifacts stay. Their detections
-estimate the false detections. The threshold is set so that the false fraction among detections with
-t ≤ det_snr < 2t (the faintest factor of two) is at most 10%. In words, f(t) is the fraction of catalog entries in the
-faintest 0.75 mag above the limit that are expected to be spurious (2.5 log₁₀ 2 = 0.75 mag); a `use_det` flag marks det_snr ≥ 5.
+estimate the false detections.
+
+The catalog threshold (`make_catalog`, `CatalogConfig.rule = "pastro"`) is the det_snr at which the faintest entries
+are real with probability p_astro = 0.8 (`threshold_for_pastro`). p_astro can only rise with det_snr, so the share r
+of negated detections among all detections, data and negated, sorted by det_snr, is fitted as a non-increasing step
+function (isotonic regression). The fit pools neighbours until the share falls monotonically: the counts set the
+width of every step, and one bright negated detection among many data detections cannot move the threshold. Then
+
+    N_neg / N_data = r / (1 − r)
+    p_astro = 1 − r / (1 − r)
+
+and the threshold is the lowest det_snr of the first step with p_astro ≥ 0.8. `pastro_at` gives p_astro at one det_snr
+from a slice centered on it that holds a set number of negated detections.
+
+The earlier rule (`rule = "faint_fraction"`) takes the lowest threshold t at which the false fraction among detections
+with t ≤ det_snr < 2t (the faintest factor of two, 0.75 mag) is at most 10%. False detections pile up just above the
+threshold, so a 10% average over that bin means about 30-40% false right at the threshold. To compare detection
+methods, set every image to the same number of negated detections (`threshold_for_count`). A `use_det` flag marks
+det_snr ≥ 5.
+
+**Names.** Method names follow Lang & Hogg (2026): the SED union is the maximum over the bank (earlier "max-matched"),
+SED Bayes the Bayesian mixture, chi-squared the chi-mean smoothed first, chi-positive its positive-only version, and
+the single-band union the union with one template per band. Code and run records keep their keys.
 
 ## Chi-mean, smoothed first
 

@@ -498,7 +498,7 @@ def pastro_thresholds(img, neg, meth, k_eff: float, n_ref: int | None = None) ->
     scan = 0.7 * threshold(meth)
     sd, sn = (single_snr(detect(x, meth, scan)["cpeak"], k_eff) for x in (img, neg))
     t0 = float(single_snr(scan, k_eff)) * 10 ** (0.2 * PASTRO_WIDTH)
-    tp = threshold_for_pastro(sd, sn, PASTRO, t0, PASTRO_NMIN, PASTRO_WIDTH)
+    tp = threshold_for_pastro(sd, sn, PASTRO, t0)
     out = {"pastro": to_image(tp, k_eff), "negated_at_pastro": int((sn >= tp).sum())}
     if n_ref is not None:
         tn = max(threshold_for_count(sn, n_ref, t0), t0)
