@@ -7,7 +7,8 @@
 #   bash submit.sh configs/uds_small.toml dry        # write the sbatch files, submit nothing
 #
 # The code that runs is a copy of this checkout's src/onecat in <out>/onecat_src with its commit in CODE_VERSION,
-# so the run directory records the code that made it. The checkout must be clean.
+# so the run directory records the code that made it. The checkout must be clean. The run uses a copy of the config
+# (<out>/config.toml, with the bank and SED files next to it): out, cache and the data patterns must be absolute.
 set -euo pipefail
 CFG=$(realpath "$1"); MODE=${2:-submit}
 REPO=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
@@ -19,7 +20,11 @@ read -r NAME OUT MEM HOURS CLASSES < <(PYTHONPATH=$REPO/src $PY - "$CFG" <<'EOF'
 import json, sys, tomllib
 from onecat.strategy import StrategyConfig
 cfg = StrategyConfig.load(sys.argv[1])
-slurm = tomllib.loads(open(sys.argv[1]).read()).get("slurm", {})
+raw = tomllib.loads(open(sys.argv[1]).read())
+slurm = raw.get("slurm", {})
+paths = [raw["out"], raw["cache"], raw["data"]["sci"], raw["data"]["wht"], raw["data"]["psf"]]
+if not all(p.startswith("/") for p in paths):
+    sys.exit("submit.sh: out, cache and the data patterns must be absolute paths (the run uses a copy of the config)")
 classes = cfg.sed_classes or list(json.loads(cfg.seds_file.read_text())["seds"])
 print(cfg.name, cfg.out, slurm.get("memory", "16G"), slurm.get("hours", 6), ",".join(classes))
 EOF
