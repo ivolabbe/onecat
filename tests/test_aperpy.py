@@ -16,7 +16,7 @@ from conftest import BANDS, gaussian_source, mock_bands
 def write_aperpy_field(root):
     """Mock aperpy layout: native science names in DETECTION_IMAGES, PSF-matched files in DIR_OUTPUT."""
     rng = np.random.default_rng(16)
-    bands, _ = mock_bands(rng, (150, 160), sources=[(70, 80, [30.0] * len(BANDS)), (30, 40, [0] * 7 + [25, 0, 0, 0])])
+    bands, _ = mock_bands(rng, (150, 160), sources=[(70, 80, [30.0] * len(BANDS)), (30, 40, [0] * 7 + [40, 0, 0, 0])])
     (root / "images").mkdir()
     (root / "output").mkdir()
     (root / "catalogs").mkdir()

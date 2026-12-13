@@ -24,7 +24,7 @@ def test_sigma_k_is_the_kernel_norm_and_white_noise_is_unit_normal():
     rng = np.random.default_rng(4)
     bands, _ = mock_bands(rng, (300, 300))
     det = oc.DetectionImage.build(bands, oc.default_bank(list(BANDS)), oc.STACK)
-    np.testing.assert_allclose(det.sigmas, kernel_norm(oc.gaussian_kernel(3.5)))
+    np.testing.assert_allclose(det.sigmas, kernel_norm(oc.gaussian_kernel(det.kernel_fwhm)))
     from onecat.significance import snr_from_significance
     s = snr_from_significance(det.g[20:-20, 20:-20], det.k_eff)
     assert np.median(s) > 0 and np.percentile(det.g[20:-20, 20:-20], 50) == pytest.approx(0.0, abs=0.1)

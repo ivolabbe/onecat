@@ -1,7 +1,9 @@
-"""Settings of a detection run, as frozen dataclasses. Defaults: the MINERVA v1.4 release.
+"""Settings of a detection run, as frozen dataclasses. Segmentation defaults: the MINERVA v1.4 release.
 
 MINERVA v1.4 DETECTION_PARAMS (aperpy commit b1ee9dd, 2026-12-04): thresh 1.2 on the image filtered with a Gaussian
-of FWHM 3.5 px, minarea 3, deblend_nthresh 64, deblend_cont 1e-5, clean False, clean_param 1.0.
+of FWHM 3.5 px, minarea 3, deblend_nthresh 64, deblend_cont 1e-5, clean False, clean_param 1.0. onecat's Gaussian
+kernel is wider (FWHM 4 px, from 2026-12-13): the closest Gaussian of a NIRCam SW PSF convolved with an exponential
+source of r_e = 0.07" (docs/method.md, "Kernels").
 """
 from __future__ import annotations
 
@@ -13,7 +15,8 @@ class DetectConfig:
     """How the detection image is built.
 
     Attributes:
-        kernel_fwhm: FWHM (px) of the one Gaussian that smooths every template.
+        kernel_fwhm: FWHM (px) of the Gaussian kernel (exact filter: of every band, unless kernels are passed;
+            stack filter: of every template). The MINERVA release filters with 3.5 px.
         thresh_sigma: catalog threshold on the significance image G, in units of its noise. 4.0 is close to the
             MINERVA release threshold (SEP thresh 1.2 on a native band filtered with the 3.5 px kernel: 4.04 on UDS);
             set it from the purity of the data (onecat.purity).
@@ -41,7 +44,7 @@ class DetectConfig:
         null_draws: noise draws per sample pixel for the "mc" null (4000 sample pixels at most).
     """
 
-    kernel_fwhm: float = 3.5
+    kernel_fwhm: float = 4.0
     thresh_sigma: float = 4.0
     strip_rows: int = 1024
     grid_pixels: float = 1e6

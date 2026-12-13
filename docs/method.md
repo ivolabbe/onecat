@@ -21,7 +21,8 @@ is its total-magnitude image.
 
 ## Smoothing and the maximum over templates
 
-Each D_k is smoothed with one Gaussian (FWHM 3.5 px, the MINERVA release kernel) and divided by its measured smoothed
+Each D_k is smoothed with one Gaussian (FWHM `kernel_fwhm`, default 4 px; the MINERVA release filters with 3.5 px)
+and divided by its measured smoothed
 noise σ_k (σ-clipped standard deviation on a fixed grid of pixels):
 
 S_k = (kernel ∗ D_k) / σ_k,   S_max = max_k S_k.
@@ -82,7 +83,7 @@ band b with science image sci_b and weight-map rms rms_b, and the Gaussian kerne
 
 s_b is the noise of the smoothed S/N image y_b, measured once per band on the data: the width of a zero-mean
 Gaussian fitted to the negative half of the histogram of y_b. The scaling to unit noise therefore follows the
-smoothing: a unit-variance white-noise image smoothed with the 3.5 px kernel has a scatter of ||K|| = 0.19, and
+smoothing: a unit-variance white-noise image smoothed with the 4 px kernel has a scatter of ||K|| = 0.17, and
 correlated pixels raise it. mu_n and sd_n are the mean and scatter of sqrt(chi2) on unit-normal noise for the n
 bands with data at the pixel (for the positive sum, a binomial mixture of chi distributions with E[chi2] = n / 2),
 so C has zero mean and unit scatter on noise at any coverage. Its upper tail is chi-like, not Gaussian: the
@@ -109,7 +110,7 @@ weighted by its inverse variance:
     W_b = K_b² ⋆ (1 / rms_b²)
 
 K_b is the profile of a source in band b, with unit sum: one Gaussian for every band (the default, FWHM `kernel_fwhm`
-= 3.5 px), or the band's PSF convolved with a source (`source_kernels(psfs, re_pix)`; "Kernels" below). N_b / W_b is the maximum-likelihood flux of a
+= 4 px), or the band's PSF convolved with a source (`source_kernels(psfs, re_pix)`; "Kernels" below). N_b / W_b is the maximum-likelihood flux of a
 source with that profile centered on the pixel, and 1 / √W_b its error. For a template k with relative fluxes t_kb:
 
     A_k = Σ_b t_kb N_b
@@ -149,8 +150,8 @@ rms_b in the formulas above is (`DetectConfig.noise="rms_corr"`, the default; `D
 
 κ_b is stored in `DetectionImage.kappa` and is part of the stored noise factors, so `like=` builds (negated data,
 injections) and the aperture errors use the same rms. On white noise f and κ are 1 within 3% (test). On the 512 px
-UDS cutout (`examples/end_to_end/data`, 10 bands): f = 0.62–0.82, κ = 1.34–1.45 (HST, NIRCam SW) and 1.57–1.64 (LW)
-for the 3.5 px Gaussian. `noise="weight"` takes 1 / √w as it is.
+UDS cutout (`examples/end_to_end/data`, 10 bands): f = 0.62–0.82, κ = 1.36–1.48 (HST, NIRCam SW) and 1.59–1.65 (LW)
+for the 4 px Gaussian (3.5 px: 1.34–1.45 and 1.57–1.64). `noise="weight"` takes 1 / √w as it is.
 
 Faint undetected sources are part of the blank sky and add to ρ. Mock: 1500 flat sources below 1 σ per band and pixel
 in 400 × 400 px change f × κ by less than 5% in every band (test `test_exact_filter_noise_with_faint_galaxies`).
@@ -159,7 +160,8 @@ in 400 × 400 px change f × κ by less than 5% in every band (test `test_exact_
 
 Two kernel sets, both with unit sum:
 
-- `gaussian_kernels(n, 3.5)`: one Gaussian of FWHM 3.5 px for every band (the default).
+- `gaussian_kernels(n, 4.0)`: one Gaussian of FWHM 4 px for every band (the default from 2026-12-13; until then
+  3.5 px, the MINERVA release filter).
 - `source_kernels(psfs, re_pix)`: the PSF of each band convolved with an exponential source of half-light radius
   re_pix (1.75 px = 0.07" at 0.04"/px; rendered with the pixel integration of the injections). aperpy adapter:
   `--kernels psf --re-arcsec 0.07`.
@@ -168,23 +170,39 @@ Two kernel sets, both with unit sum:
 is the fraction of the S/N a source of profile K keeps in white noise when g is the filter. MINERVA-UDS PSFs
 (0.04"/px), source r_e = 0.07":
 
-| Band | PSF: closest Gaussian FWHM (px) | PSF × source: closest Gaussian FWHM (px) | overlap, closest Gaussian | overlap, 3.5 px Gaussian |
-|---|---|---|---|---|
-| F435W | 2.90 | 4.89 (0.196") | 0.993 | 0.948 |
-| F606W | 2.80 | 4.91 (0.196") | 0.991 | 0.946 |
-| F814W | 2.92 | 5.16 (0.206") | 0.992 | 0.934 |
-| F090W | 1.34 | 3.93 (0.157") | 0.987 | 0.982 |
-| F115W | 1.35 | 3.93 (0.157") | 0.988 | 0.983 |
-| F150W | 1.52 | 4.09 (0.164") | 0.990 | 0.981 |
-| F200W | 1.79 | 4.29 (0.172") | 0.991 | 0.976 |
-| F277W | 3.03 | 5.14 (0.206") | 0.994 | 0.937 |
-| F356W | 3.48 | 5.48 (0.219") | 0.994 | 0.918 |
-| F410M | 3.72 | 5.62 (0.225") | 0.993 | 0.909 |
-| F444W | 3.96 | 5.79 (0.231") | 0.993 | 0.897 |
-| F480M | 4.27 | 5.96 (0.239") | 0.994 | 0.884 |
+| Band | PSF: closest Gaussian FWHM (px) | PSF × source: closest Gaussian FWHM (px) | overlap, closest Gaussian | overlap, 4 px Gaussian (default) | overlap, 3.5 px Gaussian |
+|---|---|---|---|---|---|
+| F435W | 2.90 | 4.89 (0.196") | 0.993 | 0.976 | 0.948 |
+| F606W | 2.80 | 4.91 (0.196") | 0.991 | 0.974 | 0.946 |
+| F814W | 2.92 | 5.16 (0.206") | 0.992 | 0.967 | 0.934 |
+| F090W | 1.34 | 3.93 (0.157") | 0.987 | 0.987 | 0.982 |
+| F115W | 1.35 | 3.93 (0.157") | 0.988 | 0.988 | 0.983 |
+| F150W | 1.52 | 4.09 (0.164") | 0.990 | 0.989 | 0.981 |
+| F200W | 1.79 | 4.29 (0.172") | 0.991 | 0.990 | 0.976 |
+| F277W | 3.03 | 5.14 (0.206") | 0.994 | 0.969 | 0.937 |
+| F356W | 3.48 | 5.48 (0.219") | 0.994 | 0.955 | 0.918 |
+| F410M | 3.72 | 5.62 (0.225") | 0.993 | 0.949 | 0.909 |
+| F444W | 3.96 | 5.79 (0.231") | 0.993 | 0.940 | 0.897 |
+| F480M | 4.27 | 5.96 (0.239") | 0.994 | 0.930 | 0.884 |
 
 The closest Gaussian of the source kernel is 3.9–4.4 px in NIRCam SW, 5.0–6.0 px in LW and 4.9–5.4 px in HST. The
-3.5 px Gaussian keeps 98% of the S/N of this source in SW, 92–95% in F250M–F360M and HST, and 88–91% in F410M–F480M.
+4 px Gaussian keeps 99% of the S/N of this source in SW (as much as the closest Gaussian), 95–98% in F250M–F360M and
+HST, and 93–95% in F410M–F480M. The 3.5 px Gaussian keeps 98%, 92–95% and 88–91%.
+
+Kernel width on data: the 512 px UDS cutout (10 bands), union over the bank, 40 positions, exponential sources of
+r_e = 0.07", false detections from the negated data. m50 (AB, F444W) at a fixed number of false detections:
+
+| Gaussian FWHM (px) | flat f_ν, 2 false | flat f_ν, 9 false | F410M line, 2 false | F410M line, 9 false | data detections, 2 / 9 false |
+|---|---|---|---|---|---|
+| 3.0 | 29.27 | 29.43 | 28.61 | 28.72 | 143 / 184 |
+| 3.5 | 29.35 | 29.47 | 28.66 | 28.80 | 138 / 181 |
+| 4.0 (default) | 29.38 | 29.49 | 28.67 | 28.86 | 135 / 163 |
+| 4.5 | 29.37 | 29.48 | 28.70 | 28.83 | 131 / 145 |
+| 5.0 | 29.41 | 29.44 | 28.77 | 28.83 | 133 / 140 |
+
+With 40 positions and this few false detections, m50 differences below about 0.1 mag are not significant: between
+3.5 and 5 px the completeness for this source is flat within the noise, and 3 px is shallower by 0.01–0.16 mag. The
+number of detections in the data falls with the kernel width (2% from 3.5 to 4 px at 2 false detections, 10% at 9).
 
 ### Combination over the bank
 

@@ -69,7 +69,7 @@ replaces the first two parts and nothing else.
   D = Σ_b t_b sci_b / rms_b² / sqrt(Σ_b t_b² / rms_b²), the S/N image of a source with that SED; and the flux stack
   F = Σ_b t_b sci_b / rms_b² / Σ_b t_b² / rms_b² (the total-magnitude image of that SED, in the flux units of a
   band with t_b = 1).
-- F3. **Smoothing.** One Gaussian kernel for every template (default FWHM 3.5 px, the MINERVA release kernel),
+- F3. **Smoothing.** One Gaussian kernel for every template (default FWHM 4 px from 2026-12-13; the MINERVA release filters with 3.5 px),
   applied to each D_k before anything else; each smoothed stack is divided by its measured smoothed noise σ_k:
   S_k = (kernel * D_k) / σ_k. The segmentation backend then runs without a further filter. No per-template kernels.
 - F4. **Template bank.** The default minimum set, for any bands (user, 2026-12-10): one emission line in one band
@@ -220,7 +220,7 @@ Data validation (slow tests and a report, OzStar or a local section):
 
 | Setting | Default | Source |
 |---|---|---|
-| Kernel | Gaussian, FWHM 3.5 px | MINERVA release |
+| Kernel | Gaussian, FWHM 4 px | closest Gaussian of a NIRCam SW PSF × exponential source of r_e = 0.07" (MINERVA release: 3.5 px) |
 | minarea | 3 px | MINERVA v1.4 (aperpy b1ee9dd) |
 | deblend_nthresh / nlevels | 64 | MINERVA v1.4 |
 | deblend_cont / contrast | 1e-5 | MINERVA v1.4 |

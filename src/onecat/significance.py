@@ -20,7 +20,7 @@ from scipy.ndimage import convolve, convolve1d
 from scipy.special import log_ndtr, ndtri
 
 
-def gaussian_kernel(fwhm: float = 3.5, size: int | None = None) -> np.ndarray:
+def gaussian_kernel(fwhm: float = 4.0, size: int | None = None) -> np.ndarray:
     """Unit-sum Gaussian kernel of the given FWHM (px), as the MINERVA release builds it (sigma = FWHM / 2.35)."""
     kw = {} if size is None else {"x_size": size, "y_size": size}
     return np.asarray(Gaussian2DKernel(x_stddev=fwhm / 2.35, factor=1, **kw), np.float32)

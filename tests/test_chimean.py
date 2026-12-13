@@ -25,7 +25,7 @@ def test_unit_scatter_on_noise_for_any_number_of_bands(positive):
     whts[FOUR[0]][:, 200:] = 0.0                                    # the first band covers the left half only
     half = Bands.from_arrays({b: bands.read_band(i)[0] for i, b in enumerate(FOUR)}, whts=whts)
     img = ChiMeanImage.build(half, positive=positive)
-    assert img.sigmas == pytest.approx(np.full(4, np.sqrt((gaussian_kernel(3.5).astype(float) ** 2).sum())), rel=0.05)
+    assert img.sigmas == pytest.approx(np.full(4, np.sqrt((gaussian_kernel(img.kernel_fwhm).astype(float) ** 2).sum())), rel=0.05)
     for part in (img.image[20:-20, 20:180], img.image[20:-20, 220:-20]):          # 4 bands, 3 bands
         assert abs(part.mean()) < 0.12 and part.std() == pytest.approx(1.0, abs=0.1)    # s_b is known to a few percent
 

@@ -40,20 +40,25 @@ the runtime.
 
 ## Results with the exact filter (onecat's default since 2026-12-13)
 
-UDS cutout, 2026-12-13, runtime 191 s: detection on the native bands, one 3.5 px Gaussian per band, noise rms × corr
-(κ = 1.34–1.45 in HST and NIRCam SW, 1.57–1.64 in LW), union over 15 templates, threshold at p_astro = 0.8.
+UDS cutout, 2026-12-13, runtime 234 s: detection on the native bands, one 4 px Gaussian per band, noise rms × corr
+(κ = 1.36–1.48 in HST and NIRCam SW, 1.59–1.65 in LW), union over 15 templates, threshold at p_astro = 0.8.
 
 | | UDS cutout (`data/`) |
 |---|---|
-| onecat sources | 158 |
-| threshold: G / det_snr | 4.14 sigma / 4.65 |
-| aperpy rows / use_phot | 158 / 107 |
-| ABC-Kron: rows with tot_cor_abc; checks | 106; matching failed (ABC-Kron's own detection misses faint onecat sources) |
-| QA faintest 100: stack S/N < 2, no band > 3 sigma, 40% or more bands negative | 9%, 16%, 12% |
-| m50 flat f_nu (AB, F444W): union / NIRCam opt / bit flat | 29.59 / 29.55 / 29.55 |
-| m50 F410M line: union / NIRCam opt / bit line_f410m | 28.82 / 28.09 / 28.78 |
-| faintest x2 (det_snr): entries; negated | 4.65-9.31: 76; 9.6% |
-| false, outskirts of real sources (re-injection, n = 1 / n = 4) | 25 +- 6% / 46 +- 8% |
+| onecat sources | 122 |
+| threshold: G / det_snr | 4.91 sigma / 5.36 |
+| aperpy rows / use_phot | 122 / 101 |
+| ABC-Kron: rows with tot_cor_abc; checks | 97; matching failed (ABC-Kron's own detection misses faint onecat sources) |
+| QA faintest 100: stack S/N < 2, no band > 3 sigma, 40% or more bands negative | 2%, 5%, 4% |
+| m50 flat f_nu (AB, F444W): union / NIRCam opt / bit flat | 29.36 / 29.48 / 29.34 |
+| m50 F410M line: union / NIRCam opt / bit line_f410m | 28.67 / 27.98 / 28.67 |
+| faintest x2 (det_snr): entries; negated | 5.36-10.72: 49; 3.4% |
+| false, outskirts of real sources (re-injection, n = 1 / n = 4) | 12 +- 5% / 35 +- 8% |
+
+The threshold of 512 x 512 px depends on a few negated detections. With the 3.5 px kernel (the default until
+2026-12-13) the same rule gave 4.14 sigma (det_snr 4.65), 158 sources and m50 = 29.59 (flat f_nu), although the
+negated counts at a fixed det_snr are the same for the two kernels (19 at det_snr >= 4.5, 5 at >= 5.0). At equal
+false detections the two kernels agree within 0.05 mag in m50 (`docs/method.md`, "Kernels").
 
 The table below is the stack filter on the PSF-matched bands (threshold rule: at most 10% negated in the faintest
 factor of two).

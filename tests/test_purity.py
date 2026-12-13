@@ -19,7 +19,7 @@ from conftest import BANDS, mock_bands
 def test_on_symmetric_noise_data_and_negated_detections_agree():
     rng = np.random.default_rng(11)
     bands, _ = mock_bands(rng, (500, 500))
-    det = DetectionImage.build(bands, default_bank(BANDS), DetectConfig(thresh_sigma=3.2))
+    det = DetectionImage.build(bands, default_bank(BANDS), DetectConfig(thresh_sigma=3.0))
     data, neg = negated_snr(bands, det)
     assert len(data) > 20
     assert abs(len(data) - len(neg)) < 3 * np.sqrt(len(data) + len(neg))     # Poisson

@@ -20,7 +20,7 @@ OVERWRITE = False
 
 ### GENERAL
 KERNELS = {'f444w': 'regularization'}
-DETECTION_PARAMS = {'thresh': 1.2, 'minarea': 3, 'kernelfwhm': 3.5, 'deblend_nthresh': 64, 'deblend_cont': 1e-5,
+DETECTION_PARAMS = {'thresh': 1.2, 'minarea': 3, 'kernelfwhm': 4.0, 'deblend_nthresh': 64, 'deblend_cont': 1e-5,
                     'clean_param': 1.0, 'clean': False}     # MINERVA release; onecat sets its own threshold
 PHOT_APER = [0.2, 0.32, 0.48, 0.7, 1.0, 1.4]               # ABC-Kron's apertures (it needs their point-source floors)
 PHOT_AUTOPARAMS = 2.5, 1.0

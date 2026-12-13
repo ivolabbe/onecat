@@ -61,7 +61,7 @@ def matched_noise_factor(kernel: np.ndarray, matching: np.ndarray, rho: np.ndarr
 
 
 def matched_bands(bands: Bands, kernels: Sequence[np.ndarray], noise: Sequence[NoiseFactors],
-                  rho: Sequence[np.ndarray | None] | None = None, kernel_fwhm: float = 3.5
+                  rho: Sequence[np.ndarray | None] | None = None, kernel_fwhm: float = 4.0
                   ) -> tuple[Bands, np.ndarray]:
     """The PSF-matched bands (in memory) and the noise factor of every band.
 

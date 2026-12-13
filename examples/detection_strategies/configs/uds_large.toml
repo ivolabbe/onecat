@@ -48,7 +48,7 @@ f460m = 3e-5
 f480m = 3e-5
 
 [detect]                                # onecat.DetectConfig; unset fields keep the library defaults
-kernel_fwhm = 3.5
+kernel_fwhm = 4.0                       # px; one Gaussian (every method that smooths with a Gaussian)
 
 [segment]                               # onecat.SegmentConfig: MINERVA pipeline v1.4 DETECTION_PARAMS (SEP, no filter)
 minarea = 3
@@ -79,7 +79,7 @@ hours = 12
 
 # ---- detection images. The reference sets the noise, the injection positions and the common false count.
 [[method]]
-name = "union_gauss"            # exact filter, union over the bank, one 3.5 px Gaussian per band (onecat's default)
+name = "union_gauss"            # exact filter, union over the bank, one 4 px Gaussian per band (onecat's default)
 
 [[method]]
 name = "weighted_gauss"

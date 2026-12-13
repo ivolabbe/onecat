@@ -1,7 +1,7 @@
 # Detection-strategy test on the 512 x 512 px MINERVA-UDS cutout of examples/end_to_end (ten bands; laptop, minutes).
 # Run:  onecat strategy examples/detection_strategies/configs/uds_cutout.toml
-name = "uds_cutout_v01"
-out = "../runs/uds_cutout_v01"          # paths are relative to this file
+name = "uds_cutout_v02"
+out = "../runs/uds_cutout_v02"          # paths are relative to this file
 cache = "../runs/cache/uds_cutout"
 seed = 1
 
@@ -33,7 +33,7 @@ f606w = 3e-5
 f814w = 3e-5
 
 [detect]                                # onecat.DetectConfig; unset fields keep the library defaults
-kernel_fwhm = 3.5
+kernel_fwhm = 4.0                       # px; one Gaussian (every method that smooths with a Gaussian)
 
 [segment]                               # onecat.SegmentConfig (SEP, no filter)
 minarea = 3
@@ -59,7 +59,7 @@ match_radius = 2.5
 
 # ---- detection images. The reference sets the noise, the injection positions and the common false count.
 [[method]]
-name = "union_gauss"            # exact filter, union over the bank, one 3.5 px Gaussian per band (onecat's default)
+name = "union_gauss"            # exact filter, union over the bank, one 4 px Gaussian per band (onecat's default)
 
 [[method]]
 name = "weighted_gauss"
