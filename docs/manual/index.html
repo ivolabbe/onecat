@@ -183,6 +183,33 @@ td code{white-space:nowrap}
 </section>
 
 <section class="band">
+<h2>The bank is the prior: union, weighted, Bayes</h2>
+<p>Every template k has its own detection map S<sub>k</sub>: the bands stacked with inverse-variance weights for that one SED. This is the only place where bands are averaged. The three combinations differ in how they decide from the K maps, and in how much they assume about the sources.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th></th><th>Union</th><th>Weighted union</th><th>Bayes mixture</th></tr></thead>
+<tbody>
+<tr><td>Prior</td><td>the bank: which SED shapes exist, all equally likely</td><td>the bank, plus how common each template is (weights w<sub>k</sub>)</td><td>the bank, the weights w<sub>k</sub>, and a flux prior</td></tr>
+<tr><td>A pixel is detected if</td><td>S<sub>1</sub> ≥ t OR … OR S<sub>K</sub> ≥ t</td><td>S<sub>1</sub> ≥ t<sub>1</sub> OR … OR S<sub>K</sub> ≥ t<sub>K</sub></td><td>the sum over templates of w<sub>k</sub> × (likelihood ratio of a source with SED k against noise) ≥ a threshold</td></tr>
+<tr><td>Threshold per template</td><td>the same t for every template</td><td>t<sub>k</sub> = √(2 (T − ln w<sub>k</sub>)): lower for common templates, higher for rare ones</td><td>no single one: templates add up, and the level depends on the local depth through the flux prior</td></tr>
+<tr><td>As one image</td><td>the pixel maximum of S<sub>k</sub> (the logical OR and the maximum are the same statement)</td><td>the pixel maximum of ln w<sub>k</sub> + S<sub>k</sub>|S<sub>k</sub>|/2</td><td>ln Σ<sub>k</sub> w<sub>k</sub> BF<sub>k</sub></td></tr>
+<tr><td>Bit k of the flag map</td><td>S<sub>k</sub> ≥ t</td><td>S<sub>k</sub> ≥ t<sub>k</sub></td><td>template k's term alone reaches the threshold (a faint detection can carry no bit)</td></tr>
+<tr><td>Origin</td><td>Lang &amp; Hogg "SED union"; onecat's max-matched</td><td>onecat: their Bayes with the best-fit flux in place of the flux integral and the maximum in place of the sum, so it needs no flux prior</td><td>Lang &amp; Hogg Eq. 38</td></tr>
+<tr><td>Set with</td><td><code>combine="union"</code></td><td><code>combine="weighted"</code>, <code>Template.prior</code></td><td><code>combine="bayes"</code>, <code>Template.prior</code>, <code>flux_snr</code></td></tr>
+</tbody></table></div>
+<div class="cols" style="margin-top:14px">
+<div>
+<p><b>What the bank does.</b> A source is found through the template closest to its SED. An SED outside the bank is found only as far as it resembles a template: on the mock, a line in a band without a line template is detected 2–3% of the time by the union and by Bayes, and 34% by the chi-mean, which assumes no SED. The default bank therefore holds a line template for every NIRCam band.</p>
+<p><b>What the weights do.</b> They move sensitivity from rare templates to common ones at the same number of false detections. With T set so that the most common template needs 5σ, a template ten times rarer needs 5.44σ and one a hundred times rarer 5.85σ. On the mock the weights gain 4–9 percentage points of completeness on the favored SEDs and lose 9 (weighted) to 17 (Bayes) on a template with 5% weight.</p>
+</div>
+<div>
+<p><b>Where the weights come from.</b> In the v22 injection run: the population mix (<code>PopulationMix</code>, shares at 28 AB in F444W), each class assigned to the continuum template closest to its SED at the section's depths. That gives flat f<sub>ν</sub> 44%, quiescent z = 3 48%, star-forming z = 7 2.3%, little red dot 1% (a floor); the 15 line templates share 5% (0.33% each). The mix changes with magnitude; the run uses the one set at 28 AB.</p>
+<p><b>The flux prior of Bayes.</b> Exponential, with a scale of <code>flux_snr</code> (1) median flux errors of each template: the prior expects every template at the same S/N at the median depth, whatever the normalization of its weights. Lang &amp; Hogg use one scale in flux units and note that the result then depends on that normalization.</p>
+<p><b>Which to use.</b> The union is the default: it assumes least, and its flags mean "template k alone detects this" whatever the mix. Weighted and Bayes are options under test (v22): they pay off only if the gain on common SEDs is worth the loss on rare ones for the science at hand.</p>
+</div>
+</div>
+</section>
+
+<section class="band">
 <h2>Per-band matched filters (filter="exact")</h2>
 <div class="cols">
 <div>
