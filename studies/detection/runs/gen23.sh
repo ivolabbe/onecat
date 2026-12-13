@@ -9,7 +9,7 @@
 # its class's data job and waits for it) or CAL=white_noise (10 white-noise detections per section, as v20-v22).
 # Each region has its own section cache, $B/sections/<x0>_<y0>_<w>_<h>; the first job on a region cuts it (about 20 min),
 # so run the test first and start the other jobs after it.
-# Deploy first (README_v23.md): maxmatched_injection.py, mm_onecat.py, lang_methods.py, v19_seds.json, v23_bank.json and
+# Deploy first (README_v23.md): maxmatched_injection.py, mm_onecat.py, lang_methods.py, v23_seds.json, v23_bank.json and
 # onecat_src (the onecat package of this branch) into $V.
 # Usage: [SIZE=small|large] bash gen23.sh test   (flat_fnu, 5 positions; data job, then its mock job)
 #        [SIZE=...] DEP=<test data job> bash gen23.sh   (16 jobs; prints their ids; MEM=<mem> overrides the default)
@@ -34,7 +34,10 @@ case $CAL in
 esac
 OUTV=$V/$SIZE/$TAG
 if [ "${1:-}" = test ]; then NPOS=5; HOURS=4; CLASSES=flat_fnu; OUTV=$B/v23_test/$SIZE/$TAG; fi
-BANDS=f435w,f606w,f814w,f090w,f115w,f140m,f150w,f162m,f182m,f200w,f210m,f250m,f277w,f300m,f356w,f360m,f410m,f444w,f460m
+# every band that covers more than 10% of the regions (F335M and F480M: 21% small, 39% large); an injection position
+# needs the 19 bands that cover at least 90%
+BANDS=f435w,f606w,f814w,f090w,f115w,f140m,f150w,f162m,f182m,f200w,f210m,f250m,f277w,f300m,f335m,f356w,f360m,f410m,f444w,f460m,f480m
+REQUIRED=f435w,f606w,f814w,f090w,f115w,f140m,f150w,f162m,f182m,f200w,f210m,f250m,f277w,f300m,f356w,f360m,f410m,f444w,f460m
 job() {   # run(data|mock) class mock noise [dependency]
   local save=0 dep="" calenv=$CALENV; [ "$2" = flat_fnu ] && save=1; [ -n "${5:-}" ] && dep="--dependency=afterok:$5"
   if [ "$3" = 1 ] && [ "$CAL" = pastro ]; then calenv="MM_CAL_FROM=$OUTV/data/$2/results.json"; fi
@@ -49,7 +52,7 @@ job() {   # run(data|mock) class mock noise [dependency]
 set -euo pipefail
 module purge >/dev/null 2>&1; module load gcccore/13.3.0 python/3.12.3 >/dev/null 2>&1
 cd $OUTV/$1/$2
-PYTHONPATH=$V/onecat_src $calenv MM_BANDS=$BANDS MM_REQUIRED=$BANDS MM_REGIONS="$REGIONS" MM_NATIVE_CMP=1 MM_LANG=1 MM_WEIGHT_NOISE=1 MM_NOISE_CORR=$NC MM_SAVE_SECTION=$save MM_CHI_POS_REL=1 MM_NOISE=$4 MM_MOCK=$3 MM_CHI_SMOOTH=1 MM_UNION=1 MM_ORACLE=1 MM_SED_FILE=$V/v19_seds.json MM_BANK_FILE=$V/v23_bank.json MM_SEDS=$2 MM_NPOS=$NPOS MM_CACHE=$SEC OMP_NUM_THREADS=4 /fred/oz030/ilabbe/abckron_example/venv/bin/python $V/maxmatched_injection.py "\$PWD"
+PYTHONPATH=$V/onecat_src $calenv MM_BANDS=$BANDS MM_REQUIRED=$REQUIRED MM_REGIONS="$REGIONS" MM_NATIVE_CMP=1 MM_LANG=1 MM_WEIGHT_NOISE=1 MM_NOISE_CORR=$NC MM_SAVE_SECTION=$save MM_CHI_POS_REL=1 MM_NOISE=$4 MM_MOCK=$3 MM_CHI_SMOOTH=1 MM_UNION=1 MM_ORACLE=1 MM_SED_FILE=$V/v23_seds.json MM_BANK_FILE=$V/v23_bank.json MM_SEDS=$2 MM_NPOS=$NPOS MM_CACHE=$SEC OMP_NUM_THREADS=4 /fred/oz030/ilabbe/abckron_example/venv/bin/python $V/maxmatched_injection.py "\$PWD"
 EOS
   (cd $OUTV/$1/$2 && sbatch --parsable $dep inject.sbatch)
 }

@@ -81,7 +81,9 @@ are calibrated the same way on the data and negated data. MM_CAL_FROM=<results.j
 thresholds (mock runs: pure noise has no relative purity of its own).
 v23 (2026-12-13): the default regions move to image pixel (14000, 14000): small, 2000 x 2000 px (80 arcsec; the
 default, DEFAULT_REGION) and large, 8192 x 8192 px (LARGE_REGION); v20-v22 used 8192 px at (12800, 5760). A cache
-directory holds one region: a cached cut of another region or shape is an error, never overwritten. The bank file may
+directory holds one region: a cached cut of another region or shape is an error, never overwritten. The band list
+holds every band that covers more than 10% of the regions (the 19 of v20 plus F335M and F480M, 21% and 39%); an
+injection position must be covered by the 19 bands of at least 90% coverage (REQUIRED). The bank file may
 carry prior weights ("prior", one per template), which the weighted and Bayesian exact-filter images then use.
 Writes results.json, completeness.png and selection_check.png into the output directory.
 """
@@ -115,8 +117,8 @@ ONLY = [x for x in os.environ.get("MM_SEDS", "").split(",") if x]   # e.g. conti
 CONT_RANGE = tuple(float(x) for x in os.environ.get("MM_CONT_RANGE", "26.6,30.0").split(","))
 LRD_RANGE = tuple(float(x) for x in os.environ.get("MM_LRD_RANGE", "25.8,30.6").split(","))
 BANDS = ["f435w", "f606w", "f814w", "f090w", "f115w", "f140m", "f150w", "f162m", "f182m", "f200w", "f210m", "f250m",
-         "f277w", "f300m", "f356w", "f360m", "f410m", "f444w", "f460m"]   # v20 default: the bands covering DEFAULT_REGION
-REQUIRED = list(BANDS)
+         "f277w", "f300m", "f335m", "f356w", "f360m", "f410m", "f444w", "f460m", "f480m"]   # v23: every band covering
+REQUIRED = [b for b in BANDS if b not in ("f335m", "f480m")]   # more than 10% of the default regions; required: >= 90%
 DEFAULT_REGION = "13000,13000,2000,2000"                      # v23: x0, y0, w, h of the default (small) region (mosaic
 LARGE_REGION = "9904,9904,8192,8192"                          # pixels, zero-based); the large region, same center
 if os.environ.get("MM_BANDS"):                                # v19: the band list of the section
