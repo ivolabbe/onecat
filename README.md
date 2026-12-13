@@ -1,6 +1,6 @@
 # onecat
 
-*One catalog to rule them all.*
+*One catalog is all you need.*
 
 One detection image, one segmentation map, one catalog. onecat builds a multi-band detection image that is a matched
 filter for every SED in a bank of templates at once (max-matched), records which templates detect each source, and

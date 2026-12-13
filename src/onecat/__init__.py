@@ -1,4 +1,4 @@
-"""onecat: one catalog to rule them all.
+"""onecat: one catalog is all you need.
 
 One detection image, one segmentation map, one catalog.
 SED-matched multi-band detection (max-matched over a bank of SED templates), with the template bits needed to select
