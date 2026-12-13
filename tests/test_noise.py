@@ -103,7 +103,7 @@ def test_region_factors_at_a_kernel_scale_include_the_pixel_correlations():
 
 
 def test_region_offsets_measure_the_background_of_each_region(caplog):
-    """A pedestal of 0.3 sigma in one region: its offset reads 0.3, the others 0, and the out-of-range offset warns."""
+    """A pedestal of 0.3 sigma in one region: its offset reads 0.3, the others 0, and the step warns."""
     sci, wht, regions, true = exposure_region_mock()
     sci = sci + np.where(regions == 2, 0.3 * true[2] / 2.0, 0.0).astype(np.float32)   # sigma of region 2 is 1.1 / 2
     with caplog.at_level("WARNING", logger="onecat.noise"):
@@ -111,7 +111,7 @@ def test_region_offsets_measure_the_background_of_each_region(caplog):
     assert rn.offsets[2] == pytest.approx(0.3, abs=0.02)
     assert np.allclose(rn.offsets[[0, 1, 3]], 0.0, atol=0.02)
     assert np.isnan(rn.offsets[4])                                  # too small: not measured
-    assert "background offset outside" in caplog.text and "2: 0.3" in caplog.text
+    assert "background steps between exposure regions" in caplog.text and "2: 0.3" in caplog.text
 
 
 def test_region_rms_applies_the_factor_of_each_pixel():

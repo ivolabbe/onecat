@@ -20,7 +20,7 @@ from onecat.logs import check
 
 log = logging.getLogger(__name__)
 
-OFFSET_LIMIT = 0.1   # background offset (detection sigma) above which region_noise_factors warns
+OFFSET_LIMIT = 0.1   # background step between regions (detection sigma) above which region_noise_factors warns
 
 
 @dataclass(frozen=True)
@@ -171,11 +171,13 @@ def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, 
     for r in range(n_reg):
         log.debug("  region %d: %d blank pixels, factor %.4f, offset %+.4f sigma%s", r, int(n_blank[r]), factors[r],
                   offsets[r], "" if measured[r] else " (too few pixels: factor of all blank pixels)")
-    bad = np.nonzero(measured & (np.abs(offsets) > OFFSET_LIMIT))[0]
-    check(log, abs(offset_all) <= OFFSET_LIMIT and not len(bad),
-          "background offset outside +-%.2f sigma (all blank pixels %+.3f; regions %s): an offset of 0.1 sigma "
-          "changes the false-detection rate at 5 sigma by a factor 1.7; check the background subtraction",
-          OFFSET_LIMIT, offset_all, {int(r): round(float(offsets[r]), 3) for r in bad})
+    # The absolute offset depends on the source mask (UDS 4k F356W: -0.07 to +0.05 sigma between masks at 3 and 5
+    # sigma), so only the steps between regions are checked.
+    bad = np.nonzero(measured & (np.abs(offsets - offset_all) > OFFSET_LIMIT))[0]
+    check(log, not len(bad),
+          "background steps between exposure regions above %.2f sigma (offset of all blank pixels %+.3f; regions %s): "
+          "a step of 0.1 sigma changes the false-detection rate at 5 sigma by a factor 1.7; check the background "
+          "subtraction", OFFSET_LIMIT, offset_all, {int(r): round(float(offsets[r]), 3) for r in bad})
     check(log, n_blank[~measured].sum() <= 0.1 * len(v),
           "%.1f%% of the blank pixels lie in regions with fewer than %d blank pixels, which take the factor of all "
           "blank pixels (expected below 10%%: regions are at least 100 arcsec^2)", 100 * n_blank[~measured].sum() / len(v),

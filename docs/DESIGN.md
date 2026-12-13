@@ -174,7 +174,8 @@ t = oc.threshold_for_purity(table, max_false=0.1)
   factors times kappa, with a warning. Evidence: `onecat noise-check` (`noisecheck.py`; before 2026-12-13 the study
   scripts noise_models_maps.py and pipeline_noise_check.py, in git history); on a 4k UDS section 86 false
   detections above 4 sigma against 256 for the weight regions. `region_noise_factors` also logs the background
-  offset of every region (diagnostic, not subtracted) and warns above 0.1 sigma.
+  offset of every region (diagnostic, not subtracted) and warns on steps between regions above 0.1 sigma (the absolute
+  offset depends on the source mask by about 0.1 sigma).
 
 ## Logging
 
