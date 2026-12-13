@@ -67,13 +67,16 @@ win = chi.window(scis, whts)                                            # the sa
 chi.write("uds_chi_pos.fits")                                           # and uds_chi_pos_meta.json
 ```
 
-Per-band matched filters (Lang & Hogg 2026): every band keeps its own PSF, no PSF matching. `combine` is `union`,
-`weighted` (a threshold per template from `Template.prior`) or `bayes` (mixture over the bank with an exponential flux
-prior); G comes from the statistic's distribution on Gaussian noise (`null="mc"`):
+The default is the exact filter: per-band matched filters on the native bands (Lang & Hogg 2026), every band with its
+own kernel, no PSF matching. The noise is the weight-map rms times the empty-sky factor times κ of the pixel
+correlations, all derived by `DetectionImage.build`. `combine` is `union` (default), `weighted` (a threshold per
+template from `Template.prior`) or `bayes` (mixture over the bank with an exponential flux prior); G comes from the
+statistic's distribution on Gaussian noise. `oc.STACK` is the stack filter on PSF-matched bands.
 
 ```python
-cfg = oc.DetectConfig(filter="exact", combine="bayes", null="mc")
-kern = oc.profile_kernels(psfs, profile)                     # PSF_b * source profile per band; default: one Gaussian
+cfg = oc.DetectConfig(combine="bayes")                       # filter="exact", null="mc", noise="rms_corr"
+kern = oc.source_kernels(psfs, re_pix=1.75)                  # PSF_b x exponential source; default: one 3.5 px Gaussian
+print([oc.effective_fwhm(k) for k in kern])                  # closest Gaussian FWHM (px) and overlap per band
 det = oc.DetectionImage.build(bands, bank, cfg, kernels=kern)                  # optional corr= (band_correlation)
 run = oc.make_catalog(bands, bank, cfg, kernels=kern)                          # purity threshold on G, SEP, catalog
 seg = oc.segment(det.g, det.thresh_sigma, oc.SegmentConfig(backend="saddle"))  # legacypipe saddle-point deblending
@@ -102,7 +105,7 @@ oc.write_total_image(bands, det, "uds_total.fits")           # also writes uds_t
 |---|---|
 | `<name>.fits` | G, the unit-normal significance (float32); header KEFF, DETTHR (SEP threshold, σ), FLAGTHR, KERNFWHM, NTEMPL, TMPLnnn, SIGMnnn |
 | `<name>_template.fits` | index of the winning template per pixel (int16, −1 without data) |
-| `<name>_flags.fits` | flag map: bit k where template k alone is above its threshold |
+| `<name>_flags.fits` | flag map: bit k where S_k of template k is above the union's threshold |
 | `<name>_meta.json` | bands, templates and weights, noise factors, σ_k, K_eff, thresholds, kernel; exact filter: combine, kernels, band correlations, null table, flux prior |
 | `<name>_snr.fits` | exact filter: S/N of the winning template per pixel (float32) |
 

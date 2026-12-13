@@ -1,15 +1,19 @@
 """aperpy drop-in: build the onecat detection image of an aperpy detection group, at the path aperpy reads.
 
-    onecat aperpy <aperpy config dir> <detection nickname> [--kernel f444w]
+    onecat aperpy <aperpy config dir> <detection nickname> [--filter exact|stack] [--kernels gauss|psf]
 
-reads the aperpy config (read-only): the group's bands, their PSF-matched science and weight images (as
-convolve_images.py names them: <sci>_<KERNEL>-matched.fits, <wht>_<KERNEL>-matched.fits) and the output directory,
+reads the aperpy config (read-only): the group's bands, their science and weight images and the output directory,
 and writes G with its template map, flag map and meta to
 
     DIR_CATALOGS/<nickname>_onecat/<nickname>_onecat.fits[.gz]
 
 the detection image aperpy's source_extract.py reads for DETECTION_GROUPS[group]['method'] = 'onecat'. There, SEP
 runs on it without a filter at the header threshold DETTHR, and onecat.detection_columns adds det_* to the catalog.
+
+Exact filter (default): the native science images (DETECTION_IMAGES) and their weights (WHT_REPLACE, as in
+convolve_images.py), every band with its own kernel: one Gaussian (DETECTION_PARAMS kernelfwhm), or, with kernels =
+"psf", the band's PSF (DIR_PSFS/<band>_psf.fits) convolved with an exponential source of half-light radius
+re_arcsec. Stack filter: the PSF-matched images (<sci>_<KERNEL>-matched.fits, <wht>_<KERNEL>-matched.fits).
 """
 from __future__ import annotations
 
@@ -26,6 +30,7 @@ from onecat.bands import Bands
 from onecat.config import DetectConfig, SegmentConfig
 from onecat.detimage import DetectionImage
 from onecat.io import write_detection
+from onecat.matched import effective_fwhm, source_kernels
 from onecat.pipeline import CatalogConfig, make_catalog
 from onecat.templates import covered_bank, default_bank
 
@@ -44,14 +49,22 @@ def load_config(config_dir: str | Path) -> ModuleType:
     return mod
 
 
-def group_inputs(cfg: ModuleType, nickname: str, kernel: str) -> tuple[list[str], dict[str, tuple[str, str]], Path]:
-    """(bands, {band: (matched science, matched weight)}, output path of G) for an aperpy detection group."""
+def group_inputs(cfg: ModuleType, nickname: str, kernel: str | None) -> tuple[list[str], dict[str, tuple[str, str]], Path]:
+    """(bands, {band: (science, weight)}, output path of G) for an aperpy detection group: the images PSF-matched to
+    the band `kernel`, or the native ones (kernel None; the weight as convolve_images.py finds it)."""
     group = cfg.DETECTION_GROUPS[nickname.split("_")[0]]
     bands = [b.lower() for b in group["filters"]]
     skyext = getattr(cfg, "SKYEXT", "")
     files = {}
     for b in bands:
         sci = cfg.DETECTION_IMAGES[b]
+        if kernel is None:
+            old, new = getattr(cfg, "WHT_REPLACE", (f"sci{skyext}", "wht"))
+            wht = sci.replace(cfg.DIR_OUTPUT, cfg.DIR_IMAGES).replace(old, new)
+            if wht == sci:
+                raise ValueError(f"{sci}: no weight name from WHT_REPLACE {(old, new)}")
+            files[b] = (sci, wht)
+            continue
         msci = sci.replace(f"{skyext}.fits", f"{skyext}_{kernel}-matched.fits")
         mwht = sci.replace(f"_sci{skyext}.fits", f"_wht_{kernel}-matched.fits")
         if msci == sci or mwht == sci:
@@ -79,32 +92,62 @@ def detection_params(acfg: ModuleType, cfg: DetectConfig, seg_cfg: SegmentConfig
     return cfg, seg_cfg
 
 
+def band_kernels(acfg: ModuleType, bands: list[str], re_arcsec: float) -> list:
+    """One kernel per band: its PSF (DIR_PSFS/<band>_psf.fits) convolved with an exponential source of half-light
+    radius re_arcsec (0: the PSF)."""
+    psfs = []
+    for b in bands:
+        path = Path(acfg.DIR_PSFS) / f"{b}_psf.fits"
+        if not path.exists():
+            raise FileNotFoundError(f"{path}: kernels='psf' needs the PSF of every band (aperpy's make_psfs.py)")
+        psf = fits.getdata(path).astype(float)
+        psfs.append(psf[: psf.shape[0] - 1 + psf.shape[0] % 2, : psf.shape[1] - 1 + psf.shape[1] % 2])   # odd size
+    kern = source_kernels(psfs, re_arcsec / float(acfg.PIXEL_SCALE))
+    for b, k in zip(bands, kern, strict=True):
+        log.info("%s kernel: closest Gaussian FWHM %.2f px (overlap %.3f)", b, *effective_fwhm(k))
+    return kern
+
+
 def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg: DetectConfig = DetectConfig(),
-          cat_cfg: CatalogConfig | None = CatalogConfig(), seg_cfg: SegmentConfig = SegmentConfig()) -> Path:
+          cat_cfg: CatalogConfig | None = CatalogConfig(), seg_cfg: SegmentConfig = SegmentConfig(),
+          kernels: str = "gauss", re_arcsec: float = 0.07) -> Path:
     """Build and write the detection products of an aperpy detection group; returns the path of G.
 
-    cat_cfg: the full run (onecat.pipeline.make_catalog): threshold from the negated data (at most max_false false
-    detections in the faintest factor of two), SEP once, segmentation map and simple catalog next to G. None: G only, at
-    cfg.thresh_sigma.
+    Args:
+        kernel: stack filter: the band the images are PSF-matched to (default the config's MATCH_BAND).
+        cfg: cfg.filter "exact" (default) reads the native images, "stack" the PSF-matched ones.
+        cat_cfg: the full run (onecat.pipeline.make_catalog): threshold from the negated data (p_astro), SEP once,
+            segmentation map and simple catalog next to G. None: G only, at cfg.thresh_sigma.
+        kernels: exact filter: "gauss" (one Gaussian of cfg.kernel_fwhm for every band) or "psf" (band_kernels).
+        re_arcsec: half-light radius of the exponential source of the "psf" kernels.
     """
     acfg = load_config(config_dir)
     cfg, seg_cfg = detection_params(acfg, cfg, seg_cfg)
-    kernel = kernel or getattr(acfg, "MATCH_BAND", None)
-    if kernel is None:
-        raise ValueError("pass kernel= (the band the images are PSF-matched to): the aperpy config has no MATCH_BAND")
-    bands, files, out = group_inputs(acfg, nickname, kernel.lower())
+    if kernels not in ("gauss", "psf"):
+        raise ValueError(f"kernels must be 'gauss' or 'psf', not {kernels!r}")
+    exact = cfg.filter == "exact"
+    if exact:
+        bands, files, out = group_inputs(acfg, nickname, None)
+        what = "native images and weights"
+    else:
+        kernel = kernel or getattr(acfg, "MATCH_BAND", None)
+        if kernel is None:
+            raise ValueError("pass kernel= (the band the images are PSF-matched to): the aperpy config has no MATCH_BAND")
+        bands, files, out = group_inputs(acfg, nickname, kernel.lower())
+        what = "PSF-matched images (run aperpy's convolve_images.py first)"
     missing = [f for pair in files.values() for f in pair if not Path(f).exists()]
     if missing:
-        raise FileNotFoundError(f"PSF-matched images not found (run aperpy's convolve_images.py first): {missing}")
+        raise FileNotFoundError(f"{what} not found: {missing}")
+    kern = band_kernels(acfg, bands, re_arcsec) if exact and kernels == "psf" else None
     b = Bands.from_fits(files)
     bank = covered_bank(default_bank(bands), b.coverage(), cfg.min_coverage)
     header = WCS(fits.getheader(files[bands[0]][0])).to_header()
     out.parent.mkdir(parents=True, exist_ok=True)
     if cat_cfg is None:
-        det = DetectionImage.build(b, bank, cfg)
+        det = DetectionImage.build(b, bank, cfg, kernels=kern)
         write_detection(det, out, header=header)
     else:
         b.wcs = WCS(header)
-        det = make_catalog(b, bank, cfg, seg_cfg, cat_cfg, path=out, header=header).det
-    log.info("wrote %s (threshold %.3f sigma, K_eff %.2f)", out, det.thresh_sigma, det.k_eff)
+        det = make_catalog(b, bank, cfg, seg_cfg, cat_cfg, path=out, header=header, kernels=kern).det
+    log.info("wrote %s (%s filter, threshold %.3f sigma)", out, det.filter, det.thresh_sigma)
     return out

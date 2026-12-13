@@ -137,7 +137,7 @@ def test_onecat_and_aperpy_build_the_same_detection_image():
     flux = [0, 0, 0, 0, 0, 0, 30, 60, 30, 0, 0]                  # a line-ish source in F335M (+ neighbors)
     bands, _ = m.mock_bands(rng, (200, 200), sources=[(100, 100, flux)])
     bank = oc.default_bank(list(m.BANDS))
-    det = oc.DetectionImage.build(bands, bank, oc.DetectConfig())
+    det = oc.DetectionImage.build(bands, bank, oc.STACK)
     scis = [bands.read_band(i)[0] for i in range(len(m.BANDS))]
     rmss = [rescaled_rms(bands.read_band(i)[1], det.noise[i]) for i in range(len(m.BANDS))]
     w = np.array([t.weights for t in bank])

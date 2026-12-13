@@ -4,6 +4,7 @@ import pytest
 from scipy.signal import fftconvolve
 
 from onecat import (
+    STACK,
     Bands,
     DetectionImage,
     InjectConfig,
@@ -11,6 +12,7 @@ from onecat import (
     completeness,
     empty_positions,
     gaussian_kernel,
+    kernel_norm,
     logistic_fit,
     render_source,
     segment,
@@ -41,26 +43,33 @@ def test_empty_positions_avoid_segments_and_edges():
     assert not np.any((x > 86) & (x < 113) & (y > 86) & (y < 113))
 
 
-def test_completeness_matches_the_matched_filter_prediction():
-    """One band, one template (K_eff = 1, so G = S): 50% where the expected smoothed peak equals the threshold."""
+@pytest.mark.parametrize("filt", ["exact", "stack"])
+def test_completeness_matches_the_matched_filter_prediction(filt):
+    """One band, one template (G = S): 50% where the expected smoothed peak equals the threshold."""
     rng = np.random.default_rng(14)
     shape = (700, 700)
     sci = rng.normal(0, 1, shape).astype(np.float32)
     bands = Bands(["f444w"], [sci], [np.ones(shape, np.float32)])
     bank = [Template("flat", np.ones(1))]
-    det = DetectionImage.build(bands, bank)
-    assert det.k_eff == pytest.approx(1.0, abs=0.02)
     psf = psf_stamp()
-    kern = gaussian_kernel(det.kernel_fwhm)
+    if filt == "stack":
+        det = DetectionImage.build(bands, bank, STACK)
+        assert det.k_eff == pytest.approx(1.0, abs=0.02)
+        kern, rms = gaussian_kernel(det.kernel_fwhm), det.sigmas[0]
+    else:
+        det = DetectionImage.build(bands, bank)                    # exact filter, rms x corr noise, G from its null
+        assert det.thresh_flag == pytest.approx(det.thresh_sigma, abs=0.05)
+        kern = det.kernels[0]
+        rms = det.noise[0].factors[0] * kernel_norm(kern)          # the smoothed noise: rms x kappa x |K|
     peak = fftconvolve(render_source(psf, (41, 41), 20, 20, 0.0), kern, mode="same").max()
     cfg = InjectConfig(re_pix=0.0, zeropoint=0.0)
-    m_pred = -2.5 * np.log10(det.thresh_flag * det.sigmas[0] / peak)
+    m_pred = -2.5 * np.log10(det.thresh_flag * rms / peak)
     seg = segment(det.g, det.thresh_sigma)
     pos = empty_positions(rng, seg.segmap, np.ones(shape, bool), 120, margin=70)
     mags = m_pred + np.linspace(-1.0, 1.0, 11)
-    res = completeness(bands, det, psf, [1.0], mags, pos, cfg)
+    res = completeness(bands, det, [psf], [1.0], mags, pos, cfg)
     m50, _ = logistic_fit(res["mag"], res["detected"])
-    assert abs(m50 - m_pred) < 0.05, (m50, m_pred)          # measured: -0.025 mag
+    assert abs(m50 - m_pred) < 0.05, (m50, m_pred)          # measured: stack -0.025 mag
 
 
 def _one_band(sci):

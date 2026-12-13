@@ -137,11 +137,16 @@ t = oc.threshold_for_purity(table, max_false=0.1)
   (`psf, shape, x, y, re_pix, n, q, theta`), so the two can later merge into one injection package.
 - **aperpy drop-in**: onecat writes G at aperpy's detection-image path with the threshold in its header; aperpy's
   SEP call runs on it without a filter and `onecat.detection_columns` adds the det_* columns (A1-A3).
-- **Exact filter as an option** (`DetectConfig.filter="exact"`, 2026-12-13): the stack filter stays the default
-  until the v22 injections compare them on UDS. Both have unit variance on white noise; the exact filter adds per-band
-  kernels (no PSF matching), the maximum-likelihood flux, the weighted and Bayesian combinations and a G scale from
-  the null distribution. Band correlations (`corr=`) are off by default: their cause and stability are under study
+- **Exact filter is the default** (`DetectConfig.filter="exact"`, `null="mc"`, `combine="union"`; decision
+  2026-12-13). Native bands, each with its own kernel (no PSF matching), the maximum-likelihood flux, the weighted
+  and Bayesian combinations and a G scale from the null distribution. `onecat.STACK` keeps the stack filter on
+  PSF-matched bands. Band correlations (`corr=`) are off by default: their cause and stability are under study
   (studies/detection/sim/noise_diag).
+- **Noise of the exact filter is derived in the library** (`noise="rms_corr"`, 2026-12-13): weight-map rms × empty-sky
+  factor per weight region × κ of the pixel correlations for the band's kernel. No noise step lives in a driver
+  script.
+- **Flag bits at the union threshold** (2026-12-13): bit k where S_k ≥ the union's threshold on the S/N, under every
+  combination, so a bit selection means the same in every run and does not depend on the prior.
 - **Thresholds on G for the exact filter**: the statistic of the weighted and Bayesian combinations is not a function
   of det_snr alone, so the purity threshold of `make_catalog` is found on G (det_peak) directly.
 - **Saddle-point segmentation** reimplements legacypipe's peak test (BSD-3-Clause, commit ce11c33,

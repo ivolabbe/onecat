@@ -41,7 +41,7 @@ def write_detection(det: DetectionImage, path: str | Path, header: fits.Header |
     if np.isfinite(det.k_eff):                                   # exact filter with the "mc" null: no K_eff
         head["KEFF"] = (round(det.k_eff, 4), "effective number of independent templates")
     head["DETTHR"] = (round(det.thresh_sigma, 4), "SEP threshold on this image (sigma; no filter)")
-    head["FLAGTHR"] = (round(det.thresh_flag, 4), "single-template threshold on S_k (flag map)")
+    head["FLAGTHR"] = (round(det.thresh_flag, 4), "threshold on S_k of the flag map (the union's)")
     head["KERNFWHM"] = (det.kernel_fwhm, "Gaussian smoothing FWHM (px), every template")
     head["NTEMPL"] = (len(det.bank), "templates")
     for i, (name, s) in enumerate(zip(det.names, det.sigmas)):
@@ -63,7 +63,10 @@ def write_detection(det: DetectionImage, path: str | Path, header: fits.Header |
     if det.filter == "exact":
         meta.update(kernels=[k.tolist() for k in det.kernels], corr=None if det.corr is None else det.corr.tolist(),
                     null=None if det.null is None else {"stat": det.null.stat.tolist(), "g": det.null.g.tolist()},
-                    flux_scale=None if det.flux_scale is None else det.flux_scale.tolist())
+                    flux_scale=None if det.flux_scale is None else det.flux_scale.tolist(),
+                    kappa=None if det.kappa is None else [float(k) for k in det.kappa],
+                    null_union=None if det.null_union is None or det.null_union is det.null else
+                    {"stat": det.null_union.stat.tolist(), "g": det.null_union.g.tolist()})
     sibling(path, "_meta.json").write_text(json.dumps(meta, indent=1))
 
 
@@ -75,10 +78,15 @@ def read_detection(path: str | Path) -> DetectionImage:
     extra = {}
     if exact:
         null = meta.get("null")
+        null = None if null is None else NullTable(np.array(null["stat"]), np.array(null["g"]))
+        nu = meta.get("null_union")
         extra = {"filter": "exact", "combine": meta["combine"], "kernels": [np.array(k) for k in meta["kernels"]],
                      "corr": None if meta.get("corr") is None else np.array(meta["corr"]),
-                     "null": None if null is None else NullTable(np.array(null["stat"]), np.array(null["g"])),
+                     "null": null,
+                     "null_union": ((null if meta["combine"] == "union" else None) if nu is None
+                                    else NullTable(np.array(nu["stat"]), np.array(nu["g"]))),
                      "flux_scale": None if meta.get("flux_scale") is None else np.array(meta["flux_scale"]),
+                 "kappa": None if meta.get("kappa") is None else np.array(meta["kappa"]),
                      "smax": fits.getdata(sibling(path, "_snr.fits" + (".gz" if gz else "")))}
     return DetectionImage(
         g=fits.getdata(path),

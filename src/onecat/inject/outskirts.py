@@ -12,6 +12,7 @@ noise peaks that the negated data give.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 
 import numpy as np
 from astropy.table import Table
@@ -20,22 +21,22 @@ from onecat.bands import Bands
 from onecat.catalog import detection_columns
 from onecat.config import SegmentConfig
 from onecat.detimage import DetectionImage
-from onecat.inject.completeness import InjectConfig
-from onecat.inject.render import render_source
+from onecat.inject.completeness import InjectConfig, per_band_psfs, render_bands
 from onecat.segment import segment
 
 log = logging.getLogger(__name__)
 
 
-def induced_detections(bands: Bands, det: DetectionImage, psf: np.ndarray, sources: Table, positions: np.ndarray,
+def induced_detections(bands: Bands, det: DetectionImage, psf: np.ndarray | Sequence[np.ndarray], sources: Table,
+                       positions: np.ndarray,
                        cfg: InjectConfig = InjectConfig(),
                        seg_cfg: SegmentConfig = SegmentConfig()) -> tuple[Table, Table]:
     """Inject each source at its position and list the detections it adds besides its own.
 
     Args:
-        bands: the data bands (PSF-matched to `psf`).
+        bands: the data bands of the detection image.
         det: the catalog's detection image (its noise, sigma_k, K_eff and threshold are reused).
-        psf: PSF of the bands.
+        psf: PSF of the bands: one array (PSF-matched bands) or one per band (native bands, exact filter).
         sources: one row per injection: flux_<band> for every band (image units), re_pix (semi-major half-light
             radius, px; 0: point source), n (Sersic index), q (axis ratio), theta (radians from +x toward +y).
         positions: (len(sources), 2) empty positions (x, y), zero-based.
@@ -51,6 +52,7 @@ def induced_detections(bands: Bands, det: DetectionImage, psf: np.ndarray, sourc
         raise ValueError(f"sources need flux_<band> columns: missing {missing}")
     if len(positions) != len(sources):
         raise ValueError("one position per source row")
+    psfs = per_band_psfs(psf, len(bands.names))
     h = cfg.window // 2
     rows, induced = [], []
     for i, (src, (x, y)) in enumerate(zip(sources, positions)):
@@ -58,12 +60,12 @@ def induced_detections(bands: Bands, det: DetectionImage, psf: np.ndarray, sourc
         r0, c0 = max(0, iy - h), max(0, ix - h)
         r1, c1 = min(bands.shape[0], iy + h), min(bands.shape[1], ix + h)
         scis, whts = bands.read_window(r0, r1, c0, c1)
-        stamp = render_source(psf, (r1 - r0, c1 - c0), x - c0, y - r0, float(src["re_pix"]), float(src["n"]),
+        stamps = render_bands(psfs, (r1 - r0, c1 - c0), x - c0, y - r0, float(src["re_pix"]), float(src["n"]),
                               float(src["q"]), float(src["theta"]))
         base = segment(DetectionImage.build(Bands(bands.names, scis, whts), det.bank, like=det).g, det.thresh_sigma,
                        seg_cfg).segmap
-        win = Bands(bands.names, [s + (float(src[f"flux_{b}"]) * stamp).astype(np.float32)
-                                  for s, b in zip(scis, bands.names)], whts)
+        win = Bands(bands.names, [s + (float(src[f"flux_{b}"]) * st).astype(np.float32)
+                                  for s, b, st in zip(scis, bands.names, stamps, strict=True)], whts)
         img = DetectionImage.build(win, det.bank, like=det)
         seg = segment(img.g, det.thresh_sigma, seg_cfg)
         own_found = False

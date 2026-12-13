@@ -58,6 +58,9 @@ COMBINES = ("union", "weighted", "bayes")
 HALF_LOG_2PI = 0.5 * np.log(2.0 * np.pi)
 
 
+FWHM_PER_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
+
+
 def correlate(image: np.ndarray, kernel: np.ndarray) -> np.ndarray:
     """The image correlated with the kernel, zero outside the image, same shape (float32).
 
@@ -288,7 +291,8 @@ def statistic(n_maps: Sequence[np.ndarray], w_maps: Sequence[np.ndarray], oks: S
         logw: (K,) ln prior weights (normalized); default equal weights.
         flux_scale: (K,) F0_k (bayes).
         corr: band correlation matrix or None.
-        thresh: threshold on the statistic for the flag bits (bit k where term_k >= thresh); None: no bits.
+        thresh: threshold on the S/N for the flag bits (bit k where S_k >= thresh, whichever combination: a bit
+            means the same in every run); None: no bits.
         inner: the part of the maps to return (strips drop their margins).
 
     Returns:
@@ -321,7 +325,7 @@ def statistic(n_maps: Sequence[np.ndarray], w_maps: Sequence[np.ndarray], oks: S
         smax = np.where(better, s, smax).astype(np.float32)
         stat = np.logaddexp(stat, term) if combine == "bayes" else best
         if thresh is not None:
-            bits |= (term >= thresh).astype(dtype) << dtype(k)
+            bits |= (s >= thresh).astype(dtype) << dtype(k)
     return stat, kmax, smax, bits
 
 
@@ -413,3 +417,47 @@ def profile_kernels(psfs: Sequence[np.ndarray], profile: np.ndarray | None = Non
         k = k[cy - h:cy + h + 1, cx - h:cx + h + 1]
         out.append(k / k.sum())
     return out
+
+
+def source_kernels(psfs: Sequence[np.ndarray], re_pix: float, n: float = 1.0, size: int | None = None
+                   ) -> list[np.ndarray]:
+    """K_b = PSF_b convolved with a circular Sersic source of half-light radius re_pix and index n (re_pix = 0: the
+    PSF), rendered with the pixel integration of the injections (inject.render_source); unit sum, size x size px
+    (odd; default the PSF size). The matched filter of that source in band b."""
+    from onecat.inject.render import render_source
+
+    out = []
+    for p in psfs:
+        p = np.asarray(p, np.float64)
+        c = p.shape[0] // 2
+        out.append(render_source(p, p.shape, c, c, re_pix, n))
+    return profile_kernels(out, None, size)
+
+
+def effective_fwhm(kernel: np.ndarray) -> tuple[float, float]:
+    """(FWHM in px, overlap) of the circular Gaussian closest to the kernel: the one with the largest overlap
+
+        sum(K g) / (|K| |g|)
+
+    which is the S/N a source of profile K keeps in white noise when the Gaussian is the filter in place of K."""
+    from scipy.optimize import minimize_scalar
+
+    k = np.asarray(kernel, np.float64)
+    yy, xx = np.indices(k.shape)
+    r2 = (yy - k.shape[0] // 2) ** 2 + (xx - k.shape[1] // 2) ** 2
+    norm = np.sqrt((k ** 2).sum())
+
+    def loss(fwhm: float) -> float:
+        g = np.exp(-r2 / (2 * (fwhm / FWHM_PER_SIGMA) ** 2))
+        return -float((k * g).sum() / (norm * np.sqrt((g ** 2).sum())))
+
+    res = minimize_scalar(loss, bounds=(0.5, k.shape[0] / 2), method="bounded", options={"xatol": 1e-4})
+    return float(res.x), float(-res.fun)
+
+
+def gaussian_overlap(kernel: np.ndarray, fwhm: float) -> float:
+    """Overlap of the kernel with the circular Gaussian of the given FWHM (px); see effective_fwhm."""
+    k = np.asarray(kernel, np.float64)
+    yy, xx = np.indices(k.shape)
+    g = np.exp(-((yy - k.shape[0] // 2) ** 2 + (xx - k.shape[1] // 2) ** 2) / (2 * (fwhm / FWHM_PER_SIGMA) ** 2))
+    return float((k * g).sum() / np.sqrt((k ** 2).sum() * (g ** 2).sum()))

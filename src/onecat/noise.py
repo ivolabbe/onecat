@@ -77,6 +77,47 @@ def white_noise(rng: np.random.Generator, rmss: list[np.ndarray], clip: float = 
     return out
 
 
+def central(shape: tuple[int, int], size: int) -> tuple[slice, slice]:
+    """The central size x size px of an image of the given shape (all of it where it is smaller)."""
+    ny, nx = shape
+    return (slice((ny - min(ny, size)) // 2, (ny + min(ny, size)) // 2),
+            slice((nx - min(nx, size)) // 2, (nx + min(nx, size)) // 2))
+
+
+def pixel_autocorrelation(z: np.ndarray, mask: np.ndarray, r: int = 6, size: int = 2048) -> np.ndarray:
+    """rho (2r + 1, 2r + 1): autocorrelation of the normalized noise z = sci / rms on empty sky (mask True) at lags up
+    to r px, rho[r, r] = 1, from pixel pairs that are both on empty sky, in the central size x size px of the image.
+    Drizzled pixels are correlated over a few pixels; 6 px covers the detection kernel."""
+    sl = central(z.shape, size)
+    m = np.asarray(mask[sl], np.float64)
+    zm = np.where(mask[sl], z[sl], 0.0).astype(np.float64)
+    zm -= m * (zm.sum() / max(m.sum(), 1.0))
+    power = lambda a: np.fft.fftshift(np.fft.irfft2(np.abs(np.fft.rfft2(a)) ** 2, s=a.shape))
+    acf = power(zm) / np.maximum(power(m), 1.0)
+    cy, cx = acf.shape[0] // 2, acf.shape[1] // 2
+    return acf[cy - r:cy + r + 1, cx - r:cx + r + 1] / acf[cy, cx]
+
+
+def correlation_factor(kernel: np.ndarray, rho: np.ndarray) -> float:
+    """kappa: the noise of an image filtered with `kernel` over its value for independent pixels, for pixel noise with
+    autocorrelation rho (pixel_autocorrelation). Closed form, no simulated noise:
+
+        kappa^2 = sum_d A(d) rho(d) / A(0),   A(d) = sum_i K_i K_(i+d)  (the autocorrelation of the kernel)
+
+    summed over the lags of rho."""
+    from scipy.signal import fftconvolve
+
+    k = np.asarray(kernel, np.float64)
+    a = fftconvolve(k, k[::-1, ::-1])                            # A(d), lag 0 at the center
+    r = rho.shape[0] // 2
+    cy, cx = a.shape[0] // 2, a.shape[1] // 2
+    pad = max(0, r - min(cy, cx))
+    if pad:
+        a = np.pad(a, pad)
+        cy, cx = cy + pad, cx + pad
+    return float(np.sqrt(max((a[cy - r:cy + r + 1, cx - r:cx + r + 1] * rho).sum() / a[cy, cx], 0.0)))
+
+
 def _negative_half_sigma(x: np.ndarray) -> float:
     """Width of a zero-mean Gaussian fitted to the negative half of the histogram of x (200 bins over +-6 sigma)."""
     _, _, std = sigma_clipped_stats(x, sigma=3.0)

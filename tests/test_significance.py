@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from onecat import DetectionImage, default_bank, gaussianize, snr_from_significance
+from onecat import STACK, DetectionImage, default_bank, gaussianize, snr_from_significance
 
 from conftest import BANDS, mock_bands
 
@@ -41,7 +41,7 @@ def test_pure_noise_gives_a_unit_normal_significance():
     rng = np.random.default_rng(1)
     bands, _ = mock_bands(rng, (500, 500), rms=rng.uniform(0.5, 2.0, len(BANDS)))
     bank = default_bank(BANDS)
-    det = DetectionImage.build(bands, bank)
+    det = DetectionImage.build(bands, bank, STACK)
     g = det.g
     assert g.dtype == np.float32 and det.kmax.min() >= 0
     # K_eff is calibrated at the median of the maximum, so G is unit-normal at the median and in the upper tail

@@ -23,14 +23,20 @@ class DetectConfig:
         min_coverage: a template is kept only if its main band covers at least this fraction of the footprint (0.1:
             keeps the UDS medium bands F335M and F480M, 16% of the field)
             (templates.covered_bank); patchy bands still count in every other template.
-        filter: "stack": each template's per-pixel S/N stack smoothed with the one Gaussian (the bands share one PSF);
-            "exact": every band correlated with its own kernel, inverse-variance weighted, then combined per template
-            (onecat.matched; Lang & Hogg 2026): exact at depth steps, gaps and edges, and bands keep their own PSF.
+        filter: "exact" (default): every native band correlated with its own kernel and weighted by its inverse
+            variance, then combined per template (onecat.matched; Lang & Hogg 2026); bands keep their own PSF.
+            "stack": the bands PSF-matched to one PSF, each template's per-pixel S/N stack smoothed with the one
+            Gaussian (the default until 2026-12-13).
         combine: exact filter only: "union" (maximum S/N over the templates), "weighted" (union with a threshold per
             template from its prior weight) or "bayes" (marginal likelihood ratio over the templates and an
             exponential flux prior).
-        null: "keff": G = Phi^-1(Phi(S_max)^K_eff) (union only); "mc": G from the distribution of the statistic on
-            Gaussian noise (onecat.matched.null_table; exact filter only).
+        null: "mc" (default): G from the distribution of the statistic on Gaussian noise (onecat.matched.null_table;
+            exact filter only). "keff": G = Phi^-1(Phi(S_max)^K_eff) (union only; the stack filter's).
+        noise: exact filter: "rms_corr" (default): per band, the weight-map rms times its empty-sky factors
+            (noise.noise_factors) and times kappa, the factor of the pixel correlations for the band's kernel
+            (noise.correlation_factor, from the autocorrelation of the blank sky of a first detection pass).
+            "weight": the weight-map rms as it is. The stack filter always takes the weight-map rms.
+        n_regions: weight regions of the empty-sky noise factors.
         flux_snr: bayes: scale of the exponential flux prior, in units of each template's median flux error.
         null_draws: noise draws per sample pixel for the "mc" null (4000 sample pixels at most).
     """
@@ -41,11 +47,16 @@ class DetectConfig:
     grid_pixels: float = 1e6
     use_snr: float = 5.0
     min_coverage: float = 0.1
-    filter: str = "stack"
+    filter: str = "exact"
     combine: str = "union"
-    null: str = "keff"
+    null: str = "mc"
     flux_snr: float = 1.0
     null_draws: int = 500
+    noise: str = "rms_corr"
+    n_regions: int = 3
+
+
+STACK = DetectConfig(filter="stack", null="keff")              # the PSF-matched stack filter (default until 2026-12-13)
 
 
 @dataclass(frozen=True)

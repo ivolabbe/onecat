@@ -38,7 +38,27 @@ Input layout (`data/`, or what `make_mock.py` writes): `uds_<band>_sci.fits` (10
 onecat's bits, the ABC-Kron checks, the QA percentages, the 50% completeness magnitudes per stack and per SED bit, and
 the runtime.
 
-## Results (2026-12-11)
+## Results with the exact filter (onecat's default since 2026-12-13)
+
+UDS cutout, 2026-12-13, runtime 191 s: detection on the native bands, one 3.5 px Gaussian per band, noise rms × corr
+(κ = 1.34–1.45 in HST and NIRCam SW, 1.57–1.64 in LW), union over 15 templates, threshold at p_astro = 0.8.
+
+| | UDS cutout (`data/`) |
+|---|---|
+| onecat sources | 158 |
+| threshold: G / det_snr | 4.14 sigma / 4.65 |
+| aperpy rows / use_phot | 158 / 107 |
+| ABC-Kron: rows with tot_cor_abc; checks | 106; matching failed (ABC-Kron's own detection misses faint onecat sources) |
+| QA faintest 100: stack S/N < 2, no band > 3 sigma, 40% or more bands negative | 9%, 16%, 12% |
+| m50 flat f_nu (AB, F444W): union / NIRCam opt / bit flat | 29.59 / 29.55 / 29.55 |
+| m50 F410M line: union / NIRCam opt / bit line_f410m | 28.82 / 28.09 / 28.78 |
+| faintest x2 (det_snr): entries; negated | 4.65-9.31: 76; 9.6% |
+| false, outskirts of real sources (re-injection, n = 1 / n = 4) | 25 +- 6% / 46 +- 8% |
+
+The table below is the stack filter on the PSF-matched bands (threshold rule: at most 10% negated in the faintest
+factor of two).
+
+## Results with the stack filter (2026-12-11)
 
 Runtime on the laptop: 4.6 min (UDS) and 5.8 min (mock); aperpy `source_extract.py` takes 95 s of it, ABC-Kron 35-45 s,
 completeness 72 s, the purity step 45 s (UDS) and 99 s (mock). `ABCKRON_APPLY = 'none'` adds tot_cor_abc next to

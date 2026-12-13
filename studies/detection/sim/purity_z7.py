@@ -49,7 +49,7 @@ def main() -> None:
     banks = {"z7": [oc.Template("z7", np.where(lo >= 1.0, 1.0, 0.0))], "default": oc.default_bank(names)}
     out = {"area_arcmin2": round(area, 3), "units": "det_snr: smoothed noise measured on the data (real noise)", "images": {}}
     for name, bank in banks.items():
-        det = oc.DetectionImage.build(bands, bank, oc.DetectConfig(thresh_sigma=2.0))
+        det = oc.DetectionImage.build(bands, bank, dataclasses.replace(oc.STACK, thresh_sigma=2.0))
         data, neg = oc.negated_snr(bands, det)
         t10 = oc.threshold_for_purity(data, neg, det.thresh_flag, max_false=0.1)
         g10 = float(oc.gaussianize(np.array([t10]), det.k_eff)[0])

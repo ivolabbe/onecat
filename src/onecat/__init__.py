@@ -16,7 +16,7 @@ from onecat.background import (
 from onecat.bands import BAND_EDGES, Bands
 from onecat.catalog import annulus_contrast, detection_columns, template_flags
 from onecat.chimean import ChiMeanImage, chi2_significance, chi_mean, chi_moments, smoothed_snr
-from onecat.config import DetectConfig, SegmentConfig
+from onecat.config import STACK, DetectConfig, SegmentConfig
 from onecat.detimage import DetectionImage, smoothed_max
 from onecat.inject import (
                            InjectConfig,
@@ -37,13 +37,22 @@ from onecat.matched import (
                            NullTable,
                            band_correlation,
                            band_maps,
+                           effective_fwhm,
                            gaussian_kernels,
                            null_table,
                            profile_kernels,
+                           source_kernels,
                            statistic,
                            template_snr,
 )
-from onecat.noise import NoiseFactors, noise_factors, rescaled_rms, white_noise
+from onecat.noise import (
+                           NoiseFactors,
+                           correlation_factor,
+                           noise_factors,
+                           pixel_autocorrelation,
+                           rescaled_rms,
+                           white_noise,
+)
 from onecat.pipeline import CatalogConfig, CatalogRun, aperture_photometry, make_catalog, purity_threshold
 from onecat.purity import (
                            calibrate_threshold,
@@ -79,6 +88,7 @@ __version__ = "0.1.0.dev0"
 __all__ = [
                            "BAND_EDGES",
                            "SHAPE_TEMPLATES",
+                           "STACK",
                            "BackgroundFit",
                            "Bands",
                            "CatalogConfig",
@@ -105,9 +115,11 @@ __all__ = [
                            "chi_moments",
                            "completeness",
                            "continuum_templates",
+                           "correlation_factor",
                            "covered_bank",
                            "default_bank",
                            "detection_columns",
+                           "effective_fwhm",
                            "empty_positions",
                            "exposure_design",
                            "faint_false_fraction",
@@ -133,6 +145,7 @@ __all__ = [
                            "outskirt_fraction",
                            "pastro",
                            "pastro_at",
+                           "pixel_autocorrelation",
                            "profile_kernels",
                            "purity_table",
                            "purity_threshold",
@@ -148,6 +161,7 @@ __all__ = [
                            "smoothed_max",
                            "smoothed_snr",
                            "snr_from_significance",
+                           "source_kernels",
                            "statistic",
                            "subtract_background",
                            "template_flags",

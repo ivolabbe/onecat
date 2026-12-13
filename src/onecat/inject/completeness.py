@@ -51,7 +51,28 @@ class InjectConfig:
     zeropoint: float = 31.4
 
 
-def completeness(bands: Bands, det: DetectionImage | Mapping[str, DetectionImage], psf: np.ndarray, sed: Sequence[float],
+def per_band_psfs(psf: np.ndarray | Sequence[np.ndarray], n_bands: int) -> list[np.ndarray]:
+    """One PSF per band: `psf` itself for every band (PSF-matched bands), or the given sequence (native bands)."""
+    if isinstance(psf, np.ndarray) and psf.ndim == 2:
+        return [psf] * n_bands
+    psfs = [np.asarray(p) for p in psf]
+    if len(psfs) != n_bands:
+        raise ValueError(f"{len(psfs)} PSFs for {n_bands} bands")
+    return psfs
+
+
+def render_bands(psfs: Sequence[np.ndarray], shape: tuple[int, int], x: float, y: float, re_pix: float,
+                 sersic_n: float, q: float = 1.0, theta: float = 0.0) -> list[np.ndarray]:
+    """The unit-total source in every band (render_source per distinct PSF)."""
+    done: dict[int, np.ndarray] = {}
+    for p in psfs:
+        if id(p) not in done:
+            done[id(p)] = render_source(p, shape, x, y, re_pix, sersic_n, q, theta)
+    return [done[id(p)] for p in psfs]
+
+
+def completeness(bands: Bands, det: DetectionImage | Mapping[str, DetectionImage],
+                 psf: np.ndarray | Sequence[np.ndarray], sed: Sequence[float],
                  mags: Sequence[float], positions: np.ndarray, cfg: InjectConfig = InjectConfig(),
                  seg_cfg: SegmentConfig = SegmentConfig()) -> Table:
     """Inject a source of SED `sed` (flux per band relative to the band in which `mags` are given, i.e. sed = 1 in
@@ -60,6 +81,7 @@ def completeness(bands: Bands, det: DetectionImage | Mapping[str, DetectionImage
     Args:
         det: one detection image, or several by name (e.g. max_matched, nircam_opt, union, oracle: each a bank run
             through DetectionImage.build, each at its own threshold).
+        psf: the PSF of the bands: one array (PSF-matched bands) or one per band (native bands, exact filter).
 
     Returns:
         One row per injection and stack: stack, x, y, mag, detected, det_snr, det_flag, det_template.
@@ -68,6 +90,7 @@ def completeness(bands: Bands, det: DetectionImage | Mapping[str, DetectionImage
     sed = np.asarray(sed, float)
     if len(sed) != len(bands.names):
         raise ValueError("sed needs one value per band")
+    psfs = per_band_psfs(psf, len(bands.names))
     h = cfg.window // 2
     rows, n_edge = [], 0
     for x, y in positions:
@@ -75,10 +98,11 @@ def completeness(bands: Bands, det: DetectionImage | Mapping[str, DetectionImage
         r0, c0 = max(0, iy - h), max(0, ix - h)
         r1, c1 = min(bands.shape[0], iy + h), min(bands.shape[1], ix + h)
         scis, whts = bands.read_window(r0, r1, c0, c1)
-        stamp = render_source(psf, (r1 - r0, c1 - c0), x - c0, y - r0, cfg.re_pix, cfg.sersic_n)
+        stamps = render_bands(psfs, (r1 - r0, c1 - c0), x - c0, y - r0, cfg.re_pix, cfg.sersic_n)
         for m in mags:
             flux = 10 ** (-0.4 * (m - cfg.zeropoint))
-            win = Bands(bands.names, [s + (flux * f * stamp).astype(np.float32) for s, f in zip(scis, sed)], whts)
+            win = Bands(bands.names, [s + (flux * f * st).astype(np.float32)
+                                      for s, f, st in zip(scis, sed, stamps, strict=True)], whts)
             for name, d0 in stacks.items():
                 img = DetectionImage.build(win, d0.bank, like=d0)
                 seg = segment(img.g, d0.thresh_sigma, seg_cfg)

@@ -71,24 +71,35 @@ def aperpy(script: str, *args: str, env: dict[str, str], logfile: Path) -> None:
     log.info("aperpy %s: %.0f s", script, time.time() - t)
 
 
-def completeness_run(work: Path, data: Path, n_pos: int = 25, seed: int = 7) -> dict:
-    """Completeness of max-matched and a NIRCam-opt stack (flat f_nu > 1 micron, its own purity threshold) for a flat f_nu
-    and an F410M-line SED, on the same injections; for max-matched also per SED bit (the sample cut on that SED)."""
+def detection_inputs(data: Path) -> tuple:
+    """(band names, bands, detection image, path of G, PSFs) of the detection run: the native bands with one PSF per
+    band for the exact filter (onecat's default), the PSF-matched bands with the F444W PSF for the stack filter."""
     import onecat as oc
     from onecat.adapters.aperpy import group_inputs, load_config
 
     acfg = load_config(HERE / "config")
-    bands, files, gpath = group_inputs(acfg, "ALL", "f444w")
-    b = oc.Bands.from_fits(files)
+    gpath = group_inputs(acfg, "ALL", None)[2]
     det = oc.read_detection(gpath)
+    exact = det.filter == "exact"
+    bands, files, _ = group_inputs(acfg, "ALL", None if exact else "f444w")
+    psfs = [fits.getdata(data / "psfs" / f"{x}_psf.fits").astype(np.float64) for x in (bands if exact else ["f444w"])]
+    return bands, oc.Bands.from_fits(files), det, gpath, psfs if exact else psfs[0]
+
+
+def completeness_run(work: Path, data: Path, n_pos: int = 25, seed: int = 7) -> dict:
+    """Completeness of max-matched and a NIRCam-opt stack (flat f_nu > 1 micron, its own purity threshold) for a flat f_nu
+    and an F410M-line SED, on the same injections; for max-matched also per SED bit (the sample cut on that SED)."""
+    import onecat as oc
+
+    bands, b, det, gpath, psf = detection_inputs(data)
     opt_bank = [oc.Template("nircam_opt", oc.nircam_1_5um_weights(bands))]
-    scan, t_g, _ = oc.purity_threshold(b, opt_bank, replace(oc.DetectConfig(), kernel_fwhm=det.kernel_fwhm))
+    opt_cfg = replace(oc.DetectConfig() if det.filter == "exact" else oc.STACK, kernel_fwhm=det.kernel_fwhm)
+    scan, t_g, _ = oc.purity_threshold(b, opt_bank, opt_cfg, kernels=det.kernels)
     opt = oc.DetectionImage.build(b, opt_bank, like=replace(scan, thresh_sigma=t_g))
     segmap = fits.getdata(str(gpath).replace(".fits", "_segmap.fits"))
     covered = np.all([w > 0 for w in b.read_rows(0, b.shape[0])[1]], axis=0)
     cfg = oc.InjectConfig(re_pix=1.75, window=160, zeropoint=28.9)
     pos = oc.empty_positions(np.random.default_rng(seed), segmap, covered, n_pos, margin=cfg.window // 2)
-    psf = fits.getdata(data / "psfs" / "f444w_psf.fits").astype(np.float64)
     mags = np.arange(26.0, 33.01, 0.5)
     line = dict.fromkeys(bands, 0.05) | {"f410m": 0.05 + 0.95 / 0.43, "f444w": 1.0}   # a line in F410M (and F444W)
     out = {"stacks": {"max_matched": f"G, {len(det.bank)} templates, threshold {det.thresh_sigma:.2f} sigma",
@@ -137,17 +148,12 @@ def purity_run(work: Path, data: Path, seed: int = 3) -> dict:
     bracket the unmeasured profiles). Mock: also the truth sources re-injected with their true profiles, and the
     measured fraction of entries farther than the match radius from every injected source."""
     import onecat as oc
-    from onecat.adapters.aperpy import group_inputs, load_config
-
-    bands, files, gpath = group_inputs(load_config(HERE / "config"), "ALL", "f444w")
-    b = oc.Bands.from_fits(files)
-    det = oc.read_detection(gpath)
+    bands, b, det, gpath, psf = detection_inputs(data)
     segmap = fits.getdata(str(gpath).replace(".fits", "_segmap.fits"))
     valid = np.all([w > 0 for w in b.read_rows(0, b.shape[0])[1]], axis=0)
     cat = Table.read(work / "catalogs/ALL_onecat/ALL_onecat_cat.fits")
     lo = det.thresh_flag
     n_bin = int(np.sum((cat["det_snr"] >= lo) & (cat["det_snr"] < 2 * lo)))
-    psf = fits.getdata(data / "psfs" / "f444w_psf.fits").astype(np.float64)
     cfg = oc.InjectConfig(window=160, match_radius=3.0)
     rng = np.random.default_rng(seed)
     out = {"faint_x2_det_snr": [round(lo, 2), round(2 * lo, 2)], "faint_x2_entries": n_bin,
@@ -163,7 +169,8 @@ def purity_run(work: Path, data: Path, seed: int = 3) -> dict:
     sup = Table.read(next((work / "catalogs/ALL_onecat/f444w").glob("*_SUPER_CATALOG.fits")))
     q = np.clip(np.nan_to_num(np.asarray(sup["b_image"], float) / np.asarray(sup["a_image"], float), nan=1.0), 0.2, 1.0)
     r50 = np.nan_to_num(sup["flux_radius"].quantity.to_value("arcsec") / 0.04)                     # px
-    re_circ = np.sqrt(np.clip(r50 ** 2 - _half_light_radius(psf) ** 2, 0.0, None))     # PSF removed in quadrature
+    psf_ref = fits.getdata(data / "psfs" / "f444w_psf.fits").astype(np.float64)        # flux_radius: F444W-matched image
+    re_circ = np.sqrt(np.clip(r50 ** 2 - _half_light_radius(psf_ref) ** 2, 0.0, None))  # PSF removed in quadrature
     xy = np.c_[sup["x"], sup["y"]]
     for n in (1.0, 4.0):
         src = _sources({x: sup[f"f_{x}"] for x in bands}, re_circ / np.sqrt(q), np.full(len(sup), n), q,
@@ -225,7 +232,8 @@ def main() -> None:
     summary = {
         "input": str(data), "bands": bands,
         "onecat": {"sources": len(cat), "threshold_sigma_G": cat.meta["THRESH"], "threshold_det_snr": cat.meta["SNRTHR"],
-                   "k_eff": cat.meta["KEFF"], "templates": cat.meta["TEMPLS"].split(",")},
+                   "k_eff": cat.meta.get("KEFF"), "filter": cat.meta["FILTER"], "combine": cat.meta["COMBINE"],
+                   "kappa": cat.meta.get("KAPPA"), "templates": cat.meta["TEMPLS"].split(",")},
         "aperpy": {"rows": len(final), "use_phot": int(np.sum(final["use_phot"] == 1)),
                    "det_columns": [c for c in final.colnames if c.startswith("det_") or c == "use_det"]},
         "abckron": {"rows_with_tot_cor_abc": int(has_abc.sum()), "checks": final.meta.get("ABCKCHK"),

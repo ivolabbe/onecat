@@ -143,9 +143,13 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
         cat["ra"], cat["dec"] = bands.wcs.celestial.all_pix2world(np.asarray(o["x"]), np.asarray(o["y"]), 0)
     cat = hstack([cat, detection_columns(seg.segmap, det, seg_cfg.minarea, cfg.use_snr),
                   aperture_photometry(bands, det.noise, o["x"], o["y"], cat_cfg.aper_diam_pix)], join_type="exact")
-    cat.meta.update(THRESH=round(det.thresh_sigma, 4), SNRTHR=round(float(det.thresh_flag), 4), KEFF=round(det.k_eff, 4),
-                    THRRULE=cat_cfg.rule, PASTRO=cat_cfg.p_astro, MAXFALSE=cat_cfg.max_false, APERDIAM=cat_cfg.aper_diam_pix,
+    cat.meta.update(THRESH=round(det.thresh_sigma, 4), SNRTHR=round(float(det.thresh_flag), 4), FILTER=det.filter,
+                    COMBINE=det.combine, THRRULE=cat_cfg.rule, PASTRO=cat_cfg.p_astro, MAXFALSE=cat_cfg.max_false, APERDIAM=cat_cfg.aper_diam_pix,
                     NTEMPL=len(det.bank), TEMPLS=",".join(det.names))
+    if np.isfinite(det.k_eff):                                   # the "mc" null of the exact filter has no K_eff
+        cat.meta["KEFF"] = round(det.k_eff, 4)
+    if det.kappa is not None:
+        cat.meta["KAPPA"] = ",".join(f"{k:.3f}" for k in det.kappa)
     log.info("catalog: %d sources at %.3f sigma on G (det_snr %.3f); faint false fraction at the threshold %.3f",
              len(cat), det.thresh_sigma, det.thresh_flag, pur.meta["faint_false_fraction"])
     if path is not None:

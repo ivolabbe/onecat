@@ -4,12 +4,13 @@ import subprocess
 import sys
 
 import numpy as np
+import pytest
 from astropy.io import fits
 
 from onecat import SegmentConfig, read_detection, segment
 from onecat.adapters.aperpy import build
 
-from conftest import BANDS, mock_bands
+from conftest import BANDS, gaussian_source, mock_bands
 
 
 def write_aperpy_field(root):
@@ -19,26 +20,39 @@ def write_aperpy_field(root):
     (root / "images").mkdir()
     (root / "output").mkdir()
     (root / "catalogs").mkdir()
+    (root / "psfs").mkdir()
     det_images = {}
     for i, b in enumerate(bands.names):
         sci, wht = bands.read_band(i)
         native = root / "images" / f"uds_{b}_sci.fits"
         det_images[b] = str(native)
+        fits.PrimaryHDU(sci).writeto(native)
+        fits.PrimaryHDU(wht).writeto(root / "images" / f"uds_{b}_wht.fits")
         fits.PrimaryHDU(sci).writeto(root / "output" / f"uds_{b}_sci_f444w-matched.fits")
         fits.PrimaryHDU(wht).writeto(root / "output" / f"uds_{b}_wht_f444w-matched.fits")
+        fits.PrimaryHDU(gaussian_source((25, 25), 12, 12)).writeto(root / "psfs" / f"{b}_psf.fits")
     (root / "config.py").write_text(
         f"DIR_IMAGES = {str(root / 'images')!r}\nDIR_OUTPUT = {str(root / 'output')!r}\n"
         f"DIR_CATALOGS = {str(root / 'catalogs')!r}\nSKYEXT = ''\nIS_COMPRESSED = False\nMATCH_BAND = 'f444w'\n"
+        f"DIR_PSFS = {str(root / 'psfs')!r}\nPIXEL_SCALE = 0.04\nWHT_REPLACE = ('sci', 'wht')\n"
         f"DETECTION_GROUPS = {{'ALL': {{'filters': {tuple(bands.names)!r}, 'method': 'onecat'}}}}\n"
         f"DETECTION_IMAGES = {det_images!r}\n")
 
 
-def test_adapter_writes_g_at_the_aperpy_path_and_sep_reproduces(tmp_path):
+@pytest.mark.parametrize("mode", ["exact", "exact_psf", "stack"])
+def test_adapter_writes_g_at_the_aperpy_path_and_sep_reproduces(tmp_path, mode):
+    """exact: native images, one Gaussian; exact_psf: native images, every band's PSF as its kernel (the mock's
+    sources are points); stack: PSF-matched images."""
+    from onecat import STACK, DetectConfig
     write_aperpy_field(tmp_path)
-    out = build(tmp_path, "ALL")
+    out = build(tmp_path, "ALL", cfg=STACK if mode == "stack" else DetectConfig(),
+                kernels="psf" if mode == "exact_psf" else "gauss", re_arcsec=0.0)
     assert out == tmp_path / "catalogs" / "ALL_onecat" / "ALL_onecat.fits"
     head = fits.getheader(out)
     det = read_detection(out)
+    assert det.filter == mode.split("_")[0]
+    if mode == "exact_psf":
+        assert det.kernels[0].shape == (25, 25) and not np.allclose(det.kernels[0], det.kernels[0][12, 12])
     import sep
 
     data = np.ascontiguousarray(fits.getdata(out), np.float32)

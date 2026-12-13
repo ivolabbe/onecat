@@ -163,6 +163,42 @@ def test_chi2_significance_exact_tail() -> None:
 def test_stack_filter_rejects_new_options() -> None:
     bands, bank, _ = _mock()
     with pytest.raises(ValueError):
-        DetectionImage.build(bands, bank, DetectConfig(combine="bayes"))
+        DetectionImage.build(bands, bank, DetectConfig(filter="stack", combine="bayes", null="keff"))
+    with pytest.raises(ValueError):
+        DetectionImage.build(bands, bank, DetectConfig(filter="stack"))            # null='mc' is the exact filter's
     with pytest.raises(ValueError):
         DetectionImage.build(bands, bank, DetectConfig(filter="exact", combine="bayes", null="keff"))
+
+
+def test_effective_fwhm_and_source_kernels() -> None:
+    """A Gaussian kernel is its own closest Gaussian; PSF x exponential source is wider than the PSF."""
+    from onecat.matched import effective_fwhm, gaussian_kernels, gaussian_overlap, source_kernels
+    fwhm, overlap = effective_fwhm(gaussian_kernels(1, 3.5)[0])
+    assert fwhm == pytest.approx(3.5, abs=0.02) and overlap == pytest.approx(1.0, abs=1e-4)
+    yy, xx = np.indices((41, 41))
+    psf = np.exp(-((yy - 20) ** 2 + (xx - 20) ** 2) / (2 * 1.5 ** 2))
+    point, source = source_kernels([psf], 0.0)[0], source_kernels([psf], 1.75)[0]
+    assert point.sum() == pytest.approx(1.0) and source.sum() == pytest.approx(1.0)
+    assert effective_fwhm(point)[0] == pytest.approx(1.5 * 2.3548, abs=0.03)
+    f_src, o_src = effective_fwhm(source)
+    assert f_src > 4.0 and 0.97 < o_src < 1.0 and gaussian_overlap(source, 3.5) < o_src
+
+
+def test_correlation_factor_of_white_and_correlated_noise() -> None:
+    """kappa = 1 for white noise; for noise smoothed with a known kernel c it is |K * c| / |K| (c of unit norm)."""
+    from scipy.signal import fftconvolve
+
+    from onecat.matched import gaussian_kernels
+    from onecat.noise import correlation_factor, pixel_autocorrelation
+    rng = np.random.default_rng(3)
+    k = gaussian_kernels(1, 3.5)[0]
+    white = rng.standard_normal((900, 900))
+    mask = np.ones(white.shape, bool)
+    mask[300:340, 200:420] = False                                  # a masked source
+    assert correlation_factor(k, pixel_autocorrelation(white, mask)) == pytest.approx(1.0, abs=0.01)
+    c = np.outer([0.25, 0.5, 0.25], [0.25, 0.5, 0.25])
+    c /= np.sqrt((c ** 2).sum())
+    colored = fftconvolve(white, c, mode="same")
+    expect = np.sqrt((fftconvolve(k, c) ** 2).sum() / (k ** 2).sum())
+    assert expect > 1.5
+    assert correlation_factor(k, pixel_autocorrelation(colored, mask)) == pytest.approx(expect, rel=0.01)

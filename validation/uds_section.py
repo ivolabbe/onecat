@@ -73,7 +73,7 @@ def main() -> None:
     out = {"v11_thresholds": v11["line_f335m"]["thresholds"]["equal_purity"], "images": {}}
     positions = None
     for name, bank in banks.items():
-        det = oc.DetectionImage.build(bands, bank)
+        det = oc.DetectionImage.build(bands, bank, oc.STACK)        # PSF-matched section: the stack filter
         g_noise = oc.DetectionImage.build(noise_bands, bank, like=det).g
         t = oc.calibrate_threshold(g_noise, mi.FA_TARGET, 0.5, 30.0)
         det = dataclasses.replace(det, thresh_sigma=t, thresh_flag=oc.flag_threshold(t, det.k_eff))

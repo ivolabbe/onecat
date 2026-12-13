@@ -100,15 +100,16 @@ band must be flat and zero to that level.
 
 ## Exact filter: per-band matched filters (Lang & Hogg 2026)
 
-`DetectConfig(filter="exact")` builds the detection image from one matched-filter map per band, as Lang & Hogg (2026,
-AJ 171, 231) derive it (`onecat.matched`). Each band b is correlated with its own kernel K_b, and every pixel is
+The exact filter is the default (`DetectConfig()`, `filter="exact"`, since 2026-12-13; `onecat.STACK` is the stack
+filter above, on PSF-matched bands). It builds the detection image from one matched-filter map per native band, as
+Lang & Hogg (2026, AJ 171, 231) derive it (`onecat.matched`). Each band b is correlated with its own kernel K_b, and every pixel is
 weighted by its inverse variance:
 
     N_b = K_b ⋆ (sci_b / rms_b²)
     W_b = K_b² ⋆ (1 / rms_b²)
 
-K_b is the profile of a source in band b, with unit sum: one Gaussian for every band (the default, FWHM `kernel_fwhm`),
-or the band's PSF convolved with a source profile (`profile_kernels`). N_b / W_b is the maximum-likelihood flux of a
+K_b is the profile of a source in band b, with unit sum: one Gaussian for every band (the default, FWHM `kernel_fwhm`
+= 3.5 px), or the band's PSF convolved with a source (`source_kernels(psfs, re_pix)`; "Kernels" below). N_b / W_b is the maximum-likelihood flux of a
 source with that profile centered on the pixel, and 1 / √W_b its error. For a template k with relative fluxes t_kb:
 
     A_k = Σ_b t_kb N_b
@@ -131,6 +132,60 @@ combined detection maps (analytic; measured on injected sources within 1%). Lang
 
 ![Coadd-then-detect against detection maps](img/lang_fig1_coadd.png)
 
+### Noise of the exact filter: rms × corr
+
+rms_b in the formulas above is (`DetectConfig.noise="rms_corr"`, the default; `DetectionImage._corrected_noise`):
+
+    rms_b = (1 / √w_b) × f_b(region) × κ_b
+
+1. f_b: the empty-sky factor of each weight region of band b ("Noise" above), from the unsmoothed pixels.
+2. A first detection pass with those factors (union) marks the sources: its segments at 3 σ, grown by 5 px. The rest
+   of the central 2048 × 2048 px is blank sky.
+3. ρ_b(d): the autocorrelation of sci_b / rms_b on the blank sky at lags d up to 6 px (`noise.pixel_autocorrelation`).
+   Drizzling correlates neighboring pixels, so the noise of a smoothed image is larger than independent pixels give.
+4. κ_b: that excess for the band's kernel (`noise.correlation_factor`), with A_K the autocorrelation of K_b:
+
+       κ_b² = Σ_d A_K(d) ρ_b(d) / A_K(0)
+
+κ_b is stored in `DetectionImage.kappa` and is part of the stored noise factors, so `like=` builds (negated data,
+injections) and the aperture errors use the same rms. On white noise f and κ are 1 within 3% (test). On the 512 px
+UDS cutout (`examples/end_to_end/data`, 10 bands): f = 0.62–0.82, κ = 1.34–1.45 (HST, NIRCam SW) and 1.57–1.64 (LW)
+for the 3.5 px Gaussian. `noise="weight"` takes 1 / √w as it is.
+
+Faint undetected sources are part of the blank sky and add to ρ. Mock: 1500 flat sources below 1 σ per band and pixel
+in 400 × 400 px change f × κ by less than 5% in every band (test `test_exact_filter_noise_with_faint_galaxies`).
+
+### Kernels
+
+Two kernel sets, both with unit sum:
+
+- `gaussian_kernels(n, 3.5)`: one Gaussian of FWHM 3.5 px for every band (the default).
+- `source_kernels(psfs, re_pix)`: the PSF of each band convolved with an exponential source of half-light radius
+  re_pix (1.75 px = 0.07" at 0.04"/px; rendered with the pixel integration of the injections). aperpy adapter:
+  `--kernels psf --re-arcsec 0.07`.
+
+`effective_fwhm(K)` gives the Gaussian closest to a kernel: the one with the largest overlap Σ K g / (‖K‖ ‖g‖), which
+is the fraction of the S/N a source of profile K keeps in white noise when g is the filter. MINERVA-UDS PSFs
+(0.04"/px), source r_e = 0.07":
+
+| Band | PSF: closest Gaussian FWHM (px) | PSF × source: closest Gaussian FWHM (px) | overlap, closest Gaussian | overlap, 3.5 px Gaussian |
+|---|---|---|---|---|
+| F435W | 2.90 | 4.89 (0.196") | 0.993 | 0.948 |
+| F606W | 2.80 | 4.91 (0.196") | 0.991 | 0.946 |
+| F814W | 2.92 | 5.16 (0.206") | 0.992 | 0.934 |
+| F090W | 1.34 | 3.93 (0.157") | 0.987 | 0.982 |
+| F115W | 1.35 | 3.93 (0.157") | 0.988 | 0.983 |
+| F150W | 1.52 | 4.09 (0.164") | 0.990 | 0.981 |
+| F200W | 1.79 | 4.29 (0.172") | 0.991 | 0.976 |
+| F277W | 3.03 | 5.14 (0.206") | 0.994 | 0.937 |
+| F356W | 3.48 | 5.48 (0.219") | 0.994 | 0.918 |
+| F410M | 3.72 | 5.62 (0.225") | 0.993 | 0.909 |
+| F444W | 3.96 | 5.79 (0.231") | 0.993 | 0.897 |
+| F480M | 4.27 | 5.96 (0.239") | 0.994 | 0.884 |
+
+The closest Gaussian of the source kernel is 3.9–4.4 px in NIRCam SW, 5.0–6.0 px in LW and 4.9–5.4 px in HST. The
+3.5 px Gaussian keeps 98% of the S/N of this source in SW, 92–95% in F250M–F360M and HST, and 88–91% in F410M–F480M.
+
 ### Combination over the bank
 
 One term per template and one statistic per pixel:
@@ -140,7 +195,12 @@ One term per template and one statistic per pixel:
     bayes      term_k = ln w_k + ln BF_k            statistic = ln Σ_k exp(term_k)
 
 w_k are the prior weights of the templates (`Template.prior`, normalized to sum 1; "The template prior" below). The union is the maximum over the
-bank, the same set of detections as the stack filter's S_max. In the weighted union, template k alone reaches a
+bank, the same set of detections as the stack filter's S_max.
+
+**Flag bits.** Bit k of the flag map is set where S_k ≥ t_union, the union's threshold on the S/N at the catalog
+threshold on G (`DetectionImage.thresh_flag`), whichever combination makes the detection image. A selection on a bit
+then means the same in every run, and the bits do not depend on the prior. A weighted or Bayesian detection can
+carry no bit: a common template passes those combinations below t_union. In the weighted union, template k alone reaches a
 threshold T on the statistic at
 
     S_k = √(2 (T − ln w_k))

@@ -39,7 +39,7 @@ from onecat.matched import (
     statistic,
     template_snr,
 )
-from onecat.noise import NoiseFactors, rescaled_rms
+from onecat.noise import NoiseFactors, central, correlation_factor, noise_factors, pixel_autocorrelation, rescaled_rms
 from onecat.significance import (
     effective_templates_weights,
     flag_threshold,
@@ -52,6 +52,9 @@ from onecat.stack import matched_stack
 from onecat.templates import Template, log_priors
 
 log = logging.getLogger(__name__)
+
+ACF_SIZE = 2048      # px: central part of the image on which the pixel autocorrelation is measured
+MASK_SIGMA = 3.0     # threshold on the first-pass G above which pixels are not blank sky (grown by 5 px)
 
 
 @dataclass
@@ -78,6 +81,10 @@ class DetectionImage:
         null: G as a function of the statistic (exact filter with null "mc"; None: K_eff).
         flux_scale: F0_k of the Bayesian flux prior (bayes).
         smax: S/N of the winning template (exact filter; float32, -inf without data).
+        kappa: per band, the factor of the pixel correlations for the band's kernel (exact filter with the "rms_corr"
+            noise; it is already part of the noise factors).
+        null_union: the union's G table (exact filter, "mc" null; `null` itself for the union). The flag bits are
+            set at its threshold on the S/N, so that a bit means the same under every combination.
     """
 
     g: np.ndarray
@@ -98,6 +105,8 @@ class DetectionImage:
     null: NullTable | None = None
     flux_scale: np.ndarray | None = None
     smax: np.ndarray | None = None
+    kappa: np.ndarray | None = None
+    null_union: NullTable | None = None
 
     @property
     def names(self) -> list[str]:
@@ -134,7 +143,7 @@ class DetectionImage:
             raise ValueError("like= must have the same bands and templates")
         if (cfg.filter if like is None else like.filter) == "exact":
             return cls._build_exact(bands, bank, cfg, negate, like, kernels, corr)
-        if cfg.filter != "stack" or cfg.combine != "union" or cfg.null != "keff":
+        if like is None and (cfg.filter != "stack" or cfg.combine != "union" or cfg.null != "keff"):
             raise ValueError("the stack filter supports combine='union' and null='keff' only; use filter='exact'")
         kernel = gaussian_kernel(cfg.kernel_fwhm if like is None else like.kernel_fwhm)
         if like is None:
@@ -192,18 +201,27 @@ class DetectionImage:
             if len(kern) != n_b:
                 raise ValueError(f"{len(kern)} kernels for {n_b} bands")
             noise = [NoiseFactors(thresholds=np.array([]), factors=np.array([1.0])) for _ in bands.names]
+            kappa = None
+            if cfg.noise == "rms_corr":
+                noise, kappa = _corrected_noise(bands, bank, kern, cfg)
+            elif cfg.noise != "weight":
+                raise ValueError(f"noise must be 'rms_corr' or 'weight', not {cfg.noise!r}")
             a = _sample_vectors(bands, weights, noise, kern, cfg)
             combine, thresh_sigma, fwhm = cfg.combine, cfg.thresh_sigma, cfg.kernel_fwhm
             fscale = flux_scales(a, corr, cfg.flux_snr) if combine == "bayes" else None
+            null_union = None
             if cfg.null == "mc":
                 null, k_eff = null_table(a, combine, logw, fscale, corr, cfg.null_draws), float("nan")
+                null_union = null if combine == "union" else null_table(a, "union", logw, None, corr, cfg.null_draws)
             else:
                 null, k_eff = None, effective_templates_vectors(a, corr)
         else:
-            kern, corr, null, fscale = like.kernels, like.corr, like.null, like.flux_scale
+            kern, corr, null, fscale, kappa = like.kernels, like.corr, like.null, like.flux_scale, like.kappa
             noise, k_eff, combine, thresh_sigma, fwhm = (like.noise, like.k_eff, like.combine, like.thresh_sigma,
                                                          like.kernel_fwhm)
-        thresh = null.from_sigma(thresh_sigma) if null is not None else flag_threshold(thresh_sigma, k_eff)
+            null_union = like.null_union
+        # the flag bits: S_k >= the union's threshold on the S/N at thresh_sigma, whichever combination detects
+        thresh = null_union.from_sigma(thresh_sigma) if null_union is not None else flag_threshold(thresh_sigma, k_eff)
         ny, nx = bands.shape
         g = np.zeros((ny, nx), np.float32)
         kmax = np.full((ny, nx), -1, np.int16)
@@ -215,12 +233,13 @@ class DetectionImage:
                                                              inner)
             g[out] = null.to_sigma(st) if null is not None else gaussianize(st.astype(np.float32), k_eff)
         (log.info if like is None else log.debug)(
-            "detection image %s(exact filter, %s): %d templates, threshold %.3f sigma, on the statistic %.3f",
+            "detection image %s(exact filter, %s): %d templates, threshold %.3f sigma, flag bits at S_k >= %.3f",
             "(negated) " if negate else "", combine, len(bank), thresh_sigma, thresh)
         return cls(g=g, kmax=kmax, bits=bits, bank=list(bank), bands=list(bands.names), noise=noise,
                    sigmas=np.ones(len(bank)), k_eff=float(k_eff), thresh_sigma=float(thresh_sigma),
                    thresh_flag=float(thresh), kernel_fwhm=float(fwhm), filter="exact", combine=combine,
-                   kernels=list(kern), corr=corr, null=null, flux_scale=fscale, smax=smax)
+                   kernels=list(kern), corr=corr, null=null, flux_scale=fscale, smax=smax, kappa=kappa,
+                   null_union=null_union)
 
 
 def strips(bands: Bands, noise: Sequence[NoiseFactors], strip_rows: int, kernel: np.ndarray,
@@ -318,3 +337,53 @@ def _sample_vectors(bands: Bands, weights: np.ndarray, noise: Sequence[NoiseFact
     wpix = wpix[wpix.sum(axis=1) > 0]
     pick = np.random.default_rng(0).choice(len(wpix), size=min(len(wpix), n_pix), replace=False)
     return weights[None, :, :] * np.sqrt(wpix[pick])[:, None, :]
+
+
+def _corrected_noise(bands: Bands, bank: Sequence[Template], kernels: Sequence[np.ndarray],
+                     cfg: DetectConfig) -> tuple[list[NoiseFactors], np.ndarray]:
+    """The "rms_corr" noise of the exact filter: per band the empty-sky factors of its weight regions times kappa.
+
+    1. Empty-sky factors per band (noise_factors: the negative half of the pixel histogram per weight region).
+    2. A first detection pass with those factors (union, K_eff) gives the blank sky of the central ACF_SIZE px:
+       outside its segments at MASK_SIGMA, grown by 5 px.
+    3. Per band, the autocorrelation of sci / rms on that blank sky and kappa for the band's kernel. A band with less
+       than 5% blank sky with data there keeps kappa = 1.
+    """
+    from scipy.ndimage import binary_dilation
+
+    from onecat.segment import segment
+
+    factors = []
+    for i, name in enumerate(bands.names):
+        sci, wht = bands.read_band(i)
+        good = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
+        if good.sum() < 1000:
+            log.warning("%s: %d pixels with data, the weight-map rms is used as it is", name, int(good.sum()))
+            factors.append(NoiseFactors(thresholds=np.array([]), factors=np.array([1.0])))
+        else:
+            factors.append(noise_factors(sci, wht, cfg.n_regions))
+    weights = np.array([t.weights for t in bank], float)
+    a = _sample_vectors(bands, weights, factors, kernels, cfg)
+    k_eff = effective_templates_vectors(a)
+    g = np.zeros(bands.shape, np.float32)
+    for out, inner, scis, rmss in strips(bands, factors, cfg.strip_rows, _largest(kernels), 1.0):
+        st = statistic(*band_maps(scis, rmss, kernels), weights, inner=inner)[0]
+        g[out] = gaussianize(st.astype(np.float32), k_eff)
+    sl = central(bands.shape, ACF_SIZE)
+    blank = ~binary_dilation(segment(g[sl], MASK_SIGMA).segmap > 0, iterations=5)
+    kappa, out_factors = [], []
+    for i, (name, nf, kern) in enumerate(zip(bands.names, factors, kernels, strict=True)):
+        sci, wht = bands.read_band(i)
+        sci, rms = sci[sl], rescaled_rms(wht[sl], nf)
+        ok = np.isfinite(rms) & np.isfinite(sci) & blank
+        k = 1.0
+        if ok.mean() >= 0.05:
+            z = np.where(ok, sci / np.where(ok, rms, 1.0), 0.0)
+            k = correlation_factor(kern, pixel_autocorrelation(z, ok, size=ACF_SIZE))
+        else:
+            log.warning("%s: %.1f%% blank sky with data in the central %d px, kappa set to 1", name, 100 * ok.mean(),
+                        ACF_SIZE)
+        kappa.append(k)
+        out_factors.append(NoiseFactors(thresholds=nf.thresholds, factors=nf.factors * k))
+    log.info("noise (rms x corr): kappa per band %s", {b: round(k, 3) for b, k in zip(bands.names, kappa, strict=True)})
+    return out_factors, np.array(kappa)
