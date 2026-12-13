@@ -1,4 +1,11 @@
-# UDS band coverage and the v20 section
+# UDS band coverage and the default simulation regions
+
+Default regions from 2026-12-13 (v23), both centered on image pixel (14000, 14000): small 2000 x 2000 px at
+(13000, 13000), large 8192 x 8192 px at (9904, 9904). `plot_coverage.py [<dir with the npz files>]` draws them on the
+band-count map (`uds_nircam_count.png`). Worst band: small F200W 95.7%, large F435W 91.7% (64 px grid); long-wavelength
+bands 100%; F335M and F480M cover 21% and 39% and are not used. The text below describes the v20 section and the
+window pairs searched on 2026-12-12; their rectangles are no longer drawn.
+
 
 Coverage of the MINERVA UDS mosaics on a 64 px grid of the 40 mas pixels (fraction of pixels with wht > 0 per block),
 and the choice of the v20 injection section.

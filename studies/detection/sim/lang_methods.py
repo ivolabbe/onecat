@@ -91,15 +91,19 @@ def priors(weights: np.ndarray, names: list[str], bands: list[str], w_samples: n
 
 
 def setup(scis: list[np.ndarray], rms: list[np.ndarray], weights: np.ndarray, names: list[str], bands: list[str],
-          prof: dict[str, np.ndarray], sky: np.ndarray | None, draws: int = 500) -> dict:
-    """Kernels, prior weights, flux prior, band correlations and null tables of the five methods, from the data."""
+          prof: dict[str, np.ndarray], sky: np.ndarray | None, draws: int = 500,
+          prior: list[float] | None = None) -> dict:
+    """Kernels, prior weights, flux prior, band correlations and null tables of the five methods, from the data.
+    prior: the templates' prior weights from the bank file (v23: the measured prior, onecat.with_priors); None: the
+    population-mix rule of v22 (priors)."""
     nb = len(bands)
     kern_g = gaussian_kernels(nb, 3.5)
     kern_p = [_trim(prof[b]) for b in bands]
     w_g, w_p = _sample_w(rms, kern_g), _sample_w(rms, kern_p)
     a_g = weights[None, :, :] * np.sqrt(w_g)[:, None, :]
     a_p = weights[None, :, :] * np.sqrt(w_p)[:, None, :]
-    prior = priors(weights, names, bands, w_g)
+    prior_rule = "bank file" if prior is not None else "population mix"
+    prior = priors(weights, names, bands, w_g) if prior is None else np.asarray(prior, float) / np.sum(prior)
     logw = np.log(prior)
     eq = np.full(len(names), -np.log(len(names)))
     ys = []                                                      # blank-sky smoothed S/N samples for the correlations
@@ -117,7 +121,7 @@ def setup(scis: list[np.ndarray], rms: list[np.ndarray], weights: np.ndarray, na
     corr = correlation_matrix(np.concatenate(ys, axis=1))
     fs = flux_scales(a_g, None, 1.0)
     lg = {"kern_g": kern_g, "kern_p": kern_p, "logw": logw, "eq": eq, "corr": corr, "flux_scale": fs,
-          "weights": weights, "prior": prior, "names": names, "bands": bands}
+          "weights": weights, "prior": prior, "names": names, "bands": bands, "prior_rule": prior_rule}
     lg["null"] = {"lang_union": null_table(a_g, "union", eq, n_draws=draws),
                   "lang_weighted": null_table(a_g, "weighted", logw, n_draws=draws),
                   "lang_bayes": null_table(a_g, "bayes", logw, fs, n_draws=draws),
@@ -157,8 +161,9 @@ def summary(lg: dict) -> dict:
     b = lg["bands"]
     nb = len(b)
     return {"methods": {m: LABELS[m] for m in METHODS}, "prior": {n: round(float(p), 5) for n, p in zip(lg["names"], lg["prior"], strict=True)},
-            "prior_rule": f"population mix at {PRIOR_MAG} AB to the nearest continuum template; lines {LINE_SHARE} "
-                          f"in total; floor {FLOOR}", "flux_snr": 1.0,
+            "prior_rule": (f"population mix at {PRIOR_MAG} AB to the nearest continuum template; lines {LINE_SHARE} "
+                           f"in total; floor {FLOOR}") if lg.get("prior_rule") != "bank file"
+            else "from the bank file (measured prior, onecat.with_priors)", "flux_snr": 1.0,
             "flux_scale": [round(float(x), 6) for x in lg["flux_scale"]],
             "band_correlation_above_0.03": {f"{b[i]}-{b[j]}": round(float(lg["corr"][i, j]), 4) for i in range(nb)
                                             for j in range(i + 1, nb) if abs(lg["corr"][i, j]) > 0.03},

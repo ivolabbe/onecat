@@ -1,5 +1,10 @@
-"""UDS band-coverage overview: NIRCam band count with the best window pairs; per-band coverage thumbnails."""
-import json
+"""UDS band-coverage overview: NIRCam band count with the default simulation regions; per-band coverage thumbnails.
+
+Usage: python plot_coverage.py [<dir with coverage.npz and coverage_miri.npz>]   (default: this directory)
+Default regions (2026-12-13): both centered on image pixel (14000, 14000); small 2000 x 2000 px (80 arcsec) at
+(13000, 13000), large 8192 x 8192 px at (9904, 9904); x0, y0 zero-based, as MM_REGIONS takes them.
+"""
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -12,9 +17,10 @@ from matplotlib.patches import Rectangle
 
 B = 64
 D = Path(__file__).parent
-d = np.load(D / "coverage.npz")
-dm = np.load(D / "coverage_miri.npz")
-pairs = json.loads((D / "pairs.json").read_text())
+SRC = Path(sys.argv[1]) if len(sys.argv) > 1 else D
+d = np.load(SRC / "coverage.npz")
+dm = np.load(SRC / "coverage_miri.npz")
+REGIONS = {"large": (9904, 9904, 8192, "k", 3.0), "small": (13000, 13000, 2000, "#e03e45", 2.4)}   # x0, y0, size
 ACS = ["f435w", "f606w", "f775w", "f814w", "f850lp"]
 NRC = [k for k in d.files if k not in ACS]
 ny, nx = d[NRC[0]].shape
@@ -31,24 +37,16 @@ cb = fig.colorbar(im, ax=ax, ticks=range(20), fraction=0.035, pad=0.01)
 cb.set_label("NIRCam bands covered (of 19)")
 ax.contour(np.arange(nx) * B / 1e3 + 0.032, np.arange(ny) * B / 1e3 + 0.032, dm["f770w"], [0.5],
            colors="0.45", linewidths=0.8, linestyles=":")
-styles = {"19": ("#d62728", "all 19 NIRCam"), "18 (no F430M)": ("#ff7f0e", "18 NIRCam (no F430M)"),
-          "16 (no F335M, F430M, F480M)": ("#2ca02c", "16 NIRCam (no F335M, F430M, F480M)")}
-for key, (col, lab) in styles.items():
-    p = pairs[key]
-    for i, r in enumerate(p["pair"]):
-        ax.add_patch(Rectangle((r["x0"] / 1e3, r["y0"] / 1e3), r["w"] / 1e3, r["h"] / 1e3, fill=False,
-                               ec=col, lw=2.2, label=f"{lab}: 2 x {r['w']}x{r['h']} px" if i == 0 else None))
-for i, (x0, y0) in enumerate([(10944, 5760), (19776, 5568)]):
-    ax.add_patch(Rectangle((x0 / 1e3, y0 / 1e3), 6.144, 3.072, fill=False, ec="k", lw=1.4, ls="--",
-                           label="v19 regions (cancelled): 2 x 6144x3072 px" if i == 0 else None))
-ax.add_patch(Rectangle((12.8, 5.76), 8.192, 8.192, fill=False, ec="k", lw=3.0,
-                       label="v20 default section: 8192x8192 px at (12800, 5760), 16 NIRCam + 3 ACS"))
+for name, (x0, y0, n, col, lw) in REGIONS.items():
+    ax.add_patch(Rectangle((x0 / 1e3, y0 / 1e3), n / 1e3, n / 1e3, fill=False, ec=col, lw=lw,
+                           label=f"default region, {name}: {n} x {n} px at ({x0}, {y0}), {n * 0.04 / 60:.2f} arcmin on a side"))
+ax.plot([14.0], [14.0], "+", c="k", ms=9, mew=1.5, label="center of both: image pixel (14000, 14000)")
 ax.plot([], [], ls=":", c="0.45", label="MIRI F770W footprint")
 ax.plot([1.5, 1.5 + 7.5], [1.2, 1.2], c="k", lw=2)
 ax.text(5.25, 1.5, "5 arcmin", ha="center", fontsize=9)
 ax.set_xlabel("x [1000 px, 40 mas]")
 ax.set_ylabel("y [1000 px, 40 mas]")
-ax.set_title("MINERVA UDS: NIRCam bands covered (gray < 16, blue 16-19) and the largest pair of disjoint windows per band set")
+ax.set_title("MINERVA UDS: NIRCam bands covered (gray < 16, blue 16-19) and the default simulation regions")
 ax.legend(loc="upper left", fontsize=9, framealpha=0.95)
 fig.tight_layout()
 fig.savefig(D / "uds_nircam_count.png", dpi=110)

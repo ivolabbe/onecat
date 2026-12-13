@@ -4,6 +4,8 @@ each; catalog and random: 20 SEDs each, cycled over the injection positions) and
 the 24 bands, minus the line templates of the three bands without data in the section: F775W, F850LP, F430M).
 SED values are relative f_nu per band; fixed SEDs normalized at F444W (lines: at the line's band), catalog and random
 SEDs at their brightest band.
+`python make_inputs.py v23`: v23_bank.json only, the default bank with the dropout templates and the measured prior on
+the 19 bands of the default regions (the SED classes stay v19_seds.json).
 `python make_inputs.py v19`: the same classes on the 19 bands of the v19 regions (F335M, F430M, F480M, F775W and F850LP
 have no or patchy data there), the one-line class in F410M (and in F444W, which contains it): v19_seds.json and
 v19_bank.json."""
@@ -19,6 +21,17 @@ sys.path.insert(0, str(Path.home() / "code/aperpy-maxmatched/src"))
 from max_matched import SHAPE_TEMPLATES as APERPY  # noqa: E402  (the v11 injected shapes)
 
 HERE = Path(__file__).parent
+if sys.argv[1:] == ["v23"]:
+    # v23_bank.json: onecat's default bank (dropout templates, 2026-12-13) on the 19 bands of the default regions, with
+    # the measured prior weights (onecat.with_priors); the SED classes stay those of v19_seds.json
+    b19 = ["f435w", "f606w", "f814w", "f090w", "f115w", "f140m", "f150w", "f162m", "f182m", "f200w", "f210m", "f250m",
+           "f277w", "f300m", "f356w", "f360m", "f410m", "f444w", "f460m"]
+    bank23 = oc.with_priors(oc.default_bank(b19))
+    (HERE / "v23_bank.json").write_text(json.dumps(
+        {"names": [t.name for t in bank23], "weights": [[round(float(x), 6) for x in t.weights] for t in bank23],
+         "prior": [round(float(t.prior), 6) for t in bank23], "bands": b19}, indent=1))
+    print(len(bank23), "templates:", [t.name for t in bank23])
+    sys.exit(0)
 V19 = sys.argv[1:] == ["v19"]
 BANDS = ["f435w", "f606w", "f775w", "f814w", "f850lp", "f090w", "f115w", "f140m", "f150w", "f162m", "f182m", "f200w",
          "f210m", "f250m", "f277w", "f300m", "f335m", "f356w", "f360m", "f410m", "f430m", "f444w", "f460m", "f480m"]

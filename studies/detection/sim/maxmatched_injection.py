@@ -79,6 +79,10 @@ purity, MM_FALSE_FRAC (0.10) negated over data detections in its faintest factor
 significance for the maximum images); the sign-blind chi-means keep MM_FA white-noise detections; the oracle stacks
 are calibrated the same way on the data and negated data. MM_CAL_FROM=<results.json of a data run> takes that run's
 thresholds (mock runs: pure noise has no relative purity of its own).
+v23 (2026-12-13): the default regions move to image pixel (14000, 14000): small, 2000 x 2000 px (80 arcsec; the
+default, DEFAULT_REGION) and large, 8192 x 8192 px (LARGE_REGION); v20-v22 used 8192 px at (12800, 5760). A cache
+directory holds one region: a cached cut of another region or shape is an error, never overwritten. The bank file may
+carry prior weights ("prior", one per template), which the weighted and Bayesian exact-filter images then use.
 Writes results.json, completeness.png and selection_check.png into the output directory.
 """
 import json
@@ -113,7 +117,8 @@ LRD_RANGE = tuple(float(x) for x in os.environ.get("MM_LRD_RANGE", "25.8,30.6").
 BANDS = ["f435w", "f606w", "f814w", "f090w", "f115w", "f140m", "f150w", "f162m", "f182m", "f200w", "f210m", "f250m",
          "f277w", "f300m", "f356w", "f360m", "f410m", "f444w", "f460m"]   # v20 default: the bands covering DEFAULT_REGION
 REQUIRED = list(BANDS)
-DEFAULT_REGION = "12800,5760,8192,8192"                       # v20: x0, y0, w, h of the default section (mosaic pixels)
+DEFAULT_REGION = "13000,13000,2000,2000"                      # v23: x0, y0, w, h of the default (small) region (mosaic
+LARGE_REGION = "9904,9904,8192,8192"                          # pixels, zero-based); the large region, same center
 if os.environ.get("MM_BANDS"):                                # v19: the band list of the section
     BANDS = os.environ["MM_BANDS"].split(",")
 if os.environ.get("MM_REQUIRED"):                             # v19: bands that must cover an injection position
@@ -421,13 +426,16 @@ def save_section(out_dir, full, neg_imgs, noise_imgs, scis_m, rmss_m, noise_m, t
             x, y = np.asarray(o["x"], float), np.asarray(o["y"], float)
             iy = np.clip(np.round(y).astype(int), 0, img.shape[0] - 1)
             ix = np.clip(np.round(x).astype(int), 0, img.shape[1] - 1)
-            if len(t):
+            if len(t) and len(o_data):
                 dist, j = tree.query(np.c_[x, y], k=2 if tag == "data" else 1)
                 if tag == "data":
                     dist, j = dist[:, 1], j[:, 1]                    # the nearest other detection
                 ok = np.isfinite(dist)
                 t["near_dist"] = np.where(ok, dist, np.nan)
                 t["near_cpeak"] = np.where(ok, np.asarray(o_data["cpeak"], float)[np.minimum(j, len(o_data) - 1)], np.nan)
+            elif len(t):                                         # no data detections (a mock at the data thresholds)
+                t["near_dist"] = np.full(len(t), np.nan)
+                t["near_cpeak"] = np.full(len(t), np.nan)
             t["in_data_segment"] = seg_data[iy, ix] > 0
             t["edge_dist"] = edge[iy, ix]
             t["depth_ratio"] = np.nanmedian([r[iy, ix] / m for r, m in zip(rmss_m, med) if np.isfinite(m)], axis=0)
@@ -652,9 +660,9 @@ def main() -> None:
     scis, rmss, rms0, whts, factors = [], [], [], [], {}
     cache = CACHE / "section"
     cache.mkdir(exist_ok=True)
-    # the cached cuts are reused unless the region or a band's mosaics changed (section.json: the region and, per band,
-    # path, size and modification time of the two mosaics the cut was made from). A cache from before the manifest is
-    # trusted if its arrays have the section's shape. Cutting costs about 64 s per band (the .fits.gz mosaics are
+    # the cached cuts are reused unless a band's mosaics changed (section.json: the region and, per band, path, size
+    # and modification time of the two mosaics the cut was made from). A cache from before the manifest is trusted if
+    # its arrays have the section's shape. A cache of another region is an error. Cutting costs about 64 s per band (the .fits.gz mosaics are
     # decompressed whole), whatever the section size.
     man_file = cache / "section.json"
     man = json.loads(man_file.read_text()) if man_file.exists() else {"region": None, "bands": {}}
@@ -675,15 +683,15 @@ def main() -> None:
     for b in BANDS:
         fs, fw = cache / f"{b}_sci.npy", cache / f"{b}_wht.npy"
         src, have = source_stat(b), fs.exists() and fw.exists()
-        if have and legacy:
-            fresh = np.load(fs, mmap_mode="r").shape == (NY, NX)
-        else:
-            fresh = have and man["region"] == region and (src is None or man["bands"].get(b) == src)
+        if have and (np.load(fs, mmap_mode="r").shape != (NY, NX) or (not legacy and man["region"] != region)):
+            raise ValueError(f"{cache} holds the cuts of another region ({man['region']}); this run asks for {region}. "
+                             "Give every region its own cache directory (MM_CACHE)")
+        fresh = have and (legacy or src is None or man["bands"].get(b) == src)
         if fresh:
             s, w = np.load(fs), np.load(fw)
         else:
             if have:
-                log.info("%s: cached cut is stale (region or mosaic changed): cut again", b)
+                log.info("%s: cached cut is stale (its mosaic changed): cut again", b)
             s = cut(fits.getdata(fname(b, "sci_bkgsub")))
             w = cut(fits.getdata(fname(b, "wht")))
             np.save(fs, s); np.save(fw, w)
@@ -709,9 +717,11 @@ def main() -> None:
         scis = white_noise(np.random.default_rng(1234), rmss)
         log.info("MOCK: the data are white noise at the measured pixel rms (seed 1234)")
     names, W = template_bank(BANDS)
+    bank_prior = None
     if BANK_FILE:
         bank = json.load(open(BANK_FILE))
         names, W = bank["names"], np.array(bank["weights"], float)
+        bank_prior = bank.get("prior")                           # v23: prior weights of the templates
         log.info("max-matched bank from %s: %d templates", BANK_FILE, len(names))
     psf = {b: fits.getdata(BASE / "psfs" / f"{b}_psf_norm.fits").astype(np.float32) for b in BANDS}
     psf = {b: p / p.sum() for b, p in psf.items()}
@@ -872,7 +882,7 @@ def main() -> None:
         if LANG:                                                  # v22: kernels, priors, band correlations, nulls
             from lang_methods import setup as lang_setup
             LG.update(lang_setup(scis, MN["rms"], np.asarray(W, float), list(names), BANDS, prof,
-                                 sky if (COLORED or NOISE_ACF) else None))
+                                 sky if (COLORED or NOISE_ACF) else None, prior=bank_prior))
     if NOISE_CORR or NATIVE_CMP:
         full = images(scis, rmss, rms0, scis_m, rmss_m, rn=MN.get("rms"))
         neg_imgs = images([-x for x in scis], rmss, rms0, [-x for x in scis_m], rmss_m, rn=MN.get("rms"))
