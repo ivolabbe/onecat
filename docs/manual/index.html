@@ -196,6 +196,7 @@ td code{white-space:nowrap}
 <tr><td>Origin</td><td>Lang &amp; Hogg "SED union"; onecat's max-matched</td><td>onecat: their Bayes with the best-fit flux in place of the flux integral and the maximum in place of the sum, so it needs no flux prior</td><td>Lang &amp; Hogg Eq. 38</td></tr>
 <tr><td>Set with</td><td><code>combine="union"</code></td><td><code>combine="weighted"</code>, <code>Template.prior</code></td><td><code>combine="bayes"</code>, <code>Template.prior</code>, <code>flux_snr</code></td></tr>
 </tbody></table></div>
+<figure><img src="img/default_bank.png" alt="The default bank: four continuum templates as flux density per band, and all 19 templates as rows of band weights over the 19 bands"><figcaption>The default bank (<code>default_bank</code>) for the 19 bands of the UDS detection section. Top: the four continuum templates, flux density per band relative to the template's largest. Bottom: every template as a row, every band as a column: a line template has weight in each band that contains the line (a line in F410M also counts in F444W), and the HST bands get no line template.</figcaption></figure>
 <div class="cols" style="margin-top:14px">
 <div>
 <p><b>What the bank does.</b> A source is found through the template closest to its SED. An SED outside the bank is found only as far as it resembles a template: on the mock, a line in a band without a line template is detected 2–3% of the time by the union and by Bayes, and 34% by the chi-mean, which assumes no SED. The default bank therefore holds a line template for every NIRCam band.</p>

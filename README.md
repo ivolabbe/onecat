@@ -119,6 +119,11 @@ average LRD SED and the EAZY filter curves). Line templates only for non-HST ban
 HST bands still count in the SEDs). Templates whose main band covers less than 10% of the footprint are dropped
 (`covered_bank`, `DetectConfig.min_coverage`); on MINERVA-UDS this gives 17 lines + 4 SEDs.
 
+![The default bank for the 19 bands of the UDS detection section](docs/img/default_bank.png)
+
+The figure (`scripts/plot_default_bank.py <out.png> [--bands ...]`) shows the bank for the 19 bands of the UDS
+detection section: the four continuum templates as flux density per band, and every template as a row of band weights.
+
 ## Population mix
 
 `PopulationMix.load()` reads `src/onecat/data/population_mix.json`: 15 SED classes (redshift bins 0-1, 1-2, 2-3,
