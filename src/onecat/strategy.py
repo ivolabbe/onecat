@@ -47,6 +47,7 @@ from onecat.detimage import DetectionImage
 from onecat.inject.completeness import InjectConfig, completeness, logistic_fit
 from onecat.inject.design import empty_positions
 from onecat.io import read_detection, write_detection
+from onecat.logs import check
 from onecat.matched import effective_fwhm, source_kernels
 from onecat.noise import NoiseFactors, colored_noise, coloring_kernel, rescaled_rms
 from onecat.psfmatch import matched_bands, matching_kernels
@@ -103,6 +104,9 @@ class StrategyConfig:
     Attributes:
         name, out, cache: run name, run directory, section cache directory (one region per cache).
         sci, wht, psf: file patterns with {key} (the band's file-name key) and {band}.
+        regions: optional pattern of the bands' exposure region maps (mophongo PSF region map, GeoJSON) with {key}
+            and {band}; the detection noise "regions" needs them. Bands without a file take the weight-region
+            factors x kappa, with a warning.
         bands: {band: file-name key}, in band order. required: bands that must cover an injection position.
         region: (x0, y0, width, height) in mosaic pixels, zero-based.
         match_band: band whose PSF the matched bands get. regularization: of the matching kernels, per band
@@ -149,6 +153,7 @@ class StrategyConfig:
     match_radius: float = 2.5
     seed: int = 1
     source: Path | None = None
+    regions: str | None = None
 
     @classmethod
     def load(cls, path: str | Path) -> StrategyConfig:
@@ -164,6 +169,7 @@ class StrategyConfig:
         cfg = cls(
             name=d["name"], out=rel(d["out"]), cache=rel(d["cache"]), sci=str(rel(data["sci"])),
             wht=str(rel(data["wht"])), psf=str(rel(data["psf"])),
+            regions=str(rel(data["regions"])) if "regions" in data else None,
             bands={b.lower(): k for b, k in data["bands"].items()}, required=[b.lower() for b in data["required"]],
             region=tuple(int(v) for v in data["region"]), methods=[Method(**m) for m in d["method"]],
             reference=thr["reference"], seds_file=rel(inj["seds"]),
@@ -221,7 +227,14 @@ def code_version() -> str:
 def load_inputs(cfg: StrategyConfig) -> tuple[Bands, list[np.ndarray], list[Template]]:
     """(native bands of the section, one odd-sized unit-sum PSF per band, the bank)."""
     files = {b: (cfg.sci.format(key=k, band=b), cfg.wht.format(key=k, band=b)) for b, k in cfg.bands.items()}
-    bands = cut_section(files, cfg.region, cfg.cache)
+    region_maps = None
+    if cfg.regions is not None:
+        wanted = {b: Path(cfg.regions.format(key=k, band=b)) for b, k in cfg.bands.items()}
+        have = {b: f for b, f in wanted.items() if f.exists() or (Path(cfg.cache) / f"{b}_regions.npy").exists()}
+        check(log, len(have) == len(wanted), "no exposure region map for %s (pattern %s)",
+              sorted(set(wanted) - set(have)), cfg.regions)
+        region_maps = have
+    bands = cut_section(files, cfg.region, cfg.cache, region_maps)
     psfs = []
     for b, k in cfg.bands.items():
         p = fits.getdata(cfg.psf.format(key=k, band=b)).astype(np.float64)
@@ -330,7 +343,7 @@ def prepare(cfg: StrategyConfig) -> dict:
         rmss = [rescaled_rms(native.read_band(i)[1], pixel[i]) for i in range(len(names))]
         draws = colored_noise(rng, rmss, [None if r is None else coloring_kernel(r) for r in ref.rho])
         whts = {b: native.read_band(i)[1] for i, b in enumerate(names)}
-        noise_native = Bands.from_arrays(dict(zip(names, draws, strict=True)), whts=whts)
+        noise_native = Bands.from_arrays(dict(zip(names, draws, strict=True)), whts=whts, regions=native.regions or None)
         mw = {b: matched.read_band(i)[1] for i, b in enumerate(names)}
         noise_matched = Bands.from_arrays(
             {b: np.where(mw[b] > 0, fftconvolve(d, k, mode="same"), 0).astype(np.float32)

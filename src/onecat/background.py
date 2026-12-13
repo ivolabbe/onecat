@@ -23,8 +23,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
+from astropy.wcs import WCS
 from scipy import ndimage
 
 from onecat.logs import check_range
@@ -192,3 +194,66 @@ def subtract_background(image: np.ndarray, design: RegionDesign, **kwargs) -> tu
     """The image minus its fitted background (see `fit_background` for the arguments), and the fit."""
     fit = fit_background(image, design, **kwargs)
     return np.asarray(image, float) - fit.model, fit
+
+
+@dataclass(frozen=True)
+class RegionRaster:
+    """An exposure region map rasterized onto a section (`rasterize_regions`).
+
+    Attributes:
+        regions: Integer image of the section, 0 .. R - 1 per region, -1 outside every region.
+        frames: Per region, the exposures (file names) that cover it.
+    """
+
+    regions: np.ndarray
+    frames: list[list[str]]
+
+
+def rasterize_regions(geojson: str | Path | dict, wcs: WCS, x0: int, y0: int, nx: int, ny: int) -> RegionRaster:
+    """Rasterize a mophongo PSF region map (GeoJSON on the sky; every feature one set of overlapping exposures) onto
+    the section x0:x0+nx, y0:y0+ny of the mosaic with WCS `wcs` (zero-based pixels).
+
+    Regions are numbered in the order of their features that fall in the section. Each feature is filled within its
+    own bounding box (polygons with holes and MultiPolygons included), so the cost follows the area of the regions.
+    """
+    import json
+    import re
+
+    from skimage.draw import polygon
+
+    feats = (json.loads(Path(geojson).read_text()) if not isinstance(geojson, dict) else geojson)["features"]
+    reg = np.full((ny, nx), -1, np.int32)
+    frames: list[list[str]] = []
+    for f in feats:
+        g = f["geometry"]
+        polys = g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]
+        rings = []
+        for poly in polys:
+            rr = []
+            for ring in poly:
+                a = np.asarray(ring, float)
+                px, py = wcs.all_world2pix(a[:, 0], a[:, 1], 0)
+                rr.append((px - x0, py - y0))
+            rings.append(rr)
+        xs = np.concatenate([p[0][0] for p in rings])
+        ys = np.concatenate([p[0][1] for p in rings])
+        bx0, bx1 = max(int(np.floor(xs.min())), 0), min(int(np.ceil(xs.max())) + 1, nx)
+        by0, by1 = max(int(np.floor(ys.min())), 0), min(int(np.ceil(ys.max())) + 1, ny)
+        if bx0 >= bx1 or by0 >= by1:
+            continue
+        m = np.zeros((by1 - by0, bx1 - bx0), bool)
+        for p in rings:
+            part = np.zeros_like(m)
+            r, c = polygon(p[0][1] - by0, p[0][0] - bx0, shape=m.shape)
+            part[r, c] = True
+            for hx, hy in p[1:]:
+                r, c = polygon(hy - by0, hx - bx0, shape=m.shape)
+                part[r, c] = False
+            m |= part
+        if not m.any():
+            continue
+        reg[by0:by1, bx0:bx1][m] = len(frames)
+        frames.append(re.findall(r"([A-Za-z0-9_\-]+\.fits)", str(f["properties"].get("frame_list", ""))))
+    log.debug("rasterized %d regions onto %d x %d px at (%d, %d); %.1f%% covered", len(frames), nx, ny, x0, y0,
+              100 * float((reg >= 0).mean()))
+    return RegionRaster(reg, frames)

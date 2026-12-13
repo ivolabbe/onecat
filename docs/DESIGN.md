@@ -162,6 +162,17 @@ t = oc.threshold_for_purity(table, max_false=0.1)
   `py/legacypipe/detection.py`); on 12 random images it finds the same 575 peaks as legacypipe's own code.
 - **Dependencies**: numpy, scipy, astropy, scikit-image (multi-Otsu, watershed), sep 1.4.1.
 
+- **Detection noise per exposure region (default since 2026-12-13).** The noise of a drizzled mosaic follows the
+  set of exposures that covers a pixel (program, detector, ACS chip), not its weight: UDS F250M steps by up to 40%
+  between regions of the same weight. `DetectConfig.noise = "regions"` measures one factor per region of the band's
+  exposure region map at the scale of its detection kernel, on the blank sky of a first pass (G > 5 grown by 5 px).
+  The region maps are mophongo PSF region maps (GeoJSON, one feature per exposure set, slivers below 100 arcsec^2
+  merged), rasterized onto the section by `background.rasterize_regions`: `cut_section(..., regions=...)`, the
+  strategy config's `data.regions` pattern, or `Bands(regions=...)`. Bands without a map take the weight-region
+  factors times kappa, with a warning. Evidence: `studies/background/` (noise_models_maps.py,
+  pipeline_noise_check.py); on a 4k UDS section 86 false detections above 4 sigma against 256 for the weight
+  regions.
+
 ## Logging
 
 `onecat.logs`, following the standing rule for reusable software: short feedback on the screen, a detailed leveled log

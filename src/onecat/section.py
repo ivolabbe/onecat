@@ -26,13 +26,16 @@ def _stat(sci: Path, wht: Path) -> dict[str, list]:
 
 
 def cut_section(files: Mapping[str, tuple[str | Path, str | Path]], region: tuple[int, int, int, int],
-                cache: str | Path) -> Bands:
+                cache: str | Path, regions: Mapping[str, str | Path] | None = None) -> Bands:
     """The bands of a region, from the cache where it is current, else cut from the mosaics and cached.
 
     Args:
         files: {band: (science mosaic, weight mosaic)} (FITS, primary HDU; .gz allowed).
         region: (x0, y0, width, height) in mosaic pixels, zero-based.
         cache: directory of the cuts of this region.
+        regions: {band: mophongo PSF region map (GeoJSON)}: rasterized onto the region with the science mosaic's
+            WCS (background.rasterize_regions) and cached as <band>_regions.npy; the bands carry them
+            (Bands.regions) for the detection noise "regions".
 
     Returns:
         Bands in memory (float32; non-finite science set to 0 with weight 0).
@@ -70,8 +73,29 @@ def cut_section(files: Mapping[str, tuple[str | Path, str | Path]], region: tupl
         bad = ~np.isfinite(sci) | ~np.isfinite(wht)
         scis[band] = np.where(bad, 0.0, sci).astype(np.float32)
         whts[band] = np.where(bad, 0.0, wht).astype(np.float32)
+    region_maps = {}
+    for band, geo in (regions or {}).items():
+        geo = Path(geo)
+        cr = cache / f"{band}_regions.npy"
+        key = f"regions:{band}"
+        src = {"geojson": [str(geo), geo.stat().st_size, int(geo.stat().st_mtime)]} if geo.exists() else None
+        if cr.exists() and (src is None or man["bands"].get(key) == src):
+            region_maps[band] = np.load(cr)
+            continue
+        if src is None:
+            raise FileNotFoundError(f"{band}: no cached region map in {cache} and no region map {geo}")
+        from astropy.wcs import WCS
+
+        from onecat.background import rasterize_regions
+
+        rr = rasterize_regions(geo, WCS(fits.getheader(files[band][0])), x0, y0, w, h)
+        log.info("%s: %d exposure regions from %s, %.1f%% of the section", band, len(rr.frames), geo.name,
+                 100 * float((rr.regions >= 0).mean()))
+        np.save(cr, rr.regions)
+        man["bands"][key] = src
+        region_maps[band] = rr.regions
     if json.dumps(man, sort_keys=True) != before or not man_file.exists():
         tmp = cache / f"section.json.{os.getpid()}"                  # atomic: jobs that share a cache start together
         tmp.write_text(json.dumps(man, indent=1))
         os.replace(tmp, man_file)
-    return Bands.from_arrays(scis, whts=whts)
+    return Bands.from_arrays(scis, whts=whts, regions=region_maps or None)
