@@ -95,6 +95,50 @@ def pastro(snr_data: np.ndarray, snr_neg: np.ndarray, t: float, per_octave: int 
     return p_astro
 
 
+def pastro_at(snr_data: np.ndarray, snr_neg: np.ndarray, t: float, n_min: int = 50, max_width: float = 0.75,
+              min_width: float = 0.02) -> tuple[float, float, int]:
+    """p_astro at det_snr = t: 1 - N_neg / N_data in a slice centered on t, the narrowest one holding at least n_min
+    negated detections.
+
+    The slice runs from t 10^(-0.2 w) to t 10^(0.2 w), w its width in magnitudes, grown from min_width to max_width.
+    The precision is set by the negated count: p_astro has an error of about (1 - p_astro) / sqrt(n_min). Centering
+    the slice cancels the first-order effect of the steep fall of the false detections with det_snr. The detections
+    must reach down to t 10^(-0.2 max_width) (a scan below the threshold).
+
+    Returns:
+        (p_astro, width in mag, negated count in the slice); p_astro NaN without data detections in the slice.
+    """
+    snr_data, snr_neg = np.asarray(snr_data, float), np.asarray(snr_neg, float)
+    for w in np.append(np.arange(min_width, max_width, 0.01), max_width):
+        lo, hi = t * 10 ** (-0.2 * w), t * 10 ** (0.2 * w)
+        n_n = int(((snr_neg >= lo) & (snr_neg < hi)).sum())
+        if n_n >= n_min or w >= max_width:
+            break
+    n_d = int(((snr_data >= lo) & (snr_data < hi)).sum())
+    return (float(np.clip(1.0 - n_n / n_d, 0.0, 1.0)) if n_d else float("nan")), float(w), n_n
+
+
+def threshold_for_pastro(snr_data: np.ndarray, snr_neg: np.ndarray, p_target: float, t0: float, n_min: int = 50,
+                         max_width: float = 0.75, step: float = 0.005) -> float:
+    """The lowest det_snr threshold t >= t0 above which p_astro (pastro_at) reaches p_target everywhere it is measured
+    (scanned up to 3 t0 in steps of a factor 1 + step): the threshold of a catalog whose faintest entries are real with
+    probability p_target. t0 must lie at least 10^(0.2 max_width) above the scan threshold of the detections."""
+    ts = t0 * (1 + step) ** np.arange(int(np.log(3.0) / np.log(1 + step)) + 1)
+    p = np.array([pastro_at(snr_data, snr_neg, t, n_min, max_width)[0] for t in ts])
+    below = np.flatnonzero(np.isfinite(p) & (p < p_target))
+    if len(below) == 0:
+        return float(t0)
+    if below[-1] + 1 >= len(ts):
+        raise ValueError(f"p_astro stays below {p_target} up to det_snr {ts[-1]:.2f}")
+    return float(ts[below[-1] + 1])
+
+
+def threshold_for_count(snr_neg: np.ndarray, n: int, t0: float = 0.0) -> float:
+    """The lowest threshold t >= t0 with at most n negated detections at or above it (equal false count)."""
+    c = np.sort(np.asarray(snr_neg, float)[np.asarray(snr_neg, float) >= t0])[::-1]
+    return float(t0) if len(c) <= n else float(np.nextafter(c[n], np.inf))
+
+
 def threshold_for_purity(snr_data: np.ndarray, snr_neg: np.ndarray, t0: float, max_false: float = 0.1,
                          step: float = 0.01) -> float:
     """The lowest det_snr threshold t >= t0 with faint_false_fraction(t) <= max_false.

@@ -89,3 +89,25 @@ def test_pastro_is_non_decreasing_on_noisy_counts_and_one_above_the_bins():
     assert np.isnan(p(np.array([np.nan]))[0])
     with pytest.raises(ValueError):
         pastro(np.array([]), np.array([100.0]), t)
+
+
+def test_pastro_at_and_threshold_for_pastro():
+    """Noise peaks fall steeply with det_snr, real sources follow a power law: p_astro rises through the target at a
+    known threshold; the dynamic slice holds at least n_min negated detections; equal-count thresholds hit the count."""
+    from onecat.purity import pastro_at, threshold_for_count, threshold_for_pastro
+
+    rng = np.random.default_rng(0)
+    neg = 3.0 + rng.exponential(0.25, 200_000)                  # false detections: density ~ exp(-4 (s - 3))
+    real = 3.0 * (1 + rng.pareto(1.5, 20_000))                  # real sources: density ~ s^-2.5
+    data = np.concatenate([real, 3.0 + rng.exponential(0.25, 200_000)])
+    p, w, n = pastro_at(data, neg, 5.0, n_min=50)
+    assert n >= 50 and 0.02 <= w <= 0.75 and 0.0 <= p <= 1.0
+    s = np.linspace(3.5, 7.0, 2001)                              # true p_astro from the two densities
+    dens_neg = 200_000 * 4 * np.exp(-4 * (s - 3))
+    dens_real = 20_000 * 1.5 * 3.0 ** 1.5 * s ** -2.5
+    p_true = dens_real / (dens_real + dens_neg)
+    t_true = s[np.argmax(p_true >= 0.8)]
+    t = threshold_for_pastro(data, neg, 0.8, 4.0, n_min=200)
+    assert abs(t - t_true) < 0.06
+    assert threshold_for_count(neg, 100) == pytest.approx(np.sort(neg)[-101], rel=1e-6)
+    assert (neg >= threshold_for_count(neg, 100)).sum() == 100

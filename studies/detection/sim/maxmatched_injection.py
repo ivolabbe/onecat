@@ -254,6 +254,11 @@ CAL_ON = os.environ.get("MM_CAL", "white_noise")   # equal purity from white noi
                                                     # "negated_frac" (v22: every image at FALSE_FRAC, relative)
 CAL_FROM = os.environ.get("MM_CAL_FROM", "")      # v22: thresholds from the results.json of a data run (mock runs)
 SIGN_BLIND = ("chi_mean", "chi_smooth")           # no negated-data test (the image does not change sign)
+PASTRO = float(os.environ.get("MM_PASTRO", "0.8"))   # v22 "pastro": p_astro of the faintest catalog entries
+PASTRO_NMIN = int(os.environ.get("MM_PASTRO_NMIN", "50"))   # negated detections in the slice that measures p_astro
+PASTRO_REF = os.environ.get("MM_PASTRO_REF", "max_matched")   # its false count at PASTRO is the common false count
+PASTRO_WIDTH = 0.4                                # mag, widest slice; the scan reaches 0.7 x the release threshold
+THR = {"pastro": {}, "equal_false": {}, "negated_at_pastro": {}, "pastro_at_equal_false": {}}   # v22 (main)
 FALSE_FRAC = float(os.environ.get("MM_FALSE_FRAC", "0.10"))   # negated: max-matched false fraction in its faintest x2
 NOISE_CLIP = float(os.environ.get("MM_NOISE_CLIP", "5"))   # white noise: zero where rms > NOISE_CLIP x band median
 
@@ -468,6 +473,27 @@ def faint_false_fraction(img, neg, meth, t: float, k_eff: float = 1.0) -> float:
     ts = float(single_snr(t, k_eff))
     n = [int(np.sum((s >= ts) & (s < 2 * ts))) for s in (single_snr(detect(x, meth, t)["cpeak"], k_eff) for x in (img, neg))]
     return n[1] / max(n[0], 1)
+
+
+def to_image(s, k_eff: float = 1.0):
+    """The inverse of single_snr: the image value (G) of single-template significance s."""
+    return float(ndtri(np.exp(log_ndtr(float(s)) * k_eff)))
+
+
+def pastro_thresholds(img, neg, meth, k_eff: float, n_ref: int | None = None) -> dict:
+    """v22: one scan at 0.7 x the release threshold of the data and the negated data; the threshold (image units) at
+    which p_astro of the faintest entries reaches PASTRO (dynamic slice of PASTRO_NMIN negated detections), the negated
+    count there, and with n_ref the threshold of n_ref negated detections and p_astro there."""
+    from onecat.purity import pastro_at, threshold_for_count, threshold_for_pastro
+    scan = 0.7 * threshold(meth)
+    sd, sn = (single_snr(detect(x, meth, scan)["cpeak"], k_eff) for x in (img, neg))
+    t0 = float(single_snr(scan, k_eff)) * 10 ** (0.2 * PASTRO_WIDTH)
+    tp = threshold_for_pastro(sd, sn, PASTRO, t0, PASTRO_NMIN, PASTRO_WIDTH)
+    out = {"pastro": to_image(tp, k_eff), "negated_at_pastro": int((sn >= tp).sum())}
+    if n_ref is not None:
+        tn = max(threshold_for_count(sn, n_ref, t0), t0)
+        out.update(equal_false=to_image(tn, k_eff), pastro_at_equal_false=round(pastro_at(sd, sn, tn, PASTRO_NMIN, PASTRO_WIDTH)[0], 4))
+    return out
 
 
 def calibrate_false_fraction(img, neg, meth, target: float, k_eff: float, lo: float, hi: float, n_iter: int = 16) -> float:
@@ -856,9 +882,28 @@ def main() -> None:
     n_false = None
     keff_of = {"max_matched": k_eff, "max_matched_native": MN.get("k_eff", 1.0), "union": UN.get("k_eff", 1.0)}
     if CAL_FROM:                                                # v22 mock: the thresholds of the data run
-        CAL.update({k: v for k, v in json.loads(Path(CAL_FROM).read_text())["thresholds"]["equal_purity"].items()
-                    if k in full})
+        prev = json.loads(Path(CAL_FROM).read_text())["thresholds"]
+        CAL.update({k: v for k, v in prev["equal_purity"].items() if k in full})
+        for key in THR:
+            THR[key].update(prev.get(key) or {})
         log.info("thresholds from %s", CAL_FROM)
+    elif CAL_ON == "pastro":
+        # v22: the reference image at p_astro = PASTRO sets the common false count n_ref; every image with a negated
+        # test runs at the lower of its own PASTRO threshold and its n_ref threshold, so that both comparisons (equal
+        # p_astro, equal false count) follow from the injection records; the sign-blind chi-means keep FA_TARGET
+        # white-noise detections
+        ref = pastro_thresholds(full[PASTRO_REF], neg_imgs[PASTRO_REF], PASTRO_REF, keff_of.get(PASTRO_REF, 1.0))
+        n_false = ref["negated_at_pastro"]
+        for k in full:
+            if k in SIGN_BLIND:
+                CAL[k] = calibrate(noise_imgs[k], k, FA_TARGET)
+                continue
+            r = pastro_thresholds(full[k], neg_imgs[k], k, keff_of.get(k, 1.0), n_false)
+            for key in THR:
+                THR[key][k] = r[key]
+            CAL[k] = min(r["pastro"], r["equal_false"])
+            log.info("%s: p_astro %.2f at %.3f (%d negated); %d negated at %.3f (p_astro %.3f)", k, PASTRO, r["pastro"],
+                     r["negated_at_pastro"], n_false, r["equal_false"], r["pastro_at_equal_false"])
     elif CAL_ON == "negated_frac":
         # v22: relative purity for every image with a negated-data test: FALSE_FRAC negated over data detections in its
         # faintest factor of two; the sign-blind chi-means keep FA_TARGET white-noise detections
@@ -915,6 +960,12 @@ def main() -> None:
             orsig = [MM["sigma_opt"] if WEIGHT_NOISE else float(template_noise(scis_m, rmss_m, w[None, :], KERNEL)[0]) for w in orw]
             if CAL_FROM:                                        # v22 mock: the data run's oracle thresholds
                 orthr = json.loads(Path(CAL_FROM).read_text())["results"][name]["oracle_thresholds"]
+            elif CAL_ON == "pastro":                            # v22: as the other images (n_ref of the reference)
+                orp = [pastro_thresholds(smoothed_template(scis_m, rmss_m, w, KERNEL, sg),
+                                         smoothed_template([-x for x in scis_m], rmss_m, w, KERNEL, sg),
+                                         "nircam_opt", 1.0, n_false) for w, sg in zip(orw, orsig)]
+                orthr = [min(o["pastro"], o["equal_false"]) for o in orp]
+                THR["oracle"] = {name: orp}
             elif CAL_ON == "negated_frac":                      # v22: relative purity on the data and negated data
                 orthr = [calibrate_false_fraction(smoothed_template(scis_m, rmss_m, w, KERNEL, sg),
                                                   smoothed_template([-x for x in scis_m], rmss_m, w, KERNEL, sg),
@@ -1010,6 +1061,10 @@ def main() -> None:
            "calibration": CAL_ON, "calibrated_from": CAL_FROM or None, "negated_false_detections_per_section": n_false,
            "max_matched_faint_false_fraction_target": FALSE_FRAC if CAL_ON == "negated" else None,
            "faint_false_fraction_target": FALSE_FRAC if CAL_ON == "negated_frac" else None,
+           "pastro_target": PASTRO if CAL_ON == "pastro" else None, "pastro_reference": PASTRO_REF if CAL_ON == "pastro" else None,
+           "pastro_n_min": PASTRO_NMIN if CAL_ON == "pastro" else None,
+           **({k: {m: (round(v, 4) if isinstance(v, float) else v) for m, v in d.items()} for k, d in THR.items() if k != "oracle"}
+              if CAL_ON == "pastro" or CAL_FROM else {}), "oracle_pastro": THR.get("oracle"),
            "faint_false_fraction": faint},
            "max_matched": {"sigmas": [round(float(v), 5) for v in MM["sigmas"]], "thresh_detect": round(MM["thresh_detect"], 4),
                            "thresh_flag": round(MM["thresh_flag"], 4), "sigma_opt": round(MM["sigma_opt"], 5),

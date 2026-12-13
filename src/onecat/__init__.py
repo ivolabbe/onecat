@@ -50,7 +50,10 @@ from onecat.purity import (
                            faint_false_fraction,
                            negated_snr,
                            pastro,
+                           pastro_at,
                            purity_table,
+                           threshold_for_count,
+                           threshold_for_pastro,
                            threshold_for_purity,
 )
 from onecat.segment import Segmentation, saddle_peaks, segment
@@ -128,6 +131,7 @@ __all__ = [
                            "null_table",
                            "outskirt_fraction",
                            "pastro",
+                           "pastro_at",
                            "profile_kernels",
                            "purity_table",
                            "purity_threshold",
@@ -148,6 +152,8 @@ __all__ = [
                            "template_flags",
                            "template_selection",
                            "template_snr",
+                           "threshold_for_count",
+                           "threshold_for_pastro",
                            "threshold_for_purity",
                            "total_image",
                            "train_test_split",
