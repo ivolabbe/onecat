@@ -116,7 +116,7 @@ def aperture_photometry(bands: Bands, noise: list[NoiseFactors], x: np.ndarray, 
     x, y = np.asarray(x, float), np.asarray(y, float)
     for i, b in enumerate(bands.names):
         sci, wht = bands.read_band(i)
-        rms = rescaled_rms(wht, noise[i])
+        rms = rescaled_rms(wht, noise[i], bands.region_window(i))
         bad = ~np.isfinite(rms)
         f, e, _ = sep.sum_circle(np.ascontiguousarray(sci, np.float64), x, y, diam_pix / 2,
                                  err=np.ascontiguousarray(np.where(bad, 0.0, rms), np.float64), mask=bad, subpix=5)

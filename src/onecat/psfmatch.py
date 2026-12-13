@@ -83,7 +83,7 @@ def matched_bands(bands: Bands, kernels: Sequence[np.ndarray], noise: Sequence[N
         sci, wht = bands.read_band(i)
         good = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
         f = matched_noise_factor(det_kernel, kernels[i], None if rho is None else rho[i])
-        rms = rescaled_rms(wht, noise[i]) * f
+        rms = rescaled_rms(wht, noise[i], bands.region_window(i)) * f
         m = fftconvolve(np.where(good, sci, 0.0), kernels[i], mode="same")
         scis[name] = np.where(good, m, 0.0).astype(np.float32)
         whts[name] = np.where(good, 1.0 / np.where(good, rms, 1.0) ** 2, 0.0).astype(np.float32)

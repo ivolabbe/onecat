@@ -39,7 +39,15 @@ from onecat.matched import (
     statistic,
     template_snr,
 )
-from onecat.noise import NoiseFactors, central, correlation_factor, noise_factors, pixel_autocorrelation, rescaled_rms
+from onecat.noise import (
+                          NoiseFactors,
+                          central,
+                          correlation_factor,
+                          noise_factors,
+                          pixel_autocorrelation,
+                          region_noise_factors,
+                          rescaled_rms,
+)
 from onecat.significance import (
     effective_templates_weights,
     flag_threshold,
@@ -205,10 +213,10 @@ class DetectionImage:
                 raise ValueError(f"{len(kern)} kernels for {n_b} bands")
             noise = [NoiseFactors(thresholds=np.array([]), factors=np.array([1.0])) for _ in bands.names]
             kappa = rho = None
-            if cfg.noise == "rms_corr":
+            if cfg.noise in ("rms_corr", "regions"):
                 noise, kappa, rho = _corrected_noise(bands, bank, kern, cfg)
             elif cfg.noise != "weight":
-                raise ValueError(f"noise must be 'rms_corr' or 'weight', not {cfg.noise!r}")
+                raise ValueError(f"noise must be 'rms_corr', 'regions' or 'weight', not {cfg.noise!r}")
             a = _sample_vectors(bands, weights, noise, kern, cfg)
             combine, thresh_sigma, fwhm = cfg.combine, cfg.thresh_sigma, cfg.kernel_fwhm
             fscale = flux_scales(a, corr, cfg.flux_snr) if combine == "bayes" else None
@@ -255,7 +263,7 @@ def strips(bands: Bands, noise: Sequence[NoiseFactors], strip_rows: int, kernel:
         y1 = min(ny, y0 + strip_rows)
         r0, r1 = max(0, y0 - margin), min(ny, y1 + margin)
         scis, whts = bands.read_rows(r0, r1)
-        rmss = [rescaled_rms(w, nf) for w, nf in zip(whts, noise)]
+        rmss = [rescaled_rms(w, nf, bands.region_window(i, r0, r1)) for i, (w, nf) in enumerate(zip(whts, noise))]
         yield slice(y0, y1), slice(y0 - r0, y1 - r0), [sign * s for s in scis], rmss
 
 
@@ -351,6 +359,12 @@ def _corrected_noise(bands: Bands, bank: Sequence[Template], kernels: Sequence[n
        outside its segments at MASK_SIGMA, grown by 5 px.
     3. Per band, the autocorrelation of sci / rms on that blank sky and kappa for the band's kernel. A band with less
        than 5% blank sky with data there keeps kappa = 1.
+    4. noise "regions": every band with an exposure region map (Bands.regions) instead gets one factor per region,
+       measured at the scale of its kernel on the blank sky of the whole image (first-pass G below MASK_SIGMA, grown
+       by 5 px): region_noise_factors. It replaces the weight-region factor times kappa, which leaves the noise
+       steps between sets of exposures of the same weight (UDS F250M: +-15%) and misses the correlations beyond the
+       6 px of the autocorrelation (the absolute level 2-5% high; studies/background/noise_model_compare.py).
+       Bands without a map keep the weight-region factor times kappa.
     """
     from scipy.ndimage import binary_dilation
 
@@ -391,4 +405,20 @@ def _corrected_noise(bands: Bands, bank: Sequence[Template], kernels: Sequence[n
         rhos.append(rho)
         out_factors.append(NoiseFactors(thresholds=nf.thresholds, factors=nf.factors * k))
     log.info("noise (rms x corr): kappa per band %s", {b: round(k, 3) for b, k in zip(bands.names, kappa, strict=True)})
+    if cfg.noise == "regions":
+        blank_all = ~binary_dilation(g > MASK_SIGMA, iterations=5)
+        for i, (name, kern) in enumerate(zip(bands.names, kernels, strict=True)):
+            reg = bands.region_window(i)
+            if reg is None:
+                log.info("%s: no exposure region map, weight-region factors x kappa", name)
+                continue
+            sci, wht = bands.read_band(i)
+            rn = region_noise_factors(sci, wht, reg, mask=~blank_all, kernel=kern, min_pixels=cfg.region_min_pixels)
+            out_factors[i] = NoiseFactors(thresholds=np.array([]), factors=np.array([rn.fallback]),
+                                          region_factors=rn.factors)
+            m = rn.factors[rn.measured]
+            log.info("%s: noise factors of %d of %d exposure regions at the kernel scale: median %.3f, scatter %.1f%% "
+                     "(weight regions x kappa: %s)", name, len(m), len(rn.factors), float(np.median(m)) if len(m) else
+                     rn.fallback, 100 * float(np.std(m / np.median(m))) if len(m) else 0.0,
+                     np.round(factors[i].factors * kappa[i], 3).tolist())
     return out_factors, np.array(kappa), rhos

@@ -38,8 +38,13 @@ class DetectConfig:
         noise: exact filter: "rms_corr" (default): per band, the weight-map rms times its empty-sky factors
             (noise.noise_factors) and times kappa, the factor of the pixel correlations for the band's kernel
             (noise.correlation_factor, from the autocorrelation of the blank sky of a first detection pass).
+            "regions": per band with an exposure region map (Bands.regions, e.g. a rasterized mophongo PSF region
+            map), one factor per region measured at the band's kernel scale on the first pass's blank sky (kappa
+            included per region); bands without a map as "rms_corr".
             "weight": the weight-map rms as it is. The stack filter always takes the weight-map rms.
         n_regions: weight regions of the empty-sky noise factors.
+        region_min_pixels: noise "regions": blank pixels a region needs for its own factor (fewer: the factor of all
+            blank pixels of the band).
         flux_snr: bayes: scale of the exponential flux prior, in units of each template's median flux error.
         null_draws: noise draws per sample pixel for the "mc" null (4000 sample pixels at most).
     """
@@ -57,6 +62,7 @@ class DetectConfig:
     null_draws: int = 500
     noise: str = "rms_corr"
     n_regions: int = 3
+    region_min_pixels: int = 20000
 
 
 STACK = DetectConfig(filter="stack", null="keff")              # the PSF-matched stack filter (default until 2026-12-13)

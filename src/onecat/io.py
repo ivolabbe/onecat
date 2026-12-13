@@ -57,7 +57,9 @@ def write_detection(det: DetectionImage, path: str | Path, header: fits.Header |
         "k_eff": det.k_eff if np.isfinite(det.k_eff) else None,
         "thresh_sigma": det.thresh_sigma, "thresh_flag": det.thresh_flag, "sigmas": [float(s) for s in det.sigmas],
         "templates": [{"name": t.name, "weights": [float(w) for w in t.weights], "prior": t.prior} for t in det.bank],
-        "noise": [{"thresholds": nf.thresholds.tolist(), "factors": nf.factors.tolist()} for nf in det.noise],
+        "noise": [{"thresholds": nf.thresholds.tolist(), "factors": nf.factors.tolist(),
+                   **({} if nf.region_factors is None else {"region_factors": np.asarray(nf.region_factors).tolist()})}
+                  for nf in det.noise],
         "filter": det.filter, "combine": det.combine,
     }
     if det.filter == "exact":
@@ -96,7 +98,8 @@ def read_detection(path: str | Path) -> DetectionImage:
         bits=fits.getdata(sibling(path, "_flags.fits" + (".gz" if gz else ""))),
         bank=[Template(t["name"], np.array(t["weights"]), t.get("prior", 1.0)) for t in meta["templates"]],
         bands=meta["bands"],
-        noise=[NoiseFactors(np.array(n["thresholds"]), np.array(n["factors"])) for n in meta["noise"]],
+        noise=[NoiseFactors(np.array(n["thresholds"]), np.array(n["factors"]),
+                            np.array(n["region_factors"]) if "region_factors" in n else None) for n in meta["noise"]],
         sigmas=np.array(meta["sigmas"]), k_eff=float("nan") if meta["k_eff"] is None else meta["k_eff"], thresh_sigma=meta["thresh_sigma"],
         thresh_flag=meta["thresh_flag"], kernel_fwhm=meta["kernel_fwhm"], **extra,
     )

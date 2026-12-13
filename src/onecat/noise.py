@@ -18,10 +18,15 @@ from skimage.filters import threshold_multiotsu
 
 @dataclass(frozen=True)
 class NoiseFactors:
-    """Weight-region thresholds (n_regions - 1 values) and one factor per region."""
+    """Weight-region thresholds (n_regions - 1 values) and one factor per region.
+
+    With region_factors, the factor of a pixel is that of its exposure region (the band's region map, `Bands.regions`):
+    region_factors[r] for region r, and factors[0] for pixels outside every region; thresholds are then empty.
+    """
 
     thresholds: np.ndarray
     factors: np.ndarray
+    region_factors: np.ndarray | None = None
 
 
 def noise_factors(sci: np.ndarray, wht: np.ndarray, n_regions: int = 3) -> NoiseFactors:
@@ -56,12 +61,21 @@ def noise_factors(sci: np.ndarray, wht: np.ndarray, n_regions: int = 3) -> Noise
     return NoiseFactors(thresholds=np.asarray(thresholds, float), factors=np.array(factors))
 
 
-def rescaled_rms(wht: np.ndarray, nf: NoiseFactors) -> np.ndarray:
-    """Per-pixel rms: 1 / sqrt(wht) times the factor of its weight region; inf without data (float32)."""
+def rescaled_rms(wht: np.ndarray, nf: NoiseFactors, regions: np.ndarray | None = None) -> np.ndarray:
+    """Per-pixel rms: 1 / sqrt(wht) times the factor of its weight region, or of its exposure region when nf has
+    region_factors (then `regions` must be the band's region map on the same pixels as wht); inf without data
+    (float32)."""
     good = (wht > 0) & np.isfinite(wht)
     rms = 1.0 / np.sqrt(np.where(good, wht, 1.0))
-    region = np.clip(np.digitize(wht, nf.thresholds), 0, len(nf.factors) - 1)
-    return np.where(good, rms * nf.factors[region], np.inf).astype(np.float32)
+    if nf.region_factors is None:
+        region = np.clip(np.digitize(wht, nf.thresholds), 0, len(nf.factors) - 1)
+        return np.where(good, rms * nf.factors[region], np.inf).astype(np.float32)
+    if regions is None or np.shape(regions) != np.shape(wht):
+        raise ValueError("noise factors per exposure region need the band's region map on the same pixels as the weights")
+    rf = np.asarray(nf.region_factors, float)
+    inside = (regions >= 0) & (regions < len(rf))
+    f = np.where(inside, rf[np.where(inside, regions, 0)], nf.factors[0])
+    return np.where(good, rms * f, np.inf).astype(np.float32)
 
 
 @dataclass(frozen=True)

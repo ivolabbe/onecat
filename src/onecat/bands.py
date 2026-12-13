@@ -32,33 +32,46 @@ class Bands:
 
     Use `Bands.from_arrays` or `Bands.from_fits`. Images are read in strips of rows (`read_rows`), so FITS files are
     memory-mapped and never loaded whole except one band at a time (`read_band`).
+
+    A band may carry an exposure region map (integer image on the same grid, -1 outside every region; e.g. a
+    rasterized mophongo PSF region map): pixels with the same value are covered by the same set of exposures. The
+    detection noise model "regions" (DetectConfig.noise) takes one noise factor per region of it.
     """
 
-    def __init__(self, names: Sequence[str], scis: Sequence, whts: Sequence, wcs: WCS | None = None) -> None:
+    def __init__(self, names: Sequence[str], scis: Sequence, whts: Sequence, wcs: WCS | None = None,
+                 regions: Mapping[str, np.ndarray] | None = None) -> None:
         if len(names) != len(scis) or len(names) != len(whts):
             raise ValueError("names, scis and whts must have the same length")
-        shapes = {np.shape(a) for a in (*scis, *whts)}
+        shapes = {np.shape(a) for a in (*scis, *whts, *(regions or {}).values())}
         if len(shapes) != 1 or len(next(iter(shapes))) != 2:
-            raise ValueError(f"all science and weight images must be 2D with one shape, got {shapes}")
+            raise ValueError(f"all science, weight and region images must be 2D with one shape, got {shapes}")
         self.names = [n.lower() for n in names]
         self._scis = list(scis)
         self._whts = list(whts)
         self.wcs = wcs
+        self.regions = {k.lower(): v for k, v in (regions or {}).items()}
+        unknown = set(self.regions) - set(self.names)
+        if unknown:
+            raise ValueError(f"region maps for bands that are not given: {sorted(unknown)}")
 
     @classmethod
     def from_arrays(cls, scis: Mapping[str, np.ndarray], whts: Mapping[str, np.ndarray] | None = None,
-                    rmss: Mapping[str, np.ndarray] | None = None, wcs: WCS | None = None) -> Bands:
-        """Bands from in-memory arrays, with weights or rms images (rms: inf or NaN without data)."""
+                    rmss: Mapping[str, np.ndarray] | None = None, wcs: WCS | None = None,
+                    regions: Mapping[str, np.ndarray] | None = None) -> Bands:
+        """Bands from in-memory arrays, with weights or rms images (rms: inf or NaN without data), and optional
+        exposure region maps per band."""
         if (whts is None) == (rmss is None):
             raise ValueError("give either whts or rmss")
         names = list(scis)
         if whts is None:
             whts = {b: _rms_to_weight(np.asarray(rmss[b])) for b in names}
-        return cls(names, [np.asarray(scis[b]) for b in names], [np.asarray(whts[b]) for b in names], wcs)
+        return cls(names, [np.asarray(scis[b]) for b in names], [np.asarray(whts[b]) for b in names], wcs, regions)
 
     @classmethod
-    def from_fits(cls, files: Mapping[str, tuple[str | Path, str | Path]], ext: int = 0) -> Bands:
-        """Bands from (science, weight) FITS files per band, memory-mapped (compressed .gz files are read whole)."""
+    def from_fits(cls, files: Mapping[str, tuple[str | Path, str | Path]], ext: int = 0,
+                  regions: Mapping[str, np.ndarray] | None = None) -> Bands:
+        """Bands from (science, weight) FITS files per band, memory-mapped (compressed .gz files are read whole), and
+        optional exposure region maps per band."""
         scis, whts, wcs = [], [], None
         for fsci, fwht in files.values():
             for f in (fsci, fwht):
@@ -68,7 +81,7 @@ class Bands:
             whts.append(fits.getdata(fwht, ext=ext, memmap=True))
             if wcs is None:
                 wcs = WCS(fits.getheader(fsci, ext=ext))
-        return cls(list(files), scis, whts, wcs)
+        return cls(list(files), scis, whts, wcs, regions)
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -109,6 +122,16 @@ class Bands:
             scis.append(s)
             whts.append(w)
         return scis, whts
+
+
+    def region_window(self, i: int, r0: int = 0, r1: int | None = None, c0: int = 0,
+                      c1: int | None = None) -> np.ndarray | None:
+        """The exposure region map of band i in rows r0:r1 and columns c0:c1 (int64), or None without a map."""
+        reg = self.regions.get(self.names[i])
+        if reg is None:
+            return None
+        ny, nx = self.shape
+        return np.array(reg[r0:ny if r1 is None else r1, c0:nx if c1 is None else c1], dtype=np.int64)
 
 
 def _rms_to_weight(rms: np.ndarray) -> np.ndarray:
