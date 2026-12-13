@@ -162,6 +162,36 @@ t = oc.threshold_for_purity(table, max_false=0.1)
   `py/legacypipe/detection.py`); on 12 random images it finds the same 575 peaks as legacypipe's own code.
 - **Dependencies**: numpy, scipy, astropy, scikit-image (multi-Otsu, watershed), sep 1.4.1.
 
+## Logging
+
+`onecat.logs`, following the standing rule for reusable software: short feedback on the screen, a detailed leveled log
+in a file, and a warning whenever a number does not make sense.
+
+- **Library modules** log to `logging.getLogger(__name__)` (under `onecat`). They never add handlers or print.
+- **Entry points** (the `onecat` CLI, drivers, study scripts) call `setup_logging(log_file, verbose, quiet)` once.
+  The CLI takes `-v/--verbose`, `-q/--quiet` and `--log FILE`. Default log files: `<run dir>/onecat.log` (strategy)
+  and `<config dir>/onecat_<nickname>.log` (aperpy).
+- **Screen:** INFO by default: one line per step or result, with the key numbers, their units and the time taken
+  (`step` gives the timing). `-v` adds DEBUG; `-q` shows warnings and errors only.
+- **Log file:** always DEBUG and above, with time, level and module. The first lines give the code version (commit,
+  `+` for a changed tree), the command, the host and the Python, numpy and astropy versions. Python warnings are
+  routed to it.
+- **Levels:**
+  - DEBUG: per band, per region, per template; parameters and intermediate values (for example the noise factor of
+    every exposure region).
+  - INFO: results a reader checks (noise factors per band, kappa, thresholds, detection counts, files written).
+  - WARNING: a sanity check failed but the run can go on. `check_range(log, what, value, lo, hi, why=...)` writes
+    the value, the expected range and why that range is expected. `check(log, ok, msg)` covers other conditions.
+  - Errors raise; nothing logs an error and continues.
+- **Checks in place:**
+  - kappa per band in 1.0-2.5;
+  - first-pass blank sky at least 50% of the coverage;
+  - exposure-region noise factors within a factor of 1.5 of their median;
+  - at most 10% of the blank pixels in regions too small for their own factor;
+  - median region factor against weight-region factor times kappa within 0.8-1.25;
+  - background-fit residual scatter in 0.7-1.5.
+- New code adds its own checks next to the numbers it produces. `tests/test_logs.py` tests the scheme.
+
 ## Tests (mapping to V*)
 
 | Test module | Checks |

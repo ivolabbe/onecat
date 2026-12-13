@@ -28,6 +28,7 @@ import numpy as np
 
 from onecat.bands import Bands
 from onecat.config import DetectConfig
+from onecat.logs import check_range
 from onecat.matched import (
     NullTable,
     band_maps,
@@ -40,13 +41,13 @@ from onecat.matched import (
     template_snr,
 )
 from onecat.noise import (
-                          NoiseFactors,
-                          central,
-                          correlation_factor,
-                          noise_factors,
-                          pixel_autocorrelation,
-                          region_noise_factors,
-                          rescaled_rms,
+    NoiseFactors,
+    central,
+    correlation_factor,
+    noise_factors,
+    pixel_autocorrelation,
+    region_noise_factors,
+    rescaled_rms,
 )
 from onecat.significance import (
     effective_templates_weights,
@@ -401,12 +402,15 @@ def _corrected_noise(bands: Bands, bank: Sequence[Template], kernels: Sequence[n
         else:
             log.warning("%s: %.1f%% blank sky with data in the central %d px, kappa set to 1", name, 100 * ok.mean(),
                         ACF_SIZE)
+        check_range(log, f"{name}: kappa", k, 1.0, 2.5, why="drizzled pixels correlate over a few pixels")
         kappa.append(k)
         rhos.append(rho)
         out_factors.append(NoiseFactors(thresholds=nf.thresholds, factors=nf.factors * k))
     log.info("noise (rms x corr): kappa per band %s", {b: round(k, 3) for b, k in zip(bands.names, kappa, strict=True)})
     if cfg.noise == "regions":
         blank_all = ~binary_dilation(g > MASK_SIGMA, iterations=5)
+        check_range(log, "blank-sky fraction of the first pass", float(blank_all[np.isfinite(g)].mean()), 0.5, 1.0,
+                    why=f"G above {MASK_SIGMA} sigma grown by 5 px covers 10-20% of deep JWST fields")
         for i, (name, kern) in enumerate(zip(bands.names, kernels, strict=True)):
             reg = bands.region_window(i)
             if reg is None:
@@ -417,8 +421,12 @@ def _corrected_noise(bands: Bands, bank: Sequence[Template], kernels: Sequence[n
             out_factors[i] = NoiseFactors(thresholds=np.array([]), factors=np.array([rn.fallback]),
                                           region_factors=rn.factors)
             m = rn.factors[rn.measured]
+            med = float(np.median(m)) if len(m) else rn.fallback
             log.info("%s: noise factors of %d of %d exposure regions at the kernel scale: median %.3f, scatter %.1f%% "
-                     "(weight regions x kappa: %s)", name, len(m), len(rn.factors), float(np.median(m)) if len(m) else
-                     rn.fallback, 100 * float(np.std(m / np.median(m))) if len(m) else 0.0,
+                     "(weight regions x kappa: %s)", name, len(m), len(rn.factors), med,
+                     100 * float(np.std(m / np.median(m))) if len(m) else 0.0,
                      np.round(factors[i].factors * kappa[i], 3).tolist())
+            check_range(log, f"{name}: median region factor / (weight-region factor x kappa)",
+                        med / float(np.median(factors[i].factors * kappa[i])), 0.8, 1.25,
+                        why="both measure the noise at the kernel scale; UDS differs by 2-5%")
     return out_factors, np.array(kappa), rhos

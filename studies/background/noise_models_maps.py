@@ -13,9 +13,11 @@ Blank sky: the pipeline's first pass on the weight-map S/N (smoothed S/N above 3
 half B: sigma (lower-half sigma of z_s = K * (sci / rms) / ||K||) and offset (median of z_s); noise = sigma / median
 sigma - 1, offset = median / median sigma (detection sigma of that model). Summaries are blank-pixel weighted rms
 over regions; median sigma is the absolute calibration (1 for a correct model).
-Usage: python noise_models_maps.py <section dir> <regions dir> <out dir> <x0> <y0> <n> <bands> [fwhm px, default 4]
+Usage: python noise_models_maps.py <section dir> <regions dir> <out dir> <x0> <y0> <n> <bands> [fwhm px, default 4] [-v]
+(-v: the log on the screen too; <out dir>/run.log always gets it)
 Writes noise_models.json, noise_models.png and offset_models.png (rows: bands, columns: models) into <out dir>."""
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -39,15 +41,18 @@ from onecat import (
     region_rms,
     rescaled_rms,
 )
+from onecat.logs import setup_logging
 
-sec, rdir, out = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
-x0, y0, n = (int(v) for v in sys.argv[4:7])
-bands = sys.argv[7].split(",")
-FWHM = float(sys.argv[8]) if len(sys.argv) > 8 else 4.0          # onecat default detection Gaussian since c323287
+VERBOSE = "-v" in sys.argv
+argv = [a for a in sys.argv if a != "-v"]
+sec, rdir, out = Path(argv[1]), Path(argv[2]), Path(argv[3])
+x0, y0, n = (int(v) for v in argv[4:7])
+bands = argv[7].split(",")
+FWHM = float(argv[8]) if len(argv) > 8 else 4.0                  # onecat default detection Gaussian since c323287
 MASK_SIGMA = 3.0
 MIN_HALF = 10000 if n > 4096 else 5000
 DS = max(1, n // 1024)
-MODELS = {"wht": "1/sqrt(wht)", "aperpy": "aperpy weight classes", "onecat_now": "onecat now (classes x kappa)",
+MODELS = {"wht": "1/sqrt(wht)", "onecat_now": "onecat now (classes x kappa)", "aperpy": "aperpy weight classes",
           "onecat_region": "onecat exposure regions"}
 r = int(np.ceil(2 * FWHM))
 g = np.exp(-0.5 * (np.arange(-r, r + 1) / (FWHM / 2.3548)) ** 2)
@@ -57,6 +62,8 @@ yy, xx = np.mgrid[:n, :n]
 half = ((yy // 64 + xx // 64) % 2).astype(bool)
 del yy, xx
 out.mkdir(parents=True, exist_ok=True)
+setup_logging(out / "run.log", VERBOSE, extra=("noise_models",))
+log = logging.getLogger("noise_models")
 
 
 def smooth(z: np.ndarray) -> np.ndarray:
@@ -155,7 +162,7 @@ for b in bands:
             paint[:nr][use] = val[use]
             maps[b][f"{name}_{key}"] = np.where(regd >= 0, paint[np.where(regd >= 0, regd, nr)], np.nan)
     res["bands"][b] = out_b
-    print(b, json.dumps({k: out_b[k] for k in MODELS}), flush=True)
+    log.info("%s %s", b, json.dumps({k: out_b[k] for k in MODELS}))
 (out / "noise_models.json").write_text(json.dumps(res, indent=1))
 
 cmap = plt.get_cmap("RdBu_r").copy()

@@ -1,23 +1,32 @@
-"""Detection with noise "rms_corr" (weight regions x kappa) against noise "regions" (factors per exposure region), on a
-section: the width of G per joint exposure region (the combination of the bands' region maps) on blank sky, and the
-false detections in the negated image.
+"""Detection on a section with four noise models: "weight" (1/sqrt(wht)), "aperpy" (aperpy's weight-class factors,
+aperpy_emulation.py, applied to the weights, then noise "weight"), "rms_corr" (onecat now: weight regions x kappa)
+and "regions" (onecat: factors per exposure region). Scores: the width of G per joint exposure region (the combination
+of the bands' region maps) on blank sky, and the false detections in the negated image.
 
 Blank sky for the widths: G of the data below 3, grown by 5 px (the pipeline's first-pass rule), 20 px inside the
 common coverage. Width: lower-half sigma of G (1 for a calibrated G). False detections: connected groups of at least
 MINAREA pixels of the negated G above each threshold.
-Usage: python pipeline_noise_check.py <section dir> <regions dir> <out json> <x0> <y0> <n> <bands>"""
+Usage: python pipeline_noise_check.py <section dir> <regions dir> <out json> <x0> <y0> <n> <bands> [-v]
+(-v: the log on the screen too; run.log next to <out json> always gets it)"""
 import json
+import logging
 import sys
 from pathlib import Path
 
 import numpy as np
+from aperpy_emulation import aperpy_factors
 from scipy import ndimage
 
 from onecat import Bands, DetectConfig, DetectionImage, default_bank
+from onecat.logs import setup_logging
 
-sec, rdir, outf = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
-x0, y0, n = (int(v) for v in sys.argv[4:7])
-names = sys.argv[7].split(",")
+VERBOSE = "-v" in sys.argv
+argv = [a for a in sys.argv if a != "-v"]
+sec, rdir, outf = Path(argv[1]), Path(argv[2]), Path(argv[3])
+x0, y0, n = (int(v) for v in argv[4:7])
+names = argv[7].split(",")
+setup_logging(outf.parent / "run.log", VERBOSE, extra=("pipeline_noise",))
+log = logging.getLogger("pipeline_noise")
 MINAREA = 5
 MIN_PIX = 5000 if n <= 4096 else 20000
 
@@ -34,11 +43,22 @@ joint = joint.reshape(n, n)
 cov = np.all([whts[b] > 0 for b in names], axis=0)
 inner = ndimage.distance_transform_edt(cov) > 20
 
-res = {"section": [x0, y0, n], "bands": names, "models": {}}
-for noise in ("rms_corr", "regions"):
-    cfg = DetectConfig(noise=noise, region_min_pixels=MIN_PIX)
-    det = DetectionImage.build(bands, bank, cfg)
-    neg = DetectionImage.build(bands, bank, cfg, negate=True, like=det)
+ap = {b: aperpy_factors(scis[b], whts[b]) for b in names}
+whts_ap = {}
+for b in names:
+    thr, fac = ap[b]
+    whts_ap[b] = (whts[b] / fac[np.clip(np.digitize(whts[b], thr), 0, len(fac) - 1)] ** 2).astype(np.float32)
+bands_ap = Bands.from_arrays(scis, whts=whts_ap)
+scenarios = {"weight": (bands, "weight"), "aperpy": (bands_ap, "weight"), "rms_corr": (bands, "rms_corr"),
+             "regions": (bands, "regions")}
+
+res = {"section": [x0, y0, n], "bands": names, "models": {},
+       "aperpy_classes": {b: {"thresholds": np.round(ap[b][0], 2).tolist(), "factors": np.round(ap[b][1], 4).tolist()}
+                          for b in names}}
+for noise, (bnd, mode) in scenarios.items():
+    cfg = DetectConfig(noise=mode, region_min_pixels=MIN_PIX)
+    det = DetectionImage.build(bnd, bank, cfg)
+    neg = DetectionImage.build(bnd, bank, cfg, negate=True, like=det)
     blank = inner & ~ndimage.binary_dilation(det.g > 3.0, iterations=5)
     lab, v = joint[blank], det.g[blank]
     order = np.lexsort((v, lab))
@@ -68,5 +88,5 @@ for noise in ("rms_corr", "regions"):
         "negated_groups_ge_minarea": false,
         "kappa": None if det.kappa is None else np.round(det.kappa, 3).tolist(),
     }
-    print(noise, json.dumps(res["models"][noise]), flush=True)
+    log.info("%s %s", noise, json.dumps(res["models"][noise]))
 Path(outf).write_text(json.dumps(res, indent=1))

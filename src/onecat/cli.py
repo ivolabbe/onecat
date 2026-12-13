@@ -1,10 +1,13 @@
 """Command line: onecat aperpy <config dir> <nickname> [--filter exact|stack] [--combine union|weighted|bayes]
 [--kernels gauss|psf] [--re-arcsec 0.07] [--kernel BAND] [--p-astro 0.8] [--aper-diam 8] [--image-only];
-onecat strategy <config.toml> [prepare|inject|summarize|all] [--sed CLASS]."""
+onecat strategy <config.toml> [prepare|inject|summarize|all] [--sed CLASS].
+Every command: -v/--verbose (screen at DEBUG), -q/--quiet (screen: warnings only) and --log FILE (default:
+<run dir>/onecat.log for strategy, <config dir>/onecat_<nickname>.log for aperpy); the log file always gets DEBUG
+(onecat.logs)."""
 from __future__ import annotations
 
 import argparse
-import logging
+from pathlib import Path
 
 from onecat.config import DetectConfig
 from onecat.pipeline import CatalogConfig
@@ -12,8 +15,13 @@ from onecat.pipeline import CatalogConfig
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="onecat", description="onecat detection images")
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("-v", "--verbose", action="store_true", help="screen: details (DEBUG) too")
+    common.add_argument("-q", "--quiet", action="store_true", help="screen: warnings and errors only")
+    common.add_argument("--log", help="log file, always at DEBUG (default: in the run or config directory)")
     sub = p.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("aperpy", help="build the detection image of an aperpy detection group (method 'onecat')")
+    a = sub.add_parser("aperpy", parents=[common],
+                       help="build the detection image of an aperpy detection group (method 'onecat')")
     a.add_argument("config_dir", help="directory of the aperpy config.py")
     a.add_argument("nickname", help="detection nickname, as for aperpy's build_detection.py")
     a.add_argument("--filter", choices=("exact", "stack"), default=DetectConfig.filter,
@@ -32,13 +40,16 @@ def main(argv: list[str] | None = None) -> int:
                    help="use the older rule instead: largest negated/data fraction in the faintest x2 of det_snr")
     a.add_argument("--aper-diam", type=float, default=CatalogConfig.aper_diam_pix, help="aperture diameter (px)")
     a.add_argument("--image-only", action="store_true", help="write G only, at --thresh (no purity threshold, no catalog)")
-    st = sub.add_parser("strategy", help="detection-strategy test of a section, from a TOML file (onecat.strategy)")
+    st = sub.add_parser("strategy", parents=[common],
+                        help="detection-strategy test of a section, from a TOML file (onecat.strategy)")
     st.add_argument("config", help="TOML file (examples/detection_strategies/configs)")
     st.add_argument("step", choices=("prepare", "inject", "summarize", "all"), nargs="?", default="all")
     st.add_argument("--sed", help="inject: one SED class (default: every class of the config)")
     args = p.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    from onecat.logs import setup_logging
+
     if args.cmd == "aperpy":
+        setup_logging(args.log or Path(args.config_dir) / f"onecat_{args.nickname}.log", args.verbose, args.quiet)
         from onecat.adapters.aperpy import build
 
         cfg = DetectConfig(thresh_sigma=args.thresh, kernel_fwhm=args.kernel_fwhm, filter=args.filter,
@@ -51,7 +62,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "strategy":
         from onecat.strategy import StrategyConfig, run
 
-        run(StrategyConfig.load(args.config), args.step, args.sed)
+        cfg = StrategyConfig.load(args.config)
+        setup_logging(args.log or Path(cfg.out) / "onecat.log", args.verbose, args.quiet)
+        run(cfg, args.step, args.sed)
     return 0
 
 

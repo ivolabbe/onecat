@@ -8,12 +8,17 @@ scaled chi-mean; the fit here fixes the mean at zero in every region (aperpy: in
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 import numpy as np
 from astropy.stats import sigma_clipped_stats
 from scipy.optimize import curve_fit
 from skimage.filters import threshold_multiotsu
+
+from onecat.logs import check
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -149,6 +154,21 @@ def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, 
     measured = n_blank >= min_pixels
     for r in np.nonzero(measured)[0]:
         factors[r] = _lower_half_sigma(v_s[start[r]:stop[r]])
+    log.debug("region noise factors: %d of %d regions measured, %d blank pixels, factor of all blank pixels %.4f",
+              int(measured.sum()), n_reg, len(v), fallback)
+    for r in range(n_reg):
+        log.debug("  region %d: %d blank pixels, factor %.4f%s", r, int(n_blank[r]), factors[r],
+                  "" if measured[r] else " (too few pixels: factor of all blank pixels)")
+    check(log, n_blank[~measured].sum() <= 0.1 * len(v),
+          "%.1f%% of the blank pixels lie in regions with fewer than %d blank pixels, which take the factor of all "
+          "blank pixels (expected below 10%%: regions are at least 100 arcsec^2)", 100 * n_blank[~measured].sum() / len(v),
+          min_pixels)
+    if measured.any():
+        rel = factors[measured] / np.median(factors[measured])
+        check(log, bool(np.all((rel > 1 / 1.5) & (rel < 1.5))),
+              "region noise factors range %.3f-%.3f times their median (expected within a factor of 1.5: steps "
+              "between exposure sets are below 40%% on UDS); regions %s", rel.min(), rel.max(),
+              np.nonzero(measured)[0][(rel <= 1 / 1.5) | (rel >= 1.5)].tolist())
     return RegionNoise(factors=factors, n_blank=n_blank, measured=measured, fallback=fallback)
 
 

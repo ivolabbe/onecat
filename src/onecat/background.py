@@ -27,6 +27,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import ndimage
 
+from onecat.logs import check_range
+
 log = logging.getLogger(__name__)
 
 
@@ -173,7 +175,7 @@ def fit_background(image: np.ndarray, design: RegionDesign, weight: np.ndarray |
         model = design.maps_at(coeffs[:n_map]) + sum(c * d for c, d in zip(coeffs[n_map:], dense))
         z = (image[use] - model[use]) * np.sqrt(wht[use])
         sigma = float(1.4826 * np.median(np.abs(z - np.median(z))))
-        log.info("background fit %d: %d pixels, %d maps, residual scatter %.3f", it + 1, int(use.sum()), len(coeffs), sigma)
+        log.debug("background fit %d: %d pixels, %d maps, residual scatter %.3f", it + 1, int(use.sum()), len(coeffs), sigma)
         if clip <= 0 or it == max(n_iter, 1) - 1:
             break
         out = np.zeros(image.shape, bool)
@@ -181,6 +183,8 @@ def fit_background(image: np.ndarray, design: RegionDesign, weight: np.ndarray |
         if not out.any():
             break
         use &= ~(ndimage.binary_dilation(out, iterations=grow) if grow > 0 else out)
+    check_range(log, "background fit: scatter of the noise-normalized residuals", sigma, 0.7, 1.5,
+                why="1 for a correct weight map and mask; outside, the weights or the source mask are off")
     return BackgroundFit(np.where(reg >= 0, model, 0.0), coeffs, int(use.sum()), sigma)
 
 
