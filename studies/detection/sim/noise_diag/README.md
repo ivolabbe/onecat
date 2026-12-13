@@ -149,3 +149,19 @@ sigma_ap(w) = s0 (w / w_med)^beta over the bins:
 | F444W | +0.019 to +0.033 | 0.97-1.05 | 1.3-2.1% | 0.4-0.8% |
 
 With one global value per diameter, the errors in the shallowest tenth of F250M and F300M are 10-12% too large.
+
+### The default regions centered on (14000, 14000) (job 23062380, 2026-12-13)
+
+`weight_dependence.py` and `emptyaper_weight.py` on the new default sections (`$B/sections/uds_c14000_{8192,2048}`, all
+19 bands, blank sky outside the release n3.0_v1.2 segmentation map grown 10 px). Outputs:
+`~/data/minerva/kron_injections/detection_strategies/v01/injection/noise_c14000`.
+
+- 18 of 19 bands as on the v20 section: the smoothed noise over the weight-map value changes by 1-8% across the weight
+  bins; constant, 3 weight regions and power law fit it to 0.5-2.3%, 0.3-1.8% and 0.2-1.4% rms.
+- F250M does not: 1.20-1.27 for w <= 1.35 w_med and 1.72-1.77 for w >= 3.5 w_med (the deep F250M pointing), a step
+  of 40% between exposure sets, not a smooth trend. Constant 23.4% rms, power law 5.1%, 3 weight regions 1.5% (the
+  Otsu threshold at 2.67 w_med happens to separate the two sets). Empty apertures (0.32"): one global value is off by
+  -16% to +30% per weight bin (17% rms); the power law leaves 5%.
+- So the noise correction follows the exposure set. A model per exposure-set class (or per weight region where the
+  weight separates the sets), measured on the filtered image, fits every band to 2%; a smooth function of the weight
+  does not.
