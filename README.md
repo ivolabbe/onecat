@@ -84,6 +84,13 @@ p_astro = oc.pastro(data, neg, det.thresh_flag)(cat["det_snr"])                #
 chi = oc.ChiMeanImage.build(bands, scale="exact")            # chi-mean on its exact noise distribution (unit normal)
 ```
 
+Detection-strategy test (several detection images of one section at equal false count, completeness per SED class),
+from one configuration file (`examples/detection_strategies`):
+
+```bash
+onecat strategy examples/detection_strategies/configs/uds_cutout.toml      # prepare, inject, summarize
+```
+
 SEDs of injected sources from the population mix:
 
 ```python

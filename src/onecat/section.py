@@ -1,0 +1,77 @@
+"""A section: the same pixel region cut from the mosaics of every band, cached as arrays.
+
+Cutting reads every mosaic whole (about a minute per band for compressed 40 mas mosaics), so the cuts are saved
+as <cache>/<band>_{sci,wht}.npy with a manifest (section.json: the region and, per band, path, size and modification
+time of the two mosaics). A cut is reused while its mosaics are unchanged. A cache directory holds one region: a
+cached cut of another region is an error, never overwritten.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+from collections.abc import Mapping
+from pathlib import Path
+
+import numpy as np
+from astropy.io import fits
+
+from onecat.bands import Bands
+
+log = logging.getLogger(__name__)
+
+
+def _stat(sci: Path, wht: Path) -> dict[str, list]:
+    return {k: [str(f), f.stat().st_size, int(f.stat().st_mtime)] for k, f in (("sci", sci), ("wht", wht))}
+
+
+def cut_section(files: Mapping[str, tuple[str | Path, str | Path]], region: tuple[int, int, int, int],
+                cache: str | Path) -> Bands:
+    """The bands of a region, from the cache where it is current, else cut from the mosaics and cached.
+
+    Args:
+        files: {band: (science mosaic, weight mosaic)} (FITS, primary HDU; .gz allowed).
+        region: (x0, y0, width, height) in mosaic pixels, zero-based.
+        cache: directory of the cuts of this region.
+
+    Returns:
+        Bands in memory (float32; non-finite science set to 0 with weight 0).
+    """
+    x0, y0, w, h = (int(v) for v in region)
+    cache = Path(cache)
+    cache.mkdir(parents=True, exist_ok=True)
+    man_file = cache / "section.json"
+    man = json.loads(man_file.read_text()) if man_file.exists() else {"region": [x0, y0, w, h], "bands": {}}
+    if man["region"] != [x0, y0, w, h]:
+        raise ValueError(f"{cache} holds the cuts of region {man['region']}; this run asks for {[x0, y0, w, h]}. "
+                         "Give every region its own cache directory")
+    before = json.dumps(man, sort_keys=True)
+    scis, whts = {}, {}
+    for band, (fs, fw) in files.items():
+        fs, fw = Path(fs), Path(fw)
+        cs, cw = cache / f"{band}_sci.npy", cache / f"{band}_wht.npy"
+        have = cs.exists() and cw.exists()
+        src = _stat(fs, fw) if fs.exists() and fw.exists() else None
+        if have and (src is None or man["bands"].get(band) == src):
+            sci, wht = np.load(cs), np.load(cw)
+        else:
+            if src is None:
+                raise FileNotFoundError(f"{band}: no cached cut in {cache} and no mosaics {fs}, {fw}")
+            log.info("%s: cutting %s", band, "again (its mosaic changed)" if have else f"x {x0} y {y0}, {w} x {h} px")
+            sci = np.asarray(fits.getdata(fs)[y0:y0 + h, x0:x0 + w], np.float32)
+            wht = np.asarray(fits.getdata(fw)[y0:y0 + h, x0:x0 + w], np.float32)
+            if sci.shape != (h, w):
+                raise ValueError(f"{band}: region {region} reaches outside the mosaic {fs}")
+            np.save(cs, sci)
+            np.save(cw, wht)
+            man["bands"][band] = src
+        if sci.shape != (h, w):
+            raise ValueError(f"{cs}: shape {sci.shape}, not {(h, w)}")
+        bad = ~np.isfinite(sci) | ~np.isfinite(wht)
+        scis[band] = np.where(bad, 0.0, sci).astype(np.float32)
+        whts[band] = np.where(bad, 0.0, wht).astype(np.float32)
+    if json.dumps(man, sort_keys=True) != before or not man_file.exists():
+        tmp = cache / f"section.json.{os.getpid()}"                  # atomic: jobs that share a cache start together
+        tmp.write_text(json.dumps(man, indent=1))
+        os.replace(tmp, man_file)
+    return Bands.from_arrays(scis, whts=whts)

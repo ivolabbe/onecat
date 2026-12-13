@@ -145,6 +145,11 @@ t = oc.threshold_for_purity(table, max_false=0.1)
 - **Noise of the exact filter is derived in the library** (`noise="rms_corr"`, 2026-12-13): weight-map rms × empty-sky
   factor per weight region × κ of the pixel correlations for the band's kernel. No noise step lives in a driver
   script.
+- **No critical step in a driver script** (2026-12-13): noise (empty-sky factors, pixel autocorrelation, κ), PSF
+  matching (`onecat.psfmatch`), the section cache (`onecat.section`), correlated mock noise, thresholds and the
+  detection-strategy test (`onecat.strategy`) are library code with tests. A run is one TOML file in
+  `examples/detection_strategies/configs`; the run directory records the onecat commit. The script of v01–v23
+  (`studies/detection/sim/maxmatched_injection.py`) stays as the record of those runs.
 - **Flag bits at the union threshold** (2026-12-13): bit k where S_k ≥ the union's threshold on the S/N, under every
   combination, so a bit selection means the same in every run and does not depend on the prior.
 - **Thresholds on G for the exact filter**: the statistic of the weighted and Bayesian combinations is not a function

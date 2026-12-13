@@ -18,8 +18,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=7", "ruff", "matplotlib>=3.7"]
+test = ["pytest>=7", "ruff", "matplotlib>=3.7", "photutils>=2"]
 plots = ["matplotlib>=3.7"]
+strategy = ["photutils>=2"]        # matching kernels of onecat.psfmatch (detection-strategy test)
 
 [project.scripts]
 onecat = "onecat.cli:main"

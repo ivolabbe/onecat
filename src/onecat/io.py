@@ -65,6 +65,7 @@ def write_detection(det: DetectionImage, path: str | Path, header: fits.Header |
                     null=None if det.null is None else {"stat": det.null.stat.tolist(), "g": det.null.g.tolist()},
                     flux_scale=None if det.flux_scale is None else det.flux_scale.tolist(),
                     kappa=None if det.kappa is None else [float(k) for k in det.kappa],
+                    rho=None if det.rho is None else [None if r is None else np.round(r, 6).tolist() for r in det.rho],
                     null_union=None if det.null_union is None or det.null_union is det.null else
                     {"stat": det.null_union.stat.tolist(), "g": det.null_union.g.tolist()})
     sibling(path, "_meta.json").write_text(json.dumps(meta, indent=1))
@@ -87,6 +88,7 @@ def read_detection(path: str | Path) -> DetectionImage:
                                     else NullTable(np.array(nu["stat"]), np.array(nu["g"]))),
                      "flux_scale": None if meta.get("flux_scale") is None else np.array(meta["flux_scale"]),
                  "kappa": None if meta.get("kappa") is None else np.array(meta["kappa"]),
+                 "rho": None if meta.get("rho") is None else [None if r is None else np.array(r) for r in meta["rho"]],
                      "smax": fits.getdata(sibling(path, "_snr.fits" + (".gz" if gz else "")))}
     return DetectionImage(
         g=fits.getdata(path),

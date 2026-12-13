@@ -118,6 +118,36 @@ def correlation_factor(kernel: np.ndarray, rho: np.ndarray) -> float:
     return float(np.sqrt(max((a[cy - r:cy + r + 1, cx - r:cx + r + 1] * rho).sum() / a[cy, cx], 0.0)))
 
 
+def coloring_kernel(rho: np.ndarray, size: int = 64) -> np.ndarray:
+    """The kernel c whose convolution with unit white noise has the autocorrelation rho (pixel_autocorrelation):
+    the inverse transform of the square root of the non-negative part of the power spectrum of rho. Same shape as
+    rho, unit sum of squares (the pixel variance stays 1)."""
+    r = rho.shape[0] // 2
+    lo, hi = size // 2 - r, size // 2 + r + 1
+    pad = np.zeros((size, size))
+    pad[lo:hi, lo:hi] = rho
+    psd = np.clip(np.fft.fft2(np.fft.ifftshift(pad)).real, 0.0, None)
+    k = np.fft.fftshift(np.fft.ifft2(np.sqrt(psd)).real)[lo:hi, lo:hi]
+    return k / np.sqrt((k ** 2).sum())
+
+
+def colored_noise(rng: np.random.Generator, rmss: list[np.ndarray], kernels: list[np.ndarray | None],
+                  clip: float = 5.0) -> list[np.ndarray]:
+    """As white_noise (the same draws), each band's unit noise convolved with its coloring kernel before it is
+    scaled by the rms: noise with the pixel correlations of the data. A kernel None leaves the band white."""
+    from scipy.signal import fftconvolve
+
+    out = []
+    for r, k in zip(rmss, kernels, strict=True):
+        z = rng.normal(0.0, 1.0, r.shape).astype(np.float32)
+        if k is not None:
+            z = fftconvolve(z, k, mode="same").astype(np.float32)
+        f = np.isfinite(r)
+        lim = clip * float(np.median(r[f])) if f.any() else 0.0
+        out.append(np.where(f & (r <= lim), z * np.where(f, r, 0), 0).astype(np.float32))
+    return out
+
+
 def _negative_half_sigma(x: np.ndarray) -> float:
     """Width of a zero-mean Gaussian fitted to the negative half of the histogram of x (200 bins over +-6 sigma)."""
     _, _, std = sigma_clipped_stats(x, sigma=3.0)

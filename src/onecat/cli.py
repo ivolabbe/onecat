@@ -1,5 +1,6 @@
 """Command line: onecat aperpy <config dir> <nickname> [--filter exact|stack] [--combine union|weighted|bayes]
-[--kernels gauss|psf] [--re-arcsec 0.07] [--kernel BAND] [--p-astro 0.8] [--aper-diam 8] [--image-only]."""
+[--kernels gauss|psf] [--re-arcsec 0.07] [--kernel BAND] [--p-astro 0.8] [--aper-diam 8] [--image-only];
+onecat strategy <config.toml> [prepare|inject|summarize|all] [--sed CLASS]."""
 from __future__ import annotations
 
 import argparse
@@ -31,6 +32,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="use the older rule instead: largest negated/data fraction in the faintest x2 of det_snr")
     a.add_argument("--aper-diam", type=float, default=CatalogConfig.aper_diam_pix, help="aperture diameter (px)")
     a.add_argument("--image-only", action="store_true", help="write G only, at --thresh (no purity threshold, no catalog)")
+    st = sub.add_parser("strategy", help="detection-strategy test of a section, from a TOML file (onecat.strategy)")
+    st.add_argument("config", help="TOML file (examples/detection_strategies/configs)")
+    st.add_argument("step", choices=("prepare", "inject", "summarize", "all"), nargs="?", default="all")
+    st.add_argument("--sed", help="inject: one SED class (default: every class of the config)")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     if args.cmd == "aperpy":
@@ -43,6 +48,10 @@ def main(argv: list[str] | None = None) -> int:
                   CatalogConfig(p_astro=args.p_astro, aper_diam_pix=args.aper_diam) if args.max_false is None
                   else CatalogConfig(rule="faint_fraction", max_false=args.max_false, aper_diam_pix=args.aper_diam)),
               kernels=args.kernels, re_arcsec=args.re_arcsec)
+    if args.cmd == "strategy":
+        from onecat.strategy import StrategyConfig, run
+
+        run(StrategyConfig.load(args.config), args.step, args.sed)
     return 0
 
 

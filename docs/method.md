@@ -338,6 +338,21 @@ of SEDs measure both.
 
 ![Completeness and flux boost on the mock patch](img/lang_completeness_bias.png)
 
+## Detection-strategy test
+
+`onecat.strategy` compares detection images of one section: the exact filter (union, weighted, Bayes; Gaussian or
+PSF × source kernels) on the native bands, and the stack filter and the chi-mean on PSF-matched bands
+(`onecat.psfmatch`). The matched bands get the rms
+
+    rms_m,b = rms_b × ‖K ∗ k_b ∗ c_b‖ / ‖K‖
+
+with K the detection kernel, k_b the matching kernel of band b and c_b the coloring kernel of its pixel
+autocorrelation (`noise.coloring_kernel`), so that the stack filter has unit noise on them. Each image gets two
+thresholds on its peak values: p_astro = 0.8 from its own false detections, and the threshold with the false count
+of the reference image (exact filter, union, Gaussian) at its p_astro threshold. The false detections come from the
+negated data; for an image that does not change sign (the sign-blind chi-mean) from noise with the rms and pixel
+correlations of the data (`noise.colored_noise`). Settings, steps and outputs: `examples/detection_strategies`.
+
 ## Completeness
 
 Sources (Sérsic, default exponential with r_e = 0.07", convolved with the one PSF, scaled per band by an SED) are added

@@ -22,6 +22,7 @@ from scipy.optimize import curve_fit
 
 from onecat.bands import Bands
 from onecat.catalog import detection_columns
+from onecat.chimean import ChiMeanImage
 from onecat.config import SegmentConfig
 from onecat.detimage import DetectionImage
 from onecat.inject.render import render_source
@@ -71,20 +72,25 @@ def render_bands(psfs: Sequence[np.ndarray], shape: tuple[int, int], x: float, y
     return [done[id(p)] for p in psfs]
 
 
-def completeness(bands: Bands, det: DetectionImage | Mapping[str, DetectionImage],
+def completeness(bands: Bands, det: DetectionImage | ChiMeanImage | Mapping[str, DetectionImage | ChiMeanImage],
                  psf: np.ndarray | Sequence[np.ndarray], sed: Sequence[float],
                  mags: Sequence[float], positions: np.ndarray, cfg: InjectConfig = InjectConfig(),
-                 seg_cfg: SegmentConfig = SegmentConfig()) -> Table:
+                 seg_cfg: SegmentConfig = SegmentConfig(),
+                 thresholds: Mapping[str, Mapping[str, float]] | None = None) -> Table:
     """Inject a source of SED `sed` (flux per band relative to the band in which `mags` are given, i.e. sed = 1 in
     that band) at every position and magnitude, and repeat the detection of every stack on the same pixels.
 
     Args:
-        det: one detection image, or several by name (e.g. max_matched, nircam_opt, union, oracle: each a bank run
-            through DetectionImage.build, each at its own threshold).
+        det: one detection image, or several by name (e.g. union, bayes, nircam_opt, chi_pos: detection images of
+            DetectionImage.build or ChiMeanImage.build, each at its own threshold).
         psf: the PSF of the bands: one array (PSF-matched bands) or one per band (native bands, exact filter).
+        thresholds: per stack name, named thresholds on its image, {"union": {"pastro": 4.1, "equal_false": 4.4}}:
+            the window image is built once and segmented at each. Default: the image's own threshold, named "".
 
     Returns:
-        One row per injection and stack: stack, x, y, mag, detected, det_snr, det_flag, det_template.
+        One row per injection, stack and threshold: stack, rule (the threshold's name), x, y, mag, detected, det_peak
+        (peak of the image in the matched segment), det_snr, det_flag, det_template (the flag bits are those of the
+        image's own threshold; a chi-mean image has no templates: det_snr = det_peak, det_flag 0, det_template -1).
     """
     stacks = dict(det) if isinstance(det, Mapping) else {"max_matched": det}
     sed = np.asarray(sed, float)
@@ -101,24 +107,31 @@ def completeness(bands: Bands, det: DetectionImage | Mapping[str, DetectionImage
         stamps = render_bands(psfs, (r1 - r0, c1 - c0), x - c0, y - r0, cfg.re_pix, cfg.sersic_n)
         for m in mags:
             flux = 10 ** (-0.4 * (m - cfg.zeropoint))
-            win = Bands(bands.names, [s + (flux * f * st).astype(np.float32)
-                                      for s, f, st in zip(scis, sed, stamps, strict=True)], whts)
+            win_scis = [s + (flux * f * st).astype(np.float32) for s, f, st in zip(scis, sed, stamps, strict=True)]
             for name, d0 in stacks.items():
-                img = DetectionImage.build(win, d0.bank, like=d0)
-                seg = segment(img.g, d0.thresh_sigma, seg_cfg)
-                row = {"stack": name, "x": x, "y": y, "mag": m, "detected": False, "det_snr": np.nan, "det_flag": 0,
-                       "det_template": -1}
-                lab = seg.segmap[min(max(iy - r0, 0), r1 - r0 - 1), min(max(ix - c0, 0), c1 - c0 - 1)]
-                if lab and _touches_edge(seg.segmap == lab):
-                    n_edge += 1
-                if len(seg):
-                    d = np.hypot(seg.objects["x"] - (x - c0), seg.objects["y"] - (y - r0))
-                    j = int(np.argmin(d))
-                    if d[j] <= cfg.match_radius:
-                        cols = detection_columns(seg.segmap, img, seg_cfg.minarea)
-                        row.update(detected=True, det_snr=float(cols["det_snr"][j]), det_flag=int(cols["det_flag"][j]),
-                                   det_template=int(cols["det_template"][j]))
-                rows.append(row)
+                if isinstance(d0, ChiMeanImage):
+                    img, image, own = None, d0.window(win_scis, whts), d0.thresh
+                else:
+                    img = DetectionImage.build(Bands(bands.names, win_scis, whts), d0.bank, like=d0)
+                    image, own = img.g, d0.thresh_sigma
+                for rule, t in (thresholds or {}).get(name, {"": own}).items():
+                    seg = segment(image, t, seg_cfg)
+                    row = {"stack": name, "rule": rule, "x": x, "y": y, "mag": m, "detected": False,
+                           "det_peak": np.nan, "det_snr": np.nan, "det_flag": 0, "det_template": -1}
+                    lab = seg.segmap[min(max(iy - r0, 0), r1 - r0 - 1), min(max(ix - c0, 0), c1 - c0 - 1)]
+                    if lab and _touches_edge(seg.segmap == lab):
+                        n_edge += 1
+                    if len(seg):
+                        d = np.hypot(seg.objects["x"] - (x - c0), seg.objects["y"] - (y - r0))
+                        j = int(np.argmin(d))
+                        if d[j] <= cfg.match_radius:
+                            peak = float(image[seg.segmap == j + 1].max())
+                            row.update(detected=True, det_peak=peak, det_snr=peak)
+                            if img is not None:
+                                cols = detection_columns(seg.segmap, img, seg_cfg.minarea)
+                                row.update(det_snr=float(cols["det_snr"][j]), det_flag=int(cols["det_flag"][j]),
+                                           det_template=int(cols["det_template"][j]))
+                    rows.append(row)
     if n_edge:
         log.warning("%d of %d injections sit in a segment that touches the %d px window edge: enlarge InjectConfig.window",
                     n_edge, len(rows), cfg.window)

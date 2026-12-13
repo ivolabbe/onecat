@@ -1,0 +1,123 @@
+# Detection-strategy test on MINERVA-UDS (n3.0 mosaics, 40 mas), small region, on OzStar.
+# Run:  bash examples/detection_strategies/submit.sh examples/detection_strategies/configs/uds_small.toml
+name = "uds_small_v24"
+out = "/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/strategy/v24/small"
+cache = "/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/strategy/sections/13500_13500_2000_2000"
+seed = 1
+
+[data]
+sci = "/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/mosaics/uds-grizli-v8.0-minerva-v3.0-40mas-{key}_drc_sci_bkgsub.fits.gz"
+wht = "/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/mosaics/uds-grizli-v8.0-minerva-v3.0-40mas-{key}_drc_wht.fits.gz"
+psf = "/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/psfs/{band}_psf_norm.fits"
+pixel_scale = 0.04                      # arcsec per px
+zeropoint = 28.9                        # AB zero point of the image unit (10 nJy)
+region = [13500, 13500, 2000, 2000]   # x0, y0, width, height (mosaic pixels, zero-based); center (14500, 14500)
+match_band = "f444w"
+# an injection position must be covered by these 19 bands (F335M and F480M cover 21% and 39% of the regions)
+required = ["f435w", "f606w", "f814w", "f090w", "f115w", "f140m", "f150w", "f162m", "f182m", "f200w", "f210m", "f250m", "f277w", "f300m", "f356w", "f360m", "f410m", "f444w", "f460m"]
+
+[data.bands]                            # band = file-name key ({key}); the order is the band order
+f435w = "f435w"
+f606w = "f606w"
+f814w = "f814w"
+f090w = "f090w-clear"
+f115w = "f115w-clear"
+f140m = "f140m-clear"
+f150w = "f150w-clear"
+f162m = "f150w2-f162m"
+f182m = "f182m-clear"
+f200w = "f200w-clear"
+f210m = "f210m-clear"
+f250m = "f250m-clear"
+f277w = "f277w-clear"
+f300m = "f300m-clear"
+f335m = "f335m-clear"
+f356w = "f356w-clear"
+f360m = "f360m-clear"
+f410m = "f410m-clear"
+f444w = "f444w-clear"
+f460m = "f460m-clear"
+f480m = "f480m-clear"
+
+[data.regularization]                   # matching kernels (photutils Wiener, Laplacian penalty), as aperpy
+default = 1e-4
+f435w = 3e-5
+f606w = 3e-5
+f814w = 3e-5
+f460m = 3e-5
+f480m = 3e-5
+
+[detect]                                # onecat.DetectConfig; unset fields keep the library defaults
+kernel_fwhm = 3.5
+
+[segment]                               # onecat.SegmentConfig: MINERVA pipeline v1.4 DETECTION_PARAMS (SEP, no filter)
+minarea = 3
+deblend_nthresh = 64
+deblend_cont = 1e-5
+
+[bank]
+file = "uds_bank.json"                  # 25 templates on the 21 bands, with the measured prior
+min_coverage = 0.1
+
+[threshold]
+p_astro = 0.8
+scan_sigma = 3.0
+reference = "union_gauss"
+
+[inject]
+seds = "uds_seds.json"                  # 8 classes: flat_fnu, lrd_qso1, quiescent_z3, continuum_z8, catalog, line_f410m, two_lines, random
+mag_step = 0.15
+n_positions = 220
+window = 128
+re_arcsec = 0.07                        # exponential source (Sersic n = 1)
+sersic_n = 1.0
+match_radius = 2.5
+
+[slurm]                                 # read by submit.sh only
+memory = "16G"
+hours = 6
+
+# ---- detection images. The reference sets the noise, the injection positions and the common false count.
+[[method]]
+name = "union_gauss"            # exact filter, union over the bank, one 3.5 px Gaussian per band (onecat's default)
+
+[[method]]
+name = "weighted_gauss"
+combine = "weighted"
+
+[[method]]
+name = "bayes_gauss"
+combine = "bayes"
+
+[[method]]
+name = "union_psf"              # kernels: band PSF x the injected source (exponential, inject.re_arcsec)
+kernels = "psf"
+
+[[method]]
+name = "weighted_psf"
+combine = "weighted"
+kernels = "psf"
+
+[[method]]
+name = "bayes_psf"
+combine = "bayes"
+kernels = "psf"
+
+[[method]]
+name = "stack"                  # stack filter on the PSF-matched bands (onecat's default until 2026-12-13)
+kind = "stack"
+
+[[method]]
+name = "nircam_opt"             # one stack: flat f_nu redward of 1 micron, PSF-matched bands
+kind = "stack"
+template = "nircam_opt"
+
+[[method]]
+name = "chi_pos"                # smoothed chi-mean, positive S/N only, PSF-matched bands
+kind = "chi_mean"
+
+[[method]]
+name = "chi_mean"               # sign-blind smoothed chi-mean; false detections from noise, not from negated data
+kind = "chi_mean"
+positive = false
+false_from = "noise"
