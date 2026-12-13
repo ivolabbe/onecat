@@ -110,4 +110,6 @@ def test_pastro_at_and_threshold_for_pastro():
     t = threshold_for_pastro(data, neg, 0.8, 4.0, n_min=200)
     assert abs(t - t_true) < 0.06
     assert threshold_for_count(neg, 100) == pytest.approx(np.sort(neg)[-101], rel=1e-6)
+    lo, hi = 5.0 * 10 ** (-0.2 * w), 5.0 * 10 ** (0.2 * w)                # the slice holds n negated detections
+    assert ((neg >= lo) & (neg <= hi)).sum() == n
     assert (neg >= threshold_for_count(neg, 100)).sum() == 100

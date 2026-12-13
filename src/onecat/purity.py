@@ -95,42 +95,79 @@ def pastro(snr_data: np.ndarray, snr_neg: np.ndarray, t: float, per_octave: int 
     return p_astro
 
 
+class PastroCurve:
+    """p_astro(t) = 1 - N_neg / N_data in a slice centered on det_snr = t, the narrowest one that holds n_min negated
+    detections (between min_width and max_width magnitudes wide).
+
+    The slice runs from t 10^(-0.2 w) to t 10^(0.2 w). Its half-width is the distance, in ln det_snr, from t to the
+    n_min-th nearest negated detection, so it is exact and needs no grid of widths. The log det_snr of the data and the
+    negated detections are sorted once; a slice count is then a binary search (O(log N)) and a width O(n_min). The
+    precision is set by the negated count: p_astro has an error of about (1 - p_astro) / sqrt(n_min). Centering the
+    slice cancels the first-order effect of the steep fall of the false detections with det_snr. The detections must
+    reach down to t 10^(-0.2 max_width) (a scan below the threshold).
+    """
+
+    def __init__(self, snr_data: np.ndarray, snr_neg: np.ndarray, n_min: int = 50, max_width: float = 0.75,
+                 min_width: float = 0.02) -> None:
+        d, n = np.asarray(snr_data, float), np.asarray(snr_neg, float)
+        self.ld = np.sort(np.log(d[d > 0]))
+        self.ln = np.sort(np.log(n[n > 0]))
+        self.n_min = n_min
+        self.h_min, self.h_max = (0.2 * np.log(10.0) * w for w in (min_width, max_width))   # half-widths in ln
+
+    def half_width(self, lt: float) -> float:
+        """Half-width (ln det_snr) of the slice at ln t."""
+        i = np.searchsorted(self.ln, lt)
+        near = self.ln[max(0, i - self.n_min):i + self.n_min]
+        if len(near) < self.n_min:
+            return self.h_max
+        d = np.partition(np.abs(near - lt), self.n_min - 1)[self.n_min - 1]
+        return float(np.clip(d, self.h_min, self.h_max))
+
+    def __call__(self, t: float) -> tuple[float, float, int]:
+        """(p_astro, slice width in mag, negated count in the slice) at det_snr t; p_astro NaN without data in it."""
+        lt = float(np.log(t))
+        h = self.half_width(lt)
+        n_n = int(np.searchsorted(self.ln, lt + h, "right") - np.searchsorted(self.ln, lt - h, "left"))
+        n_d = int(np.searchsorted(self.ld, lt + h, "right") - np.searchsorted(self.ld, lt - h, "left"))
+        p = float(np.clip(1.0 - n_n / n_d, 0.0, 1.0)) if n_d else float("nan")
+        return p, h / (0.2 * np.log(10.0)), n_n
+
+
 def pastro_at(snr_data: np.ndarray, snr_neg: np.ndarray, t: float, n_min: int = 50, max_width: float = 0.75,
               min_width: float = 0.02) -> tuple[float, float, int]:
-    """p_astro at det_snr = t: 1 - N_neg / N_data in a slice centered on t, the narrowest one holding at least n_min
-    negated detections.
-
-    The slice runs from t 10^(-0.2 w) to t 10^(0.2 w), w its width in magnitudes, grown from min_width to max_width.
-    The precision is set by the negated count: p_astro has an error of about (1 - p_astro) / sqrt(n_min). Centering
-    the slice cancels the first-order effect of the steep fall of the false detections with det_snr. The detections
-    must reach down to t 10^(-0.2 max_width) (a scan below the threshold).
-
-    Returns:
-        (p_astro, width in mag, negated count in the slice); p_astro NaN without data detections in the slice.
-    """
-    snr_data, snr_neg = np.asarray(snr_data, float), np.asarray(snr_neg, float)
-    for w in np.append(np.arange(min_width, max_width, 0.01), max_width):
-        lo, hi = t * 10 ** (-0.2 * w), t * 10 ** (0.2 * w)
-        n_n = int(((snr_neg >= lo) & (snr_neg < hi)).sum())
-        if n_n >= n_min or w >= max_width:
-            break
-    n_d = int(((snr_data >= lo) & (snr_data < hi)).sum())
-    return (float(np.clip(1.0 - n_n / n_d, 0.0, 1.0)) if n_d else float("nan")), float(w), n_n
+    """p_astro at det_snr = t (PastroCurve): (p_astro, slice width in mag, negated count in the slice). For many t,
+    build one PastroCurve and call it."""
+    return PastroCurve(snr_data, snr_neg, n_min, max_width, min_width)(t)
 
 
 def threshold_for_pastro(snr_data: np.ndarray, snr_neg: np.ndarray, p_target: float, t0: float, n_min: int = 50,
-                         max_width: float = 0.75, step: float = 0.005) -> float:
-    """The lowest det_snr threshold t >= t0 above which p_astro (pastro_at) reaches p_target everywhere it is measured
-    (scanned up to 3 t0 in steps of a factor 1 + step): the threshold of a catalog whose faintest entries are real with
-    probability p_target. t0 must lie at least 10^(0.2 max_width) above the scan threshold of the detections."""
-    ts = t0 * (1 + step) ** np.arange(int(np.log(3.0) / np.log(1 + step)) + 1)
-    p = np.array([pastro_at(snr_data, snr_neg, t, n_min, max_width)[0] for t in ts])
+                         max_width: float = 0.75, rtol: float = 1e-4) -> float:
+    """The lowest det_snr threshold t >= t0 above which p_astro (PastroCurve) reaches p_target everywhere it is
+    measured: the threshold of a catalog whose faintest entries are real with probability p_target.
+
+    A scan in steps of 1% up to 3 t0 finds the last step below p_target (noise can make p_astro dip below the target
+    after a first crossing; the last crossing is kept); bisection in that step then converges to a relative tolerance
+    rtol (7 steps for 1e-4). After the sort, each step costs a binary search. t0 must lie at least 10^(0.2 max_width)
+    above the scan threshold of the detections.
+    """
+    curve = PastroCurve(snr_data, snr_neg, n_min, max_width)
+    ts = t0 * 1.01 ** np.arange(int(np.log(3.0) / np.log(1.01)) + 1)
+    p = np.array([curve(t)[0] for t in ts])
     below = np.flatnonzero(np.isfinite(p) & (p < p_target))
     if len(below) == 0:
         return float(t0)
-    if below[-1] + 1 >= len(ts):
+    k = below[-1]
+    if k + 1 >= len(ts):
         raise ValueError(f"p_astro stays below {p_target} up to det_snr {ts[-1]:.2f}")
-    return float(ts[below[-1] + 1])
+    lo, hi = ts[k], ts[k + 1]
+    while hi / lo - 1.0 > rtol:
+        mid = np.sqrt(lo * hi)
+        if curve(mid)[0] < p_target:
+            lo = mid
+        else:
+            hi = mid
+    return float(hi)
 
 
 def threshold_for_count(snr_neg: np.ndarray, n: int, t0: float = 0.0) -> float:
