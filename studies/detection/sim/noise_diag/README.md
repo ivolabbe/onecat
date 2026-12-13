@@ -109,3 +109,24 @@ clipping makes the background worse on real data: it removes fainter sources whe
 fitted level follows the depth. Without a prior, exposures that only differ in slivers get pedestals of +-2 pixel rms
 of opposite sign. Not tested: the mosaic before background subtraction (`_drc_sci`, on CANFAR only), where the steps
 are large.
+
+## Noise correction against the weight (2026-12-13)
+
+`weight_dependence.py` (cluster side, light; 8192^2 section of v20): z = sci sqrt(wht) on blank sky in 16 bins of
+equal pixel count in wht. f_pix: pixel noise over the weight-map rms; f_sm: noise after the detection Gaussian over its
+white-noise value (f_pix kappa).
+
+| band | w / median, bins | f_pix | kappa | f_sm | f_sm: constant / 3 regions / power law, rms residual |
+|---|---|---|---|---|---|
+| F115W | 0.43-3.66 | 0.80-0.84 | 1.45-1.39 | 1.14-1.19 | 1.1 / 1.0 / 1.0% |
+| F200W | 0.43-2.97 | 0.80-0.84 | 1.44-1.37 | 1.13-1.17 | 1.1 / 0.9 / 0.9% |
+| F250M | 0.33-2.25 | 0.53-0.76 | 2.27-1.70 | 1.20-1.33 | 3.8 / 1.5 / 1.3% |
+| F277W | 0.38-2.76 | 0.47-0.65 | 2.21-1.62 | 1.04-1.09 | 1.6 / 0.9 / 0.4% |
+| F300M | 0.35-2.20 | 0.51-0.74 | 2.25-1.67 | 1.16-1.29 | 3.7 / 1.3 / 1.2% |
+| F444W | 0.38-3.88 | 0.45-0.60 | 2.11-1.61 | 0.95-1.00 | 1.3 / 0.6 / 0.5% |
+
+In the long-wavelength bands the pixel factor changes by 34-44% with the weight and kappa changes the other way, so
+the noise at the scale of the detection kernel changes by only 5-11%: drizzling moves noise between the pixel scale
+and the pixel correlations, and the weight map tracks the noise on the scale of the kernel. F250M's pixel factor is not
+monotonic in the weight (different programs at similar weights). Correcting the pixel noise per weight region and then
+multiplying by one global kappa (the injection driver now) is off by up to 9% in the shallowest F250M areas.
