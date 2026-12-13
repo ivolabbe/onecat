@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>onecat manual</title>
-<meta name="claude:search" content="A short software manual for onecat, a multi-band astronomical source detection package, and how it works with aperpy photometry and ABC-Kron total-flux corrections. One block diagram shows the data flow from PSF-matched images through SED-matched stacks, a purity threshold from negated data, SEP segmentation and injection tests, then tables list packages, output files, commands and tests.">
+<meta name="claude:search" content="A short software manual for onecat, a multi-band astronomical source detection package, and how it works with aperpy photometry and ABC-Kron total-flux corrections. One block diagram shows the data flow from PSF-matched images through SED-matched stacks, a purity threshold from negated data, SEP segmentation and injection tests, then tables list packages, output files, commands and tests. A table of every detection option (stack or per-band matched filters, union, weighted or Bayesian combination, threshold rules, segmentation) and galleries of what each method detects on real data follow.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -52,6 +52,9 @@ pre{background:var(--panel);padding:12px 14px;border-radius:6px;margin:0 0 12px}
 ul{margin:0 0 12px;padding-left:20px}li{margin:3px 0;max-width:72ch}
 .fine{font-size:13px;color:var(--muted)}
 pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+figure img{width:100%;height:auto;display:block;border-radius:4px;background:#fff}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:20px 32px;align-items:start}
+td code{white-space:nowrap}
 @media(max-width:600px){figure .scroll svg{min-width:760px}}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
@@ -59,7 +62,7 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
 <section class="band">
 <h1>onecat manual</h1>
 <p class="tag">One catalog is all you need.</p>
-<p class="lede">onecat makes the detection: SED-weighted stacks, the maximum over them, the threshold, the segmentation map and template bit map, a simple catalog, and the injection tests of every stack. aperpy measures the photometry on onecat's segmentation. ABC-Kron corrects the totals and takes its injections from onecat.</p>
+<p class="lede">onecat makes the detection: SED-weighted stacks or per-band matched filters, their combination over a bank of SEDs, the threshold, the segmentation map and template bit map, a simple catalog, and the injection tests of every stack. aperpy measures the photometry on onecat's segmentation. ABC-Kron corrects the totals and takes its injections from onecat.</p>
 
 <figure>
 <div class="scroll"><svg viewBox="0 0 960 790" role="img" aria-label="onecat data flow. Catalog steps 1 to 7 from the PSF-matched bands and weight maps: matched stack per SED, smoothing, maximum over SEDs with the bit map, threshold from the negated data, one SEP run on G, det_flag per source, products. onecat.inject chooses positions, renders and injects fakes, repeats steps 1 to 6 for each of four stacks and gives completeness per stack and per SED bit; onecat.qa checks the products. aperpy measures photometry on onecat's segmentation, ABC-Kron corrects totals and imports onecat.inject, and both feed the release catalog.">
@@ -153,8 +156,65 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
 <path class="ar" d="M870,438 V764 H345 V748" marker-end="url(#a)"/>
 <text class="al" x="600" y="778" text-anchor="middle">total-flux corrections</text>
 </svg></div>
-<figcaption>Data flow. The red frame is onecat. Steps 1–7 make the catalog: noise comes from the weight maps (no noise is measured on the data), so every S<sub>k</sub> has unit noise and the SEDs compete fairly in the maximum. Within one catalog the SEDs share one SEP run on G: bit k marks pixels where S<sub>k</sub> alone reaches t′ (the catalog threshold for one SED), and det_flag has bit k when at least 3 pixels of the source's segment carry it. Separate SEP runs are made on the negated data (step 4) and on every stack of the completeness test (step d), each at its own threshold. aperpy reads onecat's segmentation map and objects instead of detecting again.</figcaption>
+<figcaption>Data flow. The red frame is onecat. Steps 1–7 make the catalog: noise comes from the weight maps (no noise is measured on the data), so every S<sub>k</sub> has unit noise and the SEDs compete fairly in the maximum. Within one catalog the SEDs share one SEP run on G: bit k marks pixels where S<sub>k</sub> alone reaches t′ (the catalog threshold for one SED), and det_flag has bit k when at least 3 pixels of the source's segment carry it. Separate SEP runs are made on the negated data (step 4) and on every stack of the completeness test (step d), each at its own threshold. aperpy reads onecat's segmentation map and objects instead of detecting again. Steps 1–3 show the default stack filter; with <code>filter="exact"</code> they become per-band matched filters on the native bands (next sections).</figcaption>
 </figure>
+</section>
+
+
+<section class="band">
+<h2>Detection options</h2>
+<p>Every option is a setting of one call; the defaults reproduce the release behaviour. The exact filter and its combinations follow Lang &amp; Hogg (2026, AJ 171, 231).</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Option</th><th>Values (default first)</th><th>What it does</th></tr></thead>
+<tbody>
+<tr><td><code>DetectConfig.filter</code></td><td><code>stack</code>, <code>exact</code></td><td>stack: bands PSF-matched, each template's per-pixel S/N stack smoothed with one Gaussian. exact: every band correlated with its own kernel and weighted by its inverse variance, then combined per template; no PSF matching</td></tr>
+<tr><td><code>kernels=</code> (exact)</td><td>one Gaussian of <code>kernel_fwhm</code> (3.5 px) for every band; <code>profile_kernels(psfs, profile)</code></td><td>the expected source profile per band: PSF differences ignored, or each band's PSF convolved with a source profile</td></tr>
+<tr><td><code>DetectConfig.combine</code> (exact)</td><td><code>union</code>, <code>weighted</code>, <code>bayes</code></td><td>union: maximum S/N over the bank (the max-matched image). weighted: a threshold per template from its prior weight. bayes: marginal likelihood ratio over the bank with an exponential flux prior</td></tr>
+<tr><td><code>Template.prior</code></td><td>1 for every template</td><td>prior weight of a template (weighted, bayes); normalized over the bank</td></tr>
+<tr><td><code>DetectConfig.flux_snr</code></td><td>1.0</td><td>bayes: scale of the flux prior, in median flux errors of each template</td></tr>
+<tr><td><code>DetectConfig.null</code></td><td><code>keff</code>, <code>mc</code></td><td>how the statistic becomes the unit-normal G: Φ⁻¹(Φ(S<sub>max</sub>)<sup>K_eff</sup>) (union only), or its distribution on Gaussian noise (Monte Carlo body, union-bound tail)</td></tr>
+<tr><td><code>corr=</code> (exact)</td><td>none; <code>band_correlation(...)</code></td><td>correlation of the smoothed band noise (6–24% for in-channel bands on UDS); off until its cause is settled</td></tr>
+<tr><td>Template bank</td><td><code>default_bank</code>; <code>identity_bank</code>; <code>covered_bank</code></td><td>a line per band, flat f<sub>ν</sub>, quiescent z = 3, star-forming z = 7, little red dot; one template per band (union of single bands); drop templates of patchy bands</td></tr>
+<tr><td>Threshold</td><td>≤ 10% false in [t, 2t) (<code>make_catalog</code>); p_astro ≥ 0.8 at the threshold (<code>threshold_for_pastro</code>); equal false count (<code>threshold_for_count</code>)</td><td>all from the negated data; equal false count is for comparing methods</td></tr>
+<tr><td><code>SegmentConfig.backend</code></td><td><code>sep</code>, <code>saddle</code></td><td>SEP on G without a filter (release settings), or legacypipe's saddle-point peaks with a watershed</td></tr>
+<tr><td>Catalog extras</td><td><code>detection_columns(annulus=(10, 20))</code>; <code>pastro(...)</code></td><td>det_contrast: peak minus the 16th percentile of G in a 10–20 px annulus (wings of bright sources); p_astro per det_snr</td></tr>
+<tr><td>Chi-mean benchmark</td><td><code>ChiMeanImage(positive=True, scale="moments")</code>; <code>positive=False</code>; <code>scale="exact"</code></td><td>chi-mean smoothed first; positive S/N only or sign-blind; scaled by its noise moments, or by its exact noise distribution (Lang &amp; Hogg Eq. 41)</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="band">
+<h2>Per-band matched filters (filter="exact")</h2>
+<div class="cols">
+<div>
+<p>Each band b is correlated with its own unit-sum kernel K<sub>b</sub>, every pixel weighted by its inverse variance. Per template k with relative fluxes t<sub>kb</sub>:</p>
+<pre>N_b = K_b ⋆ (sci_b / rms_b²)      W_b = K_b² ⋆ (1 / rms_b²)
+A_k = Σ_b t_kb N_b                B_k = Σ_b t_kb² W_b
+F_k = A_k / B_k                   S_k = A_k / √B_k</pre>
+<p>F<sub>k</sub> is the maximum-likelihood flux of a source with that SED and profile, S<sub>k</sub> its S/N. Bands keep their own resolution, so MIRI or IRAC enter with their own kernels; injections then render each band with its PSF. S<sub>k</sub> is linear in the images, so window rebuilds with injected sources stay exact.</p>
+<p>The templates combine through one term per template:</p>
+<pre>union     term_k = S_k                     statistic = max_k term_k
+weighted  term_k = ln w_k + S_k |S_k| / 2  statistic = max_k term_k
+bayes     term_k = ln w_k + ln BF_k        statistic = ln Σ_k exp(term_k)
+ln BF_k = ln β_k + ln Φ(S_k − β_k) − ln φ(S_k − β_k),  β_k = σ_F,k / F0_k</pre>
+<p>G is Φ⁻¹ of the statistic's distribution on Gaussian noise. On a mock, P(G &gt; 3) is 0.132–0.138% for all three (unit normal 0.135%).</p>
+<p><b>Bits and flags stay.</b> Bit k marks pixels where template k's own term reaches the threshold on the statistic: S<sub>k</sub> ≥ T for the union, S<sub>k</sub> ≥ √(2 (T − ln w<sub>k</sub>)) for the weighted union, ln w<sub>k</sub> + ln BF<sub>k</sub> ≥ T for Bayes. det_flag, det_template and selection after the fact work as before; a Bayes detection just above the threshold can carry no bit, because the mixture adds up templates.</p>
+</div>
+<div>
+<figure><img src="img/lh_fig1_coadd.png" alt="Detection S/N of a coadd of two bands against its weight, below the S/N of the combined detection maps"><figcaption>Coadd, then detect, against combining detection maps: two bands with PSFs a factor 2 apart and equal depth. The best coadd reaches 0.948 of the detection-map S/N (Lang &amp; Hogg Fig. 1; mock).</figcaption></figure>
+<figure><img src="img/lh_mock_completeness.png" alt="Completeness and flux ratio against injected SED slope for six methods"><figcaption>Mock patch, equal false detections: completeness at S/N 5 against SED (left) and the mean flux of detected sources over the true flux (right). Priors gain 4–9 pp on the SEDs they favor and lose 17 pp on a 5% line template; a line with no template is found only by the chi-mean.</figcaption></figure>
+</div>
+</div>
+</section>
+
+<section class="band">
+<h2>What each method finds on UDS</h2>
+<p>The v22 test section (8192² px, 19 bands), each method at equal false detections on noise, as Lang &amp; Hogg compare them. A source is "detected by A, not by B" where B's map stays below B's threshold at its pixel.</p>
+<figure><img src="img/uds_galleries.png" alt="4 by 4 grid of stamp sheets: detected by the column's method and not by the row's"><figcaption>Detected by the column's method, not by the row's (diagonal: all detections), brightest 18 on top and faintest 18 below (Lang &amp; Hogg Fig. 13). The differences between methods all sit at the threshold.</figcaption></figure>
+<div class="two">
+<figure><img src="img/uds_median_stacks.png" alt="Median stamps of each cell of the grid"><figcaption>Median stamp of each cell (Lang &amp; Hogg Fig. 15). The extra detections of the SED methods average to a real source; those of the chi-squared methods to almost nothing.</figcaption></figure>
+<figure><img src="img/uds_false_colors.png" alt="Colors of detections in the negated data for four methods"><figcaption>Colors of the false detections (negated data) of each method (Lang &amp; Hogg Fig. 8).</figcaption></figure>
+</div>
+<figure><img src="img/uds_by_template.png" alt="Brightest sources won by each template"><figcaption>Brightest sources won by each template of the native max-matched image (Lang &amp; Hogg Fig. 10): red compact sources go to the little-red-dot template, compact blue and green ones to a line.</figcaption></figure>
 </section>
 
 <section class="band">
@@ -205,18 +265,15 @@ pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
 <div>
 <h2>How the threshold is set</h2>
 <p>SEP (Source Extractor in Python) marks pixels above a threshold, keeps groups of at least 3 connected pixels and splits blends (64 levels, contrast 10<sup>−5</sup>). G is already smoothed and has unit noise, so SEP runs without its filter and the threshold is in σ of G.</p>
-<p>The catalog threshold comes from the negated data. Every band is multiplied by −1 and detected the same way: real sources turn negative and drop out, while the noise, its pixel correlations and most artifacts stay. det_snr is the matched-filter S/N of the best template at the segment's peak, proportional to flux for a given SED. For a trial threshold t:</p>
-<pre>N_data(t) = data detections with     t ≤ det_snr &lt; 2t
-N_neg(t)  = negated detections with  t ≤ det_snr &lt; 2t
-f(t)      = N_neg(t) / N_data(t)
-t*        = smallest t with f(t) ≤ 0.10</pre>
-<p>In words, f(t) is the fraction of catalog entries in the faintest 0.75 mag above the limit that are expected to be spurious (2.5 log<sub>10</sub> 2 = 0.75 mag). A faint bin, not the whole catalog: a cumulative false fraction is diluted by the bright real sources. Positive-only artifacts (hot pixels, persistence) are missed and negative-only ones (over-subtracted halos) counted, so stamps and the equal-count test back it up.</p>
-<p>Comparing two detection images needs a common footing. Three ways, from most to least dependent on a noise model:</p>
-<ul>
-<li><b>White noise</b> (v11): thresholds that give each image the same number of detections in simulated white noise. Breaks for squared images such as the chi-mean.</li>
-<li><b>Colored noise</b> (v15): the same with the measured pixel correlations.</li>
-<li><b>Equal counts</b>: thresholds tuned until both catalogs hold the same number of sources, then the faintest 100 of each are inspected. No noise model.</li>
-</ul>
+<p>The catalog threshold comes from the negated data. Every band is multiplied by −1 and detected the same way: real sources turn negative and drop out, while the noise, its pixel correlations and most artifacts stay. det_snr is the matched-filter S/N of the best template at the segment's peak, proportional to flux for a given SED.</p>
+<p><b>p_astro rule</b> (<code>threshold_for_pastro</code>, the injection runs from 2026-12-13): the faintest catalog entries must be real with probability 0.8.</p>
+<ol>
+<li>One SEP scan of the data and of the negated data at 0.7 × the release threshold; keep each segment's peak.</li>
+<li>p_astro(t) = 1 − N<sub>neg</sub>/N<sub>data</sub> in a slice centered on t, as narrow as holds 50 negated detections (error about (1 − p)/√50, ±0.03 at 0.8). The width is the distance to the 50th nearest negated peak in log det_snr, from one sorted array.</li>
+<li>A 1% bracket scan finds the last t with p_astro below 0.8; bisection converges to 10⁻⁴ (27 ms for 330,000 detections).</li>
+</ol>
+<p>The older rule, still <code>make_catalog</code>'s default, asks for at most 10% false in the faintest factor of two, [t, 2t). False detections pile up just above the threshold, so that average means about 30–40% false right at it (p_astro about 0.65).</p>
+<p><b>Comparing methods</b> uses an equal false count: the reference method at p_astro 0.8 sets the number of negated detections, every other method is set to the same number (<code>threshold_for_count</code>), as Lang &amp; Hogg compare at equal false-positive rate. Positive-only artifacts (halos, persistence) are not in the negated data, so stamps and the equal-count test back it up.</p>
 </div>
 <div>
 <h2>Run it</h2>
@@ -233,6 +290,11 @@ opt = [oc.Template("nircam_opt", oc.nircam_1_5um_weights(bands.names))]
 stacks = {"max_matched": run.det,
           "nircam_opt": oc.DetectionImage.build(bands, opt)}
 tab = oc.completeness(bands, stacks, psf, sed, mags, positions)</pre>
+<p>The per-band matched filters on the native bands, with a source-profile kernel per band and the Bayesian combination:</p>
+<pre>cfg = oc.DetectConfig(filter="exact", combine="bayes", null="mc")
+kern = oc.profile_kernels(psfs, profile)          # or omit: one Gaussian
+det = oc.DetectionImage.build(bands, bank, cfg, kernels=kern)
+t = oc.threshold_for_pastro(snr_data, snr_neg, 0.8, t0)</pre>
 <p>Quality tests near the limit (stack S/N, sign test, strongest band; the faintest 100 as stamp sheets with SEDs; other catalogs compared at equal count):</p>
 <pre>from onecat.qa import qa_report
 qa_report(bands, run.det.g, run.segmap, run.catalog, "qa/", run.det.noise,
@@ -249,8 +311,8 @@ qa_report(bands, run.det.g, run.segmap, run.catalog, "qa/", run.det.noise,
 <table class="stack">
 <thead><tr><th>Suite</th><th>Checks</th><th>Result</th></tr></thead>
 <tbody>
-<tr><td>onecat <code>tests/</code></td><td>Templates, stacks, G, purity, SEP, catalog files, aperture flux, completeness over two stacks, quality statistics and stamps, aperpy adapter and CLI</td><td>61 passed</td></tr>
-<tr><td>onecat <code>studies/detection/tests</code></td><td>Scripts compile; chi-means unit-normal in noise; colored noise; study bank rule; onecat and aperpy's max-matched code give the same G, σ_k and K_eff</td><td>26 passed</td></tr>
+<tr><td>onecat <code>tests/</code></td><td>Templates, stacks, G, purity, SEP, catalog files, aperture flux, completeness over two stacks, quality statistics and stamps, aperpy adapter and CLI</td><td>166 passed with the study tests</td></tr>
+<tr><td>onecat <code>studies/detection/tests</code></td><td>Scripts compile; chi-means unit-normal in noise; colored noise; study bank rule; onecat and aperpy's max-matched code give the same G, σ_k and K_eff</td><td>included above</td></tr>
 <tr><td>ABC-Kron</td><td>Full suite plus the onecat link: same objects, positions, blocks and split as 0.6.1</td><td>112 passed, 103 skipped (need survey data)</td></tr>
 </tbody></table>
 <pre>cd ~/code/onecat &amp;&amp; uv run pytest            # both onecat suites
@@ -264,7 +326,7 @@ cd ~/code/abckron-onecat &amp;&amp; pytest           # with onecat installed</pr
 </ul>
 </div>
 </div>
-<p class="fine">Status as of 2026-12-11.</p>
+<p class="fine">Status as of 2026-12-13.</p>
 </section>
 <script>{
 const retro = document.querySelector('#retro svg');
