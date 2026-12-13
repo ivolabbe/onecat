@@ -35,12 +35,15 @@ class DetectConfig:
             exponential flux prior).
         null: "mc" (default): G from the distribution of the statistic on Gaussian noise (onecat.matched.null_table;
             exact filter only). "keff": G = Phi^-1(Phi(S_max)^K_eff) (union only; the stack filter's).
-        noise: exact filter: "rms_corr" (default): per band, the weight-map rms times its empty-sky factors
+        noise: exact filter: "regions" (default since 2026-12-13): per band with an exposure region map
+            (Bands.regions, e.g. a rasterized mophongo PSF region map), one factor per region measured at the band's
+            kernel scale on the first pass's blank sky (kappa included per region); bands without a map as
+            "rms_corr", with a warning. On a 4k UDS section (F250M, F356W, F444W) it gave 86 false detections above
+            4 sigma against 256 for "rms_corr", and a blank-sky G width of 1.064 against 1.112
+            (studies/background/pipeline_noise_check.py).
+            "rms_corr": per band, the weight-map rms times its empty-sky factors
             (noise.noise_factors) and times kappa, the factor of the pixel correlations for the band's kernel
             (noise.correlation_factor, from the autocorrelation of the blank sky of a first detection pass).
-            "regions": per band with an exposure region map (Bands.regions, e.g. a rasterized mophongo PSF region
-            map), one factor per region measured at the band's kernel scale on the first pass's blank sky (kappa
-            included per region); bands without a map as "rms_corr".
             "weight": the weight-map rms as it is. The stack filter always takes the weight-map rms.
         n_regions: weight regions of the empty-sky noise factors.
         region_min_pixels: noise "regions": blank pixels a region needs for its own factor (fewer: the factor of all
@@ -60,7 +63,7 @@ class DetectConfig:
     null: str = "mc"
     flux_snr: float = 1.0
     null_draws: int = 500
-    noise: str = "rms_corr"
+    noise: str = "regions"
     n_regions: int = 3
     region_min_pixels: int = 20000
 

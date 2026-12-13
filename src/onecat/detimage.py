@@ -28,7 +28,7 @@ import numpy as np
 
 from onecat.bands import Bands
 from onecat.config import DetectConfig
-from onecat.logs import check_range
+from onecat.logs import check, check_range
 from onecat.matched import (
     NullTable,
     band_maps,
@@ -409,13 +409,16 @@ def _corrected_noise(bands: Bands, bank: Sequence[Template], kernels: Sequence[n
         out_factors.append(NoiseFactors(thresholds=nf.thresholds, factors=nf.factors * k))
     log.info("noise (rms x corr): kappa per band %s", {b: round(k, 3) for b, k in zip(bands.names, kappa, strict=True)})
     if cfg.noise == "regions":
+        lacking = [b for i, b in enumerate(bands.names) if bands.region_window(i, 0, 1) is None]
+        check(log, not lacking, "noise 'regions': no exposure region map for %s (Bands(regions=...)); these bands "
+              "take the weight-region factors x kappa, which miss the noise steps between exposure sets", lacking)
+    if cfg.noise == "regions" and len(lacking) < len(bands.names):
         blank_all = ~binary_dilation(g > MASK_SIGMA, iterations=5)
         check_range(log, "blank-sky fraction of the first pass", float(blank_all[np.isfinite(g)].mean()), 0.5, 1.0,
                     why=f"G above {MASK_SIGMA} sigma grown by 5 px covers 10-20% of deep JWST fields")
         for i, (name, kern) in enumerate(zip(bands.names, kernels, strict=True)):
             reg = bands.region_window(i)
             if reg is None:
-                log.info("%s: no exposure region map, weight-region factors x kappa", name)
                 continue
             sci, wht = bands.read_band(i)
             rn = region_noise_factors(sci, wht, reg, mask=~blank_all, kernel=kern, min_pixels=cfg.region_min_pixels)
