@@ -156,26 +156,27 @@ td code{white-space:nowrap}
 <path class="ar" d="M870,438 V764 H345 V748" marker-end="url(#a)"/>
 <text class="al" x="600" y="778" text-anchor="middle">total-flux corrections</text>
 </svg></div>
-<figcaption>Data flow. The red frame is onecat. Steps 1–7 make the catalog: noise comes from the weight maps (no noise is measured on the data), so every S<sub>k</sub> has unit noise and the SEDs compete fairly in the maximum. Within one catalog the SEDs share one SEP run on G: bit k marks pixels where S<sub>k</sub> alone reaches t′ (the catalog threshold for one SED), and det_flag has bit k when at least 3 pixels of the source's segment carry it. Separate SEP runs are made on the negated data (step 4) and on every stack of the completeness test (step d), each at its own threshold. aperpy reads onecat's segmentation map and objects instead of detecting again. Steps 1–3 show the default stack filter; with <code>filter="exact"</code> they become per-band matched filters on the native bands (next sections).</figcaption>
+<figcaption>Data flow. The red frame is onecat. Steps 1–7 make the catalog: every S<sub>k</sub> has unit noise, so the SEDs compete fairly in the maximum. Within one catalog the SEDs share one SEP run on G: bit k marks pixels where S<sub>k</sub> alone reaches t′ (the catalog threshold for one SED), and det_flag has bit k when at least 3 pixels of the source's segment carry it. Separate SEP runs are made on the negated data (step 4) and on every stack of the completeness test (step d), each at its own threshold. aperpy reads onecat's segmentation map and objects instead of detecting again. Steps 1–3 show the stack filter on PSF-matched bands (<code>onecat.STACK</code>), where the noise is the weight-map rms. The default since 2026-12-13 is the exact filter: steps 1–3 become per-band matched filters on the native bands, with the noise (empty-sky factors and pixel correlations) measured by onecat (next sections).</figcaption>
 </figure>
 </section>
 
 
 <section class="band">
 <h2>Detection options</h2>
-<p>Every option is a setting of one call; the defaults reproduce the release behaviour. The exact filter and its combinations follow Lang &amp; Hogg (2026, AJ 171, 231).</p>
+<p>Every option is a setting of one call. The default since 2026-12-13 is the exact filter on the native bands with the union over the bank; it and its combinations follow Lang &amp; Hogg (2026, AJ 171, 231). <code>onecat.STACK</code> is the earlier default, the stack filter on PSF-matched bands.</p>
 <div class="scroll"><table class="stack">
 <thead><tr><th>Option</th><th>Values (default first)</th><th>What it does</th></tr></thead>
 <tbody>
-<tr><td><code>DetectConfig.filter</code></td><td><code>stack</code>, <code>exact</code></td><td>stack: bands PSF-matched, each template's per-pixel S/N stack smoothed with one Gaussian. exact: every band correlated with its own kernel and weighted by its inverse variance, then combined per template; no PSF matching</td></tr>
-<tr><td><code>kernels=</code> (exact)</td><td>one Gaussian of <code>kernel_fwhm</code> (3.5 px) for every band; <code>profile_kernels(psfs, profile)</code></td><td>the expected source profile per band: PSF differences ignored, or each band's PSF convolved with a source profile</td></tr>
+<tr><td><code>DetectConfig.filter</code></td><td><code>exact</code>, <code>stack</code></td><td>exact: every native band correlated with its own kernel and weighted by its inverse variance, then combined per template; no PSF matching. stack: bands PSF-matched, each template's per-pixel S/N stack smoothed with one Gaussian</td></tr>
+<tr><td><code>DetectConfig.noise</code> (exact)</td><td><code>rms_corr</code>, <code>weight</code></td><td>rms_corr: weight-map rms × empty-sky factor per weight region × κ of the pixel correlations for the band's kernel, all derived by onecat from the data. weight: the weight-map rms as it is</td></tr>
+<tr><td><code>kernels=</code> (exact)</td><td>one Gaussian of <code>kernel_fwhm</code> (3.5 px) for every band; <code>source_kernels(psfs, re_pix)</code></td><td>the expected source profile per band: PSF differences ignored, or each band's PSF convolved with an exponential source (r<sub>e</sub> = 0.07″: closest Gaussian FWHM 3.9–4.4 px in NIRCam SW, 5.0–6.0 px in LW)</td></tr>
 <tr><td><code>DetectConfig.combine</code> (exact)</td><td><code>union</code>, <code>weighted</code>, <code>bayes</code></td><td>union: maximum S/N over the bank (the SED union image). weighted: a threshold per template from its prior weight. bayes: marginal likelihood ratio over the bank with an exponential flux prior</td></tr>
 <tr><td><code>Template.prior</code></td><td>1 for every template; <code>with_priors(bank)</code></td><td>prior weight of a template (weighted, bayes), normalized over the bank; <code>with_priors</code> sets the weights measured on the UDS and EGS catalogs</td></tr>
 <tr><td><code>DetectConfig.flux_snr</code></td><td>1.0</td><td>bayes: scale of the flux prior, in median flux errors of each template</td></tr>
-<tr><td><code>DetectConfig.null</code></td><td><code>keff</code>, <code>mc</code></td><td>how the statistic becomes the unit-normal G: Φ⁻¹(Φ(S<sub>max</sub>)<sup>K_eff</sup>) (union only), or its distribution on Gaussian noise (Monte Carlo body, union-bound tail)</td></tr>
+<tr><td><code>DetectConfig.null</code></td><td><code>mc</code>, <code>keff</code></td><td>how the statistic becomes the unit-normal G: its distribution on Gaussian noise (Monte Carlo body, union-bound tail), or Φ⁻¹(Φ(S<sub>max</sub>)<sup>K_eff</sup>) (union only; the stack filter's)</td></tr>
 <tr><td><code>corr=</code> (exact)</td><td>none; <code>band_correlation(...)</code></td><td>correlation of the smoothed band noise (6–24% for in-channel bands on UDS); off until its cause is settled</td></tr>
 <tr><td>Template bank</td><td><code>default_bank</code>; <code>identity_bank</code>; <code>covered_bank</code></td><td>a line per band, flat f<sub>ν</sub>, quiescent z = 3, star-forming dropouts of F090W, F115W, F150W, F200W and F277W (z = 7.2 to 24.7), little red dot; one template per band (union of single bands); drop templates of patchy bands</td></tr>
-<tr><td>Threshold</td><td>≤ 10% false in [t, 2t) (<code>make_catalog</code>); p_astro ≥ 0.8 at the threshold (<code>threshold_for_pastro</code>); equal false count (<code>threshold_for_count</code>)</td><td>all from the negated data; equal false count is for comparing methods</td></tr>
+<tr><td>Threshold</td><td>p_astro ≥ 0.8 at the threshold (<code>make_catalog</code>, <code>threshold_for_pastro</code>); ≤ 10% false in [t, 2t) (<code>rule="faint_fraction"</code>); equal false count (<code>threshold_for_count</code>)</td><td>all from the negated data; equal false count is for comparing methods</td></tr>
 <tr><td><code>SegmentConfig.backend</code></td><td><code>sep</code>, <code>saddle</code></td><td>SEP on G without a filter (release settings), or legacypipe's saddle-point peaks with a watershed</td></tr>
 <tr><td>Catalog extras</td><td><code>detection_columns(annulus=(10, 20))</code>; <code>pastro(...)</code></td><td>det_contrast: peak minus the 16th percentile of G in a 10–20 px annulus (wings of bright sources); p_astro per det_snr</td></tr>
 <tr><td>Chi-mean benchmark</td><td><code>ChiMeanImage(positive=True, scale="moments")</code>; <code>positive=False</code>; <code>scale="exact"</code></td><td>chi-mean smoothed first; positive S/N only or sign-blind; scaled by its noise moments, or by its exact noise distribution (Lang &amp; Hogg Eq. 41)</td></tr>
@@ -385,6 +386,8 @@ t = oc.threshold_for_pastro(snr_data, snr_neg, 0.8, t0)</pre>
 qa_report(bands, run.det.g, run.segmap, run.catalog, "qa/", run.det.noise,
           others={"release chi-mean": (release_cat, "peak")})</pre>
 <p class="fine">Each stack keeps its own threshold; set it from the negated data with <code>oc.purity_threshold</code>. SEP's settings come from the aperpy config's DETECTION_PARAMS; onecat replaces only the threshold. For science samples, the plan is to ship the completeness tables for every SED in the bank, plus <code>completeness()</code> for any other SED.</p>
+<p>The detection-strategy test compares detection images of one section at equal false count and measures their completeness per SED class, from one configuration file (<code>examples/detection_strategies</code>):</p>
+<pre>onecat strategy examples/detection_strategies/configs/uds_cutout.toml</pre>
 </div>
 </div>
 </section>
