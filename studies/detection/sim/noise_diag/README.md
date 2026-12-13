@@ -130,3 +130,22 @@ the noise at the scale of the detection kernel changes by only 5-11%: drizzling 
 and the pixel correlations, and the weight map tracks the noise on the scale of the kernel. F250M's pixel factor is not
 monotonic in the weight (different programs at similar weights). Correcting the pixel noise per weight region and then
 multiplying by one global kappa (the injection driver now) is off by up to 9% in the shallowest F250M areas.
+
+### Empty apertures against the weight
+
+`emptyaper_weight.py` (cluster side, light): aperpy's empty-aperture noise (sums of z = sci sqrt(wht) in apertures whose
+whole box lies outside the segmentation map; one scatter per diameter; source error sigma_ap / sqrt(w_src)) in 10 bins of
+equal count in the mean weight of a 9 x 9 px box, 300,000 apertures per band, native bands of the 8192^2 section.
+Scatter per bin over the global value (what aperpy uses), and the rms error of the global value and of a power law
+sigma_ap(w) = s0 (w / w_med)^beta over the bins:
+
+| band | beta (0.20-0.70") | per bin / global | global: rms error | power law: rms error |
+|---|---|---|---|---|
+| F115W | -0.005 to -0.001 | 0.98-1.04 | 0.9-1.6% | 0.9-1.6% |
+| F200W | +0.007 to +0.012 | 0.98-1.02 | 1.0-1.2% | 0.7-1.1% |
+| F250M | +0.059 to +0.062 | 0.90-1.04 | 3.9-4.1% | 2.2-2.6% |
+| F277W | +0.029 to +0.038 | 0.96-1.04 | 1.6-2.3% | 0.7-1.3% |
+| F300M | +0.059 to +0.070 | 0.89-1.05 | 3.6-4.6% | 2.1-2.9% |
+| F444W | +0.019 to +0.033 | 0.97-1.05 | 1.3-2.1% | 0.4-0.8% |
+
+With one global value per diameter, the errors in the shallowest tenth of F250M and F300M are 10-12% too large.
