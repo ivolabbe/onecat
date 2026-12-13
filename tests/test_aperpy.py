@@ -84,6 +84,25 @@ def test_adapter_takes_sep_settings_from_the_aperpy_config(tmp_path):
     assert cfg.thresh_sigma == DetectConfig().thresh_sigma      # the threshold is onecat's, not thresh = 1.2
 
 
+def test_kernel_fwhm_config_rules_and_the_argument_overrides_it(tmp_path):
+    """The config's DETECTION_PARAMS kernelfwhm replaces onecat's default; build's kernel_fwhm and the command line's
+    --kernel-fwhm replace the config's value."""
+    import json
+
+    write_aperpy_field(tmp_path)
+    with (tmp_path / "config.py").open("a") as f:
+        f.write("DETECTION_PARAMS = {'thresh': 1.2, 'minarea': 3, 'kernelfwhm': 3.0, 'deblend_nthresh': 64, "
+                "'deblend_cont': 1e-5, 'clean_param': 1.0, 'clean': False}\n")
+    assert read_detection(build(tmp_path, "ALL", cat_cfg=None)).kernel_fwhm == 3.0
+    assert read_detection(build(tmp_path, "ALL", cat_cfg=None, kernel_fwhm=5.0)).kernel_fwhm == 5.0
+    meta = tmp_path / "catalogs" / "ALL_onecat" / "ALL_onecat_meta.json"
+    for args, fwhm in (([], 3.0), (["--kernel-fwhm", "4.5"], 4.5)):
+        run = subprocess.run([sys.executable, "-m", "onecat.cli", "aperpy", str(tmp_path), "ALL", "--image-only", *args],
+                             capture_output=True, check=False, text=True)
+        assert run.returncode == 0, run.stderr
+        assert json.loads(meta.read_text())["kernel_fwhm"] == fwhm
+
+
 def test_cli(tmp_path):
     write_aperpy_field(tmp_path)
     run = subprocess.run([sys.executable, "-m", "onecat.cli", "aperpy", str(tmp_path), "ALL"], capture_output=True, check=False,

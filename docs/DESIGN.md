@@ -155,7 +155,7 @@ t = oc.threshold_for_purity(table, max_false=0.1)
 - **Gaussian kernel of FWHM 4 px** (default, 2026-12-13; before: 3.5 px, the MINERVA release filter). The closest
   Gaussian of a NIRCam SW PSF convolved with an exponential source of r_e = 0.07" is 3.9–4.4 px; the 4 px Gaussian
   keeps 99% of that source's S/N in SW and 93–97% in LW (3.5 px: 98% and 88–94%). The aperpy adapter takes the FWHM
-  from the aperpy config (`DETECTION_PARAMS['kernelfwhm']`).
+  from the aperpy config (`DETECTION_PARAMS['kernelfwhm']`); `--kernel-fwhm` on the command line overrides the config.
 - **Flag bits at the union threshold** (2026-12-13): bit k where S_k ≥ the union's threshold on the S/N, under every
   combination, so a bit selection means the same in every run and does not depend on the prior.
 - **Thresholds on G for the exact filter**: the statistic of the weighted and Bayesian combinations is not a function

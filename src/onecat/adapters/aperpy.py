@@ -11,7 +11,8 @@ the detection image aperpy's source_extract.py reads for DETECTION_GROUPS[group]
 runs on it without a filter at the header threshold DETTHR, and onecat.detection_columns adds det_* to the catalog.
 
 Exact filter (default): the native science images (DETECTION_IMAGES) and their weights (WHT_REPLACE, as in
-convolve_images.py), every band with its own kernel: one Gaussian (DETECTION_PARAMS kernelfwhm), or, with kernels =
+convolve_images.py), every band with its own kernel: one Gaussian (DETECTION_PARAMS kernelfwhm, or --kernel-fwhm,
+which overrides it; without either, onecat's default of 4 px), or, with kernels =
 "psf", the band's PSF (DIR_PSFS/<band>_psf.fits) convolved with an exponential source of half-light radius
 re_arcsec. Stack filter: the PSF-matched images (<sci>_<KERNEL>-matched.fits, <wht>_<KERNEL>-matched.fits).
 """
@@ -80,7 +81,8 @@ def group_inputs(cfg: ModuleType, nickname: str, kernel: str | None) -> tuple[li
 
 def detection_params(acfg: ModuleType, cfg: DetectConfig, seg_cfg: SegmentConfig) -> tuple[DetectConfig, SegmentConfig]:
     """The config's DETECTION_PARAMS (kernel FWHM, minarea, deblending, cleaning) in place of onecat's defaults, so the
-    two cannot drift; the threshold stays onecat's (purity from the negated data)."""
+    two cannot drift; the threshold stays onecat's (purity from the negated data). build's kernel_fwhm argument
+    (the command line's --kernel-fwhm) overrides the config's kernel FWHM."""
     dp = getattr(acfg, "DETECTION_PARAMS", None)
     if not dp:
         return cfg, seg_cfg
@@ -110,7 +112,7 @@ def band_kernels(acfg: ModuleType, bands: list[str], re_arcsec: float) -> list:
 
 def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg: DetectConfig = DetectConfig(),
           cat_cfg: CatalogConfig | None = CatalogConfig(), seg_cfg: SegmentConfig = SegmentConfig(),
-          kernels: str = "gauss", re_arcsec: float = 0.07) -> Path:
+          kernels: str = "gauss", re_arcsec: float = 0.07, kernel_fwhm: float | None = None) -> Path:
     """Build and write the detection products of an aperpy detection group; returns the path of G.
 
     Args:
@@ -120,9 +122,13 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
             segmentation map and simple catalog next to G. None: G only, at cfg.thresh_sigma.
         kernels: exact filter: "gauss" (one Gaussian of cfg.kernel_fwhm for every band) or "psf" (band_kernels).
         re_arcsec: half-light radius of the exponential source of the "psf" kernels.
+        kernel_fwhm: FWHM (px) of the Gaussian kernel, in place of the config's DETECTION_PARAMS kernelfwhm (the
+            command line's --kernel-fwhm). None: the config's value, or cfg.kernel_fwhm if the config has none.
     """
     acfg = load_config(config_dir)
     cfg, seg_cfg = detection_params(acfg, cfg, seg_cfg)
+    if kernel_fwhm is not None:
+        cfg = replace(cfg, kernel_fwhm=float(kernel_fwhm))
     if kernels not in ("gauss", "psf"):
         raise ValueError(f"kernels must be 'gauss' or 'psf', not {kernels!r}")
     exact = cfg.filter == "exact"

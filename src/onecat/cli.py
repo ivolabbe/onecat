@@ -33,7 +33,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--re-arcsec", type=float, default=0.07, help="half-light radius of the source of --kernels psf")
     a.add_argument("--kernel", help="stack filter: band the images are PSF-matched to (default: config MATCH_BAND)")
     a.add_argument("--thresh", type=float, default=DetectConfig.thresh_sigma, help="threshold on G (sigma)")
-    a.add_argument("--kernel-fwhm", type=float, default=DetectConfig.kernel_fwhm, help="smoothing FWHM (px)")
+    a.add_argument("--kernel-fwhm", type=float, default=None,
+                   help="Gaussian kernel FWHM (px); overrides the aperpy config's DETECTION_PARAMS kernelfwhm "
+                        f"(default: the config's value, else {DetectConfig.kernel_fwhm:g})")
     a.add_argument("--p-astro", type=float, default=CatalogConfig.p_astro,
                    help="threshold: probability that the faintest entries are real, from the negated data (default 0.8)")
     a.add_argument("--max-false", type=float, default=None,
@@ -65,13 +67,13 @@ def main(argv: list[str] | None = None) -> int:
         setup_logging(args.log or Path(args.config_dir) / f"onecat_{args.nickname}.log", args.verbose, args.quiet)
         from onecat.adapters.aperpy import build
 
-        cfg = DetectConfig(thresh_sigma=args.thresh, kernel_fwhm=args.kernel_fwhm, filter=args.filter,
+        cfg = DetectConfig(thresh_sigma=args.thresh, filter=args.filter,
                            combine=args.combine, null="mc" if args.filter == "exact" else "keff")
         build(args.config_dir, args.nickname, args.kernel, cfg,
               None if args.image_only else (
                   CatalogConfig(p_astro=args.p_astro, aper_diam_pix=args.aper_diam) if args.max_false is None
                   else CatalogConfig(rule="faint_fraction", max_false=args.max_false, aper_diam_pix=args.aper_diam)),
-              kernels=args.kernels, re_arcsec=args.re_arcsec)
+              kernels=args.kernels, re_arcsec=args.re_arcsec, kernel_fwhm=args.kernel_fwhm)
     if args.cmd == "strategy":
         from onecat.strategy import StrategyConfig, run
 

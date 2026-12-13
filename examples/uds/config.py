@@ -1,8 +1,8 @@
 # aperpy config for MINERVA-UDS n3.0 with onecat detection (onecat examples/uds; aperpy branch feat/onecat-detection).
 # Derived from aperpy's config/config_example.py (the MINERVA-UDS config); lines changed for onecat are marked "# onecat:".
 # Inputs (OzStar): the n3.0 v1.2 mosaics and PSFs under UDS_ROOT, linked into WORKING_DIR by prep_uds.sh.
-# Detection: method 'onecat' on the 24 ACS + NIRCam bands PSF-matched to F444W; SEP settings from DETECTION_PARAMS,
-# threshold from the negated data (at most 10% false in the faintest factor of two). Totals: ABC-Kron.
+# Detection: method 'onecat' on the 24 native ACS + NIRCam bands (exact filter); kernel FWHM and SEP settings from
+# DETECTION_PARAMS, threshold from the negated data (p_astro = 0.8). Totals: ABC-Kron.
 import os, glob
 from typing import OrderedDict
 import astropy.units as u
@@ -19,7 +19,7 @@ KERNELS['f444w'] = 'regularization'
 DETECTION_PARAMS = dict(
     thresh =  1.2,
     minarea = 3,
-    kernelfwhm = 3.5,
+    kernelfwhm = 4.0,   # onecat: FWHM (px) of onecat's Gaussian kernel (MINERVA release filter: 3.5)
     deblend_nthresh = 64,
     deblend_cont = 0.00001,
     clean_param = 1.0,
