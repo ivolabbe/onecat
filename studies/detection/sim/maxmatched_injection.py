@@ -652,14 +652,43 @@ def main() -> None:
     scis, rmss, rms0, whts, factors = [], [], [], [], {}
     cache = CACHE / "section"
     cache.mkdir(exist_ok=True)
+    # the cached cuts are reused unless the region or a band's mosaics changed (section.json: the region and, per band,
+    # path, size and modification time of the two mosaics the cut was made from). A cache from before the manifest is
+    # trusted if its arrays have the section's shape. Cutting costs about 64 s per band (the .fits.gz mosaics are
+    # decompressed whole), whatever the section size.
+    man_file = cache / "section.json"
+    man = json.loads(man_file.read_text()) if man_file.exists() else {"region": None, "bands": {}}
+    region = {"regions": [list(r) for r in REGIONS] or None, "square": None if REGIONS else [x0, y0, SIZE],
+              "gap": GAP if REGIONS else None}
+    legacy, before = man["region"] is None, json.dumps(man, sort_keys=True)
+
+    def source_stat(band):
+        """Path, size and modification time of the band's science and weight mosaics (None if one is missing)."""
+        out = {}
+        for kind in ("sci_bkgsub", "wht"):
+            f = fname(band, kind)
+            if not f.exists():
+                return None
+            out[kind] = [str(f), f.stat().st_size, int(f.stat().st_mtime)]
+        return out
+
     for b in BANDS:
         fs, fw = cache / f"{b}_sci.npy", cache / f"{b}_wht.npy"
-        if fs.exists() and fw.exists():
+        src, have = source_stat(b), fs.exists() and fw.exists()
+        if have and legacy:
+            fresh = np.load(fs, mmap_mode="r").shape == (NY, NX)
+        else:
+            fresh = have and man["region"] == region and (src is None or man["bands"].get(b) == src)
+        if fresh:
             s, w = np.load(fs), np.load(fw)
         else:
+            if have:
+                log.info("%s: cached cut is stale (region or mosaic changed): cut again", b)
             s = cut(fits.getdata(fname(b, "sci_bkgsub")))
             w = cut(fits.getdata(fname(b, "wht")))
             np.save(fs, s); np.save(fw, w)
+        if src is not None:
+            man["bands"][b] = src
         s[~np.isfinite(s)] = 0
         if (w > 0).mean() > 0.05:
             th, fa = noise_region_factors(s, w, 3)
@@ -671,6 +700,11 @@ def main() -> None:
         scis.append(s); rmss.append(r); whts.append(w)
         rms0.append(np.where(w > 0, 1 / np.sqrt(np.where(w > 0, w, 1)), np.inf).astype(np.float32))   # weight-map noise
         log.info("%s: coverage in section %.3f, noise factors %s (%.0f s)", b, (w > 0).mean(), factors[b], time.time() - t0)
+    man["region"] = region
+    if json.dumps(man, sort_keys=True) != before:                # atomic: jobs that share a cache start together
+        tmp = cache / f"section.json.{os.getpid()}"
+        tmp.write_text(json.dumps(man, indent=1))
+        os.replace(tmp, man_file)
     if MOCK:
         scis = white_noise(np.random.default_rng(1234), rmss)
         log.info("MOCK: the data are white noise at the measured pixel rms (seed 1234)")
