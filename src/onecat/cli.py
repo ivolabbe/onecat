@@ -9,6 +9,7 @@ Every command: -v/--verbose (screen at DEBUG), -q/--quiet (screen: warnings only
 from __future__ import annotations
 
 import argparse
+import logging
 from pathlib import Path
 
 from onecat.config import DetectConfig
@@ -50,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("step", choices=("prepare", "inject", "summarize", "all"), nargs="?", default="all")
     st.add_argument("--sed", help="inject: one SED class (default: every class of the config)")
     nc = sub.add_parser("noise-check", parents=[common],
-                        help="noise width and background offset per exposure region for four noise models, per band "
+                        help="noise width and background offset per overlap region for the noise models, per band "
                              "and in the detection image (onecat.noisecheck)")
     nc.add_argument("config", help="TOML file (examples/noise_check/configs)")
     nm = sub.add_parser("noise-maps", parents=[common],
@@ -69,6 +70,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="aperpy: a section of the mosaics (default: the whole mosaics)")
     nm.add_argument("--kernel-fwhm", type=float, help="detection kernel FWHM (px); aperpy default: DETECTION_PARAMS")
     nm.add_argument("--no-sky", action="store_true", help="do not subtract the sky per exposure region from sci")
+    ap = sub.add_parser("aperpy-sync", parents=[common],
+                        help="does an aperpy checkout still match the code onecat's noise 'aperpy' reimplements? "
+                             "(onecat.aperpy_sync)")
+    ap.add_argument("build_detection", help="aperpy's src/build_detection.py (a checkout of its main branch)")
     rm = sub.add_parser("region-map", parents=[common],
                         help="exposure region map (regionmap GeoJSON) of a mosaic from its exposures' WCS (needs regionmap)")
     rm.add_argument("wcs_csv", help="grizli <root>_wcs.csv next to <root>_drc_sci.fits")
@@ -127,6 +132,17 @@ def main(argv: list[str] | None = None) -> int:
                                  args.products or noisemaps.DEFAULT_PRODUCTS,
                                  DetectConfig(subtract_sky=not args.no_sky), args.kernel_fwhm,
                                  tuple(args.region) if args.region else None)
+    if args.cmd == "aperpy-sync":
+        setup_logging(args.log or Path("onecat_aperpy_sync.log"), args.verbose, args.quiet)
+        from onecat import aperpy_sync
+
+        have = aperpy_sync.source_hashes(args.build_detection)
+        same = aperpy_sync.check_sync(args.build_detection)
+        for name, ok in same.items():
+            logging.getLogger("onecat.cli").info("%s: %s (recorded %s, found %s; onecat follows aperpy %s)", name,
+                                                 "matches" if ok else "CHANGED", aperpy_sync.APERPY_SOURCE[name],
+                                                 have[name], aperpy_sync.APERPY_COMMIT[:7])
+        return 0 if all(same.values()) else 1
     if args.cmd == "region-map":
         setup_logging(args.log or Path(args.out).with_suffix(".log"), args.verbose, args.quiet)
         from onecat.background import build_region_map

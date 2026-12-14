@@ -67,22 +67,26 @@ def test_tile_labels():
 
 
 def test_band_noise_region_model_flattens_the_exposure_steps():
-    """Steps of 0.9-1.3 between regions of equal weight: the weight models keep them; aperpy per region flattens them
-    at the pixel scale (z too wide by kappa); the region model gives width 1 in every region at the kernel scale."""
+    """Steps of 0.9-1.3 between regions of equal weight: the weight models keep them; overlap regions at the pixel
+    scale flatten them, but z is too wide by kappa; at the kernel scale every region has width 1."""
     sci, wht, regions = quadrant_mock()
-    bn = band_noise(sci, wht, regions, gaussian_kernel(4.0), mask_sigma=5.0, min_pixels=5000, tile=128,
+    models = ("weight", "aperpy", "weight_classes", "overlap_regions@pixel", "overlap_regions")
+    bn = band_noise(sci, wht, regions, gaussian_kernel(4.0), models, mask_sigma=5.0, min_pixels=5000, tile=128,
                     fit_min_pixels=5000)                                    # pure noise: no mask bias
     s = {m: st.summary() for m, st in bn.stats.items()}
     assert s["weight"]["width_rms_pct"] > 10
     assert s["aperpy"]["width_rms_pct"] > 10                           # one weight class for four noise levels
-    assert s["aperpy_regions"]["width_rms_pct"] < 2 * bn.stat["regions"]["width_pct"]
-    assert s["aperpy_regions"]["width_median"] > 1.5                   # pixel scale: no correlations
-    assert s["regions"]["width_rms_pct"] < 2 * bn.stat["regions"]["width_pct"]   # fit on half A, score on half B: ~1.4x
-    assert s["regions"]["width_median"] == pytest.approx(1.0, abs=0.03)
+    assert s["weight_classes"]["width_rms_pct"] > 10
+    assert s["weight_classes"]["width_median"] == pytest.approx(1.0, abs=0.05)     # kernel scale: calibrated on average
+    assert s["overlap_regions@pixel"]["width_rms_pct"] < 2 * bn.stat["regions"]["width_pct"]
+    assert s["overlap_regions@pixel"]["width_median"] > 1.5            # pixel scale: no correlations
+    r = s["overlap_regions"]
+    assert r["width_rms_pct"] < 2 * bn.stat["regions"]["width_pct"]    # fit on half A, score on half B: ~1.4x
+    assert r["width_median"] == pytest.approx(1.0, abs=0.03)
     assert s["weight"]["width_median"] > 1.5                      # correlated over 3 px: too narrow a noise
-    assert abs(s["regions"]["offset_mean"]) < 0.02
-    assert set(bn.tiles) == set(bn.stats) and len(bn.tiles["regions"].ids) == 16
-    g = bn.summary["regions"]
+    assert abs(r["offset_mean"]) < 0.02
+    assert set(bn.tiles) == set(bn.stats) and len(bn.tiles["overlap_regions"].ids) == 16
+    g = bn.summary["overlap_regions"]
     assert g["width_p16"] == pytest.approx(1.0, abs=0.05) and abs(g["offset_median"]) < 0.05
     assert g["width_mad"] == pytest.approx(g["width_p16"], rel=0.03) and g["below_5_vs_gauss"] < 50
     assert 0.5 < bn.stat["regions"]["width_pct"] < 3 and bn.stat["tiles"]["offset"] > bn.stat["regions"]["offset"]
@@ -92,7 +96,7 @@ def test_band_noise_without_a_region_map_is_one_region(caplog):
     sci, wht, _ = quadrant_mock(n=256, correlated=False)
     with caplog.at_level("WARNING", logger="onecat.noisecheck"):
         bn = band_noise(sci, wht, None, gaussian_kernel(4.0), min_pixels=2000, tile=0, fit_min_pixels=2000)
-    assert set(bn.stats) == {"weight", "aperpy", "aperpy_regions", "regions"} and not bn.tiles
+    assert set(bn.stats) == set(MODELS) and not bn.tiles
     assert all(len(s.ids) == 1 for s in bn.stats.values())
     assert "no exposure region map" in caplog.text
 
@@ -112,13 +116,13 @@ def test_detection_noise_region_model_gives_unit_width_in_both_halves():
     cfg = DetectConfig(null_draws=100, region_min_pixels=5000)
     bank = default_bank(NAMES)
     joint = joint_regions([regions, regions])
-    out = {m: detection_noise(bands, bank, cfg, m, joint, min_pixels=3000) for m in ("weight", "regions")}
+    out = {m: detection_noise(bands, bank, cfg, m, joint, min_pixels=3000) for m in ("weight", "overlap_regions")}
     w_weight = out["weight"].stats.width
-    w_regions = out["regions"].stats.width
+    w_regions = out["overlap_regions"].stats.width
     assert w_weight[1] / w_weight[0] > 1.25                       # the step the weights do not show
     assert w_regions[1] / w_regions[0] == pytest.approx(1.0, abs=0.06)
-    assert set(out["regions"].false) == {4.0, 5.0}
-    assert out["regions"].summary()["false_groups"]["5"] <= out["weight"].summary()["false_groups"]["5"]
+    assert set(out["overlap_regions"].false) == {4.0, 5.0}
+    assert out["overlap_regions"].summary()["false_groups"]["5"] <= out["weight"].summary()["false_groups"]["5"]
 
 
 def test_run_writes_the_tables_and_figures_from_a_cached_section(tmp_path):
@@ -158,9 +162,9 @@ region_min_pixels = 2000
               "detection.png"):
         assert (out / f).exists(), f
     assert json.loads((out / "noise_check.json").read_text())["models"] == list(MODELS)
-    assert res["band_noise"]["f356w"]["regions"]["width_rms_pct"] < res["band_noise"]["f356w"]["weight"]["width_rms_pct"]
-    assert set(res["detection_noise"]) == set(MODELS)
-    assert "regions_sky" not in res["band_noise"]["f356w"]                 # a detection-only model
+    bn = res["band_noise"]["f356w"]
+    assert bn["overlap_regions"]["width_rms_pct"] < bn["weight"]["width_rms_pct"]
+    assert set(res["detection_noise"]) == set(MODELS) and set(MODELS) <= set(bn)
     assert "below -5 / Gaussian" in (out / "stats.md").read_text()
     with pytest.raises(ValueError, match="unknown"):
         toml.write_text(toml.read_text().replace("tile = 64", "tiles = 64"))
@@ -201,7 +205,7 @@ region = [0, 0, 256, 256]
 f356w = "f356w"
 f444w = "f444w"
 [check]
-models = ["weight", "regions", "regions_sky"]
+models = ["weight", "overlap_regions", "overlap_regions+sky"]
 [detect]
 null_draws = 100
 region_min_pixels = 2000
@@ -212,7 +216,18 @@ target = 10
     res = run(NoiseCheckConfig.load(toml))
     assert (tmp_path / "out" / "mock.md").exists()
     assert res["mock_bands"] == ["f277w", "f356w", "f410m", "f444w"] and res["real_sources"] > 50
-    for m in ("weight", "regions", "regions_sky"):
+    for m in ("weight", "overlap_regions", "overlap_regions+sky"):
         r = res["models"][m]
         assert r["recovered"][4.0] > 0 and r["equal_false"]["target"] == 10 and r["equal_false"]["false"] <= 10
-    assert abs(res["models"]["regions_sky"]["noise"]["offset_median"]) < 0.1
+    assert abs(res["models"]["overlap_regions+sky"]["noise"]["offset_median"]) < 0.1
+
+
+def test_noise_model_names():
+    from onecat.noisecheck import NoiseModel
+
+    m = NoiseModel.parse("weight_classes@pixel+sky")
+    assert (m.noise, m.scale, m.sky) == ("weight_classes", "pixel", True)
+    assert m.detect(DetectConfig()).noise_scale == "pixel"
+    for bad in ("regions", "aperpy@pixel", "weight+sky", "overlap_regions@native"):
+        with pytest.raises(ValueError):
+            NoiseModel.parse(bad)

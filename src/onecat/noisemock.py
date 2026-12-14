@@ -179,6 +179,7 @@ class BandNoiseModel:
         drizzle: (scale ratio, pixfrac): the noise is drizzle-correlated (onecat.layout.drizzle_acf) instead.
         extra: (R,) with drizzle: fraction of the variance in each region that is correlated at the PSF scale.
         psf_sigma: Sigma (px) of that extra correlation.
+        texp: Exposure-time map (s) of a layout band (onecat.layout); None for a band learned from data.
     """
 
     name: str
@@ -192,6 +193,7 @@ class BandNoiseModel:
     drizzle: tuple[float, float] | None = None
     extra: np.ndarray | None = None
     psf_sigma: float = 0.0
+    texp: np.ndarray | None = None
 
     @property
     def kappa(self) -> float:
@@ -237,6 +239,7 @@ class SurveyMock:
             per exposure region}.
         sources: The noiseless source image (science units; the same in every band).
         whts, regions: {band: weight map, exposure region map} of the data each band was learned from.
+        texp: {band: exposure-time map} of the layout bands (empty for bands learned from data).
         truth: {"x", "y", "amp", "sigma"} of the sources (amp: peak in science units, the same in every band).
         zero: {band: the blank-sky median subtracted to set the zero (science units)}.
         models: The noise model of each band.
@@ -250,12 +253,13 @@ class SurveyMock:
     truth: dict[str, np.ndarray]
     zero: dict[str, float]
     models: list[BandNoiseModel]
+    texp: dict[str, np.ndarray] | None = None
 
     def bands(self):
         """The mock as onecat Bands, with region maps (bad pixels still in; Bands.remove_bad_pixels)."""
         from onecat.bands import Bands
 
-        return Bands.from_arrays(self.scis, whts=self.whts, regions=self.regions)
+        return Bands.from_arrays(self.scis, whts=self.whts, regions=self.regions, texp=self.texp or None)
 
     def snr_map(self, kernel: np.ndarray) -> np.ndarray:
         """Noiseless S/N of the sources over the bands, sqrt(sum_b z_b^2): z_b the matched-filter S/N of the source
@@ -327,7 +331,7 @@ def survey_mock(models: list[BandNoiseModel], kernel: np.ndarray, names: list[st
     src, truth = source_field(shape, source_density, source_sigma, source_amp, np.random.default_rng([seed, 0]))
     src *= ref
     truth["amp"] = truth["amp"] * ref
-    scis, whts, regions, zero, used = {}, {}, {}, {}, []
+    scis, whts, regions, zero, used, texps = {}, {}, {}, {}, [], {}
     for i, name in enumerate(names):
         m = models[i % len(models)]
         rng = np.random.default_rng([seed, 1, i])
@@ -358,6 +362,8 @@ def survey_mock(models: list[BandNoiseModel], kernel: np.ndarray, names: list[st
             img += np.where(inside, m.sky[reg], 0.0).astype(np.float32)
         scis[name] = np.where(has, img, 0.0).astype(np.float32)
         whts[name], regions[name] = m.wht, m.regions
+        if m.texp is not None:
+            texps[name] = m.texp
         used.append(m)
     return SurveyMock(names=names, scis=scis, sources=src, whts=whts, regions=regions, truth=truth, zero=zero,
-                      models=used)
+                      models=used, texp=texps)

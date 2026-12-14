@@ -81,7 +81,7 @@ def matched_bands(bands: Bands, kernels: Sequence[np.ndarray], noise: Sequence[N
     scis, whts, factors = {}, {}, []
     for i, name in enumerate(bands.names):
         sci, wht = bands.read_band(i)
-        sci = background_corrected(sci, noise[i], bands.region_window(i))
+        sci = background_corrected(sci, noise[i], bands.region_window(i), wht)
         good = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
         f = matched_noise_factor(det_kernel, kernels[i], None if rho is None else rho[i])
         rms = rescaled_rms(wht, noise[i], bands.region_window(i)) * f

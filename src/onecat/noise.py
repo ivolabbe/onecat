@@ -1,13 +1,13 @@
-"""Per-band noise: the weight-map rms rescaled to the measured noise, per exposure region (detection) or per weight
-class (aperpy's, for comparison); the one blank-sky function (blank_sky, lower_half_sigma), the native bad-pixel cut,
-the matched-filter S/N; pixel autocorrelation and colored noise for simulations; clipped white noise.
+"""Per-band noise: the weight-map rms rescaled to the measured noise, per overlap region or per weight class; the
+one blank-sky function (blank_sky, lower_half_sigma), the native bad-pixel cut, the matched-filter S/N; pixel
+autocorrelation and colored noise for simulations; clipped white noise.
 
 The weight map of a drizzled mosaic gets the relative noise right but not its scale, and the scale differs between the
-sets of exposures that cover a pixel. Detection's noise "regions" (onecat.detimage._region_noise) measures one factor
-per exposure region on the matched-filter S/N of the band's kernel on blank sky (region_noise_factors), with no
-absolute scale of the weights. aperpy_factors and aperpy_region_factors reproduce aperpy's renormalization (Gaussian
-fit to the negative half of the pixel histogram, per weight class or per exposure region, at the pixel scale) for the
-noise check.
+sets of exposures that cover a pixel (the overlap regions of a regionmap region map). Detection's noise
+"overlap_regions" (onecat.detimage.measure_region_noise) measures one factor per overlap region on the matched-filter
+S/N of the band's kernel on blank sky (region_noise_factors), with no absolute scale of the weights; "weight_classes"
+does the same per class of weight (weight_classes). aperpy_factors reproduces aperpy's renormalization (Gaussian fit to
+the negative half of the pixel histogram per weight class, at the pixel scale; detection noise "aperpy").
 """
 from __future__ import annotations
 
@@ -38,18 +38,18 @@ OFFSET_LIMIT = 0.1   # background step between regions (detection sigma) above w
 @dataclass(frozen=True)
 class NoiseFactors:
     """Noise factors of one band: weight-class thresholds (n_classes - 1 values) and one factor per class, or one
-    factor per exposure region.
+    factor per overlap region.
 
-    With region_factors, the factor of a pixel is that of its exposure region (the band's region map, `Bands.regions`):
+    With region_factors, the factor of a pixel is that of its overlap region (the band's region map, `Bands.regions`):
     region_factors[r] for region r, and factors[0] for pixels outside every region; thresholds are then empty. With
-    region_sky, region_sky[r] (the sky of region r, RegionNoise.sky) is subtracted from the science pixels of region r
-    in every detection build (background_map).
+    region_sky, the sky of every overlap region (region_sky[r], RegionNoise.sky) or, with thresholds, of every weight
+    class (region_sky[c]) is subtracted from the science pixels in every detection build (background_map).
     """
 
     thresholds: np.ndarray
     factors: np.ndarray
     region_factors: np.ndarray | None = None
-    region_sky: np.ndarray | None = None   # sky subtracted per exposure region before detection (science units)
+    region_sky: np.ndarray | None = None   # sky per overlap region or weight class, subtracted for detection (science units)
 
 
 def lower_half_sigma(values: np.ndarray) -> tuple[float, float]:
@@ -148,6 +148,27 @@ def bad_pixel_cut(sci: np.ndarray, wht: np.ndarray, sigma: float = BAD_PIXEL_SIG
     return cut
 
 
+def weight_classes(wht: np.ndarray, n_classes: int = 2) -> tuple[np.ndarray, np.ndarray]:
+    """Classes of weight: multi-Otsu thresholds on the weights with data (n_classes, fewer when the weights do not
+    split that far) and the class of every pixel (0: lowest weights; -1 without data).
+
+    Returns:
+        (thresholds, labels): n - 1 thresholds on the weights and an int32 class map.
+    """
+    good = (wht > 0) & np.isfinite(wht)
+    if good.sum() < 1000:
+        raise ValueError(f"only {good.sum()} pixels with data: too few for weight classes")
+    thresholds = np.array([])
+    for n in range(n_classes, 1, -1):
+        try:
+            thresholds = np.asarray(threshold_multiotsu(wht[good], n), float)
+            break
+        except ValueError:
+            continue
+    labels = np.where(good, np.digitize(np.where(good, wht, 0.0), thresholds), -1).astype(np.int32)
+    return thresholds, labels
+
+
 def aperpy_factors(sci: np.ndarray, wht: np.ndarray, n_classes: int = 2) -> NoiseFactors:
     """aperpy's pixel-noise factors per weight class (build_detection.scaled_chi_mean, MINERVA branch): for comparison.
 
@@ -164,44 +185,13 @@ def aperpy_factors(sci: np.ndarray, wht: np.ndarray, n_classes: int = 2) -> Nois
     if good.sum() < 1000:
         raise ValueError(f"only {good.sum()} pixels with data: too few to measure the noise")
     w = wht[good]
-    thresholds = np.array([])
-    for n in range(n_classes, 1, -1):
-        try:
-            thresholds = threshold_multiotsu(w, n)
-            break
-        except ValueError:
-            continue
-    cls = np.digitize(w, thresholds)
+    thresholds, labels = weight_classes(np.where(good, wht, 0.0), n_classes)
+    cls = labels[good]
     rms = 1.0 / np.sqrt(w)
     ref = rms.min()
     x = sci[good] * ref / rms                            # noise-normalized to the deepest pixel
     factors = [_negative_half_sigma(x[cls == c], fix_mean=c == 0) / ref for c in range(len(thresholds) + 1)]
     return NoiseFactors(thresholds=np.asarray(thresholds, float), factors=np.array(factors))
-
-
-def aperpy_region_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray,
-                          min_pixels: int = REGION_MIN_PIXELS) -> NoiseFactors:
-    """aperpy's estimator per exposure region instead of per weight class, for comparison: in every region the
-    Gaussian fit to the negative half of the histogram of sci sqrt(wht) on all its pixels (mean free, as aperpy's
-    classes after the first), at the pixel scale (no correlations). Regions with fewer than min_pixels pixels take
-    the factor of all pixels.
-
-    Returns:
-        NoiseFactors with region_factors (and the factor of all pixels as factors[0]).
-    """
-    good = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
-    if good.sum() < 1000:
-        raise ValueError(f"only {good.sum()} pixels with data: too few to measure the noise")
-    x = sci * np.sqrt(np.where(good, wht, 0.0))
-    regions = np.asarray(regions)
-    n_reg = int(regions.max()) + 1 if (regions >= 0).any() else 0
-    fallback = _negative_half_sigma(x[good], fix_mean=False)
-    factors = np.full(n_reg, fallback)
-    lab = np.where(good, regions, -1)
-    counts = np.bincount(lab[lab >= 0].ravel(), minlength=n_reg)
-    for r in np.nonzero(counts >= min_pixels)[0]:
-        factors[r] = _negative_half_sigma(x[lab == r], fix_mean=False)
-    return NoiseFactors(thresholds=np.array([]), factors=np.array([fallback]), region_factors=factors)
 
 
 def rescaled_rms(wht: np.ndarray, nf: NoiseFactors, regions: np.ndarray | None = None) -> np.ndarray:
@@ -523,23 +513,32 @@ def matched_flux(sci: np.ndarray, wht: np.ndarray, kernel: np.ndarray | None = N
     return np.where(d > 0, n / np.where(d > 0, d, 1.0), 0.0).astype(np.float32)
 
 
-def background_map(nf: NoiseFactors, regions: np.ndarray | None, shape: tuple[int, int]) -> np.ndarray | None:
-    """The sky of nf.region_sky on the pixels of `regions` (the band's region map; 0 outside every region: rasterized
-    exposure region maps cover the footprint), to subtract from the science pixels; None without a sky (float32)."""
+def background_map(nf: NoiseFactors, regions: np.ndarray | None, shape: tuple[int, int],
+                   wht: np.ndarray | None = None) -> np.ndarray | None:
+    """The sky of nf.region_sky to subtract from the science pixels; None without a sky (float32). Per overlap region
+    (nf.region_factors set): on the pixels of `regions` (the band's region map; 0 outside every region: rasterized
+    region maps cover the footprint). Per weight class (nf.thresholds not empty): on the class of every pixel's weight
+    `wht`. A band without either: one sky."""
     if nf.region_sky is None:
         return None
     off = np.asarray(nf.region_sky, np.float32)
-    if regions is None and len(off) == 1:                      # a band without a region map: one sky
-        return np.full(shape, off[0], np.float32)
+    if nf.region_factors is None:
+        if not len(nf.thresholds):                               # one region or class: one sky
+            return np.full(shape, off[0], np.float32)
+        if wht is None or np.shape(wht) != tuple(shape):
+            raise ValueError("a sky per weight class needs the band's weights on the same pixels")
+        cls = np.clip(np.digitize(wht, nf.thresholds), 0, len(off) - 1)
+        return np.where(wht > 0, off[cls], 0.0).astype(np.float32)
     if regions is None or np.shape(regions) != tuple(shape):
-        raise ValueError("a sky per exposure region needs the band's region map on the same pixels")
+        raise ValueError("a sky per overlap region needs the band's region map on the same pixels")
     inside = (regions >= 0) & (regions < len(off))
     return np.where(inside, off[np.where(inside, regions, 0)], 0.0).astype(np.float32)
 
 
-def background_corrected(sci: np.ndarray, nf: NoiseFactors, regions: np.ndarray | None) -> np.ndarray:
+def background_corrected(sci: np.ndarray, nf: NoiseFactors, regions: np.ndarray | None,
+                         wht: np.ndarray | None = None) -> np.ndarray:
     """sci minus the sky of nf (background_map); sci itself without region_sky."""
-    bg = background_map(nf, regions, np.shape(sci))
+    bg = background_map(nf, regions, np.shape(sci), wht)
     return sci if bg is None else (sci - bg).astype(np.float32)
 
 

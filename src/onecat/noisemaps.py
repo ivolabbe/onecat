@@ -3,7 +3,7 @@
     onecat noise-maps <config.toml>                       # onecat config ([data], [detect], [maps])
     onecat noise-maps <aperpy config dir> <nickname>      # the bands, images and weights of an aperpy detection group
 
-For every band, from the same measurement as detection's noise "regions" (detimage.measure_region_noise: bad native
+For every band, from the same measurement as detection's noise "overlap_regions" (detimage.measure_region_noise: bad native
 pixels removed, blank sky of the band and of a first union G, one factor and one sky per exposure region, small
 regions from their nearest measured region):
 
@@ -15,6 +15,8 @@ regions from their nearest measured region):
     <band>_noise_regions.ecsv   per exposure region: blank pixels, measured or borrowed from which region, factor at
                              the kernel and the pixel scale, their ratio kappa, sky
     noise_maps.json          the run: code version, config, kernel, per band the summary
+    noise_qa/                the noise QA of every band and their stack (onecat.noiseqa: maps, width and offset
+                             against the weight)
 
 Pixels without data: sci 0, weight 0, rms inf; bad native pixels count as without data. The images keep the WCS of
 the input. A package that thresholds the S/N of single pixels takes wht_pixel; one that smooths with the detection
@@ -56,6 +58,7 @@ class BandNoiseMaps:
         rms_pixel: Noise of single pixels: 1 / sqrt(wht) times the region's pixel-scale factor (inf without data).
         rms_kernel: 1 / sqrt(wht) times the region's kernel-scale factor (inf without data).
         table: One row per exposure region present (columns in the module docstring).
+        noise: The band's NoiseFactors (for the noise QA, onecat.noiseqa).
     """
 
     name: str
@@ -63,6 +66,7 @@ class BandNoiseMaps:
     rms_pixel: np.ndarray
     rms_kernel: np.ndarray
     table: Table
+    noise: NoiseFactors | None = None
 
     def product(self, kind: str) -> np.ndarray:
         """One of PRODUCTS as an image (float32)."""
@@ -106,12 +110,13 @@ def noise_maps(bands: Bands, cfg: DetectConfig = DetectConfig(), bank: Sequence 
     kern = (gaussian_kernels(len(bands.names), cfg.kernel_fwhm) if kernels is None
             else [np.asarray(k, float) / np.sum(k) for k in kernels])
     bank = covered_bank(default_bank(bands.names), bands.coverage(), cfg.min_coverage) if bank is None else bank
-    measured = measure_region_noise(bands, bank, kern, replace(cfg, noise="regions"), pixel=True)
+    measured = measure_region_noise(bands, bank, kern, replace(cfg, noise="overlap_regions", noise_scale="kernel"),
+                                    pixel=True)
     out = []
     for i, (name, r) in enumerate(zip(bands.names, measured, strict=True)):
         sci, wht = bands.read_band(i)
         reg = bands.region_window(i)
-        sci = background_corrected(sci, r.noise, reg)
+        sci = background_corrected(sci, r.noise, reg, wht)
         rms_kernel = rescaled_rms(wht, r.noise, reg)
         if r.pixel is None:
             check(log, False, "%s: no pixel-scale noise measured (too few blank pixels); rms_pixel is the kernel-scale "
@@ -125,7 +130,7 @@ def noise_maps(bands: Bands, cfg: DetectConfig = DetectConfig(), bank: Sequence 
             rms_pixel = rescaled_rms(wht, pix, reg)
             table = region_table(r.kernel, r.pixel, r.labels, r.noise.region_sky)
         out.append(BandNoiseMaps(name=name, sci=np.where(wht > 0, sci, 0.0).astype(np.float32),
-                                 rms_pixel=rms_pixel, rms_kernel=rms_kernel, table=table))
+                                 rms_pixel=rms_pixel, rms_kernel=rms_kernel, table=table, noise=r.noise))
         s = out[-1].summary()
         log.info("%s: %d exposure regions (%d measured): factor %s at the kernel scale, %s at the pixel scale "
                  "(kappa %s); sky rms over the regions %.3g", name, s["regions"], s["measured"],
@@ -282,10 +287,11 @@ def run(cfg: NoiseMapsConfig) -> list[Path]:
     files = {b: (cfg.sci.format(key=k, band=b), cfg.wht.format(key=k, band=b)) for b, k in cfg.bands.items()}
     bands, header = load_bands(files, cfg.bands, cfg.regions, Path(cfg.out), cfg.region, cfg.cache)
     maps = noise_maps(bands, cfg.detect)
-    return write_noise_maps(maps, cfg.out, header, cfg.products,
-                            meta={"name": cfg.name, "config": str(cfg.source), "region": cfg.region,
-                                  "kernel_fwhm": cfg.detect.kernel_fwhm, "subtract_sky": cfg.detect.subtract_sky,
-                                  "regions": cfg.regions})
+    paths = write_noise_maps(maps, cfg.out, header, cfg.products,
+                             meta={"name": cfg.name, "config": str(cfg.source), "region": cfg.region,
+                                   "kernel_fwhm": cfg.detect.kernel_fwhm, "subtract_sky": cfg.detect.subtract_sky,
+                                   "regions": cfg.regions})
+    return paths + maps_qa(bands, maps, cfg.detect, cfg.out)
 
 
 def run_aperpy(config_dir: str | Path, nickname: str, out: str | Path | None = None, regions: str | None = "auto",
@@ -308,7 +314,18 @@ def run_aperpy(config_dir: str | Path, nickname: str, out: str | Path | None = N
     out = Path(out) if out is not None else g_path.parent / "noise_maps"
     bands, header = load_bands(files, {b: b for b in names}, regions, out, region)
     maps = noise_maps(bands, cfg)
-    return write_noise_maps(maps, out, header, products,
-                            meta={"aperpy_config": str(Path(config_dir).resolve()), "nickname": nickname,
-                                  "region": region, "kernel_fwhm": cfg.kernel_fwhm,
-                                  "subtract_sky": cfg.subtract_sky, "regions": regions})
+    paths = write_noise_maps(maps, out, header, products,
+                             meta={"aperpy_config": str(Path(config_dir).resolve()), "nickname": nickname,
+                                   "region": region, "kernel_fwhm": cfg.kernel_fwhm,
+                                   "subtract_sky": cfg.subtract_sky, "regions": regions})
+    return paths + maps_qa(bands, maps, cfg, out)
+
+
+def maps_qa(bands: Bands, maps: Sequence[BandNoiseMaps], cfg: DetectConfig, out: str | Path) -> list[Path]:
+    """The noise QA of the maps (onecat.noiseqa: every band and the stack of the bands; no G) in <out>/noise_qa."""
+    from onecat.matched import gaussian_kernels
+    from onecat.noiseqa import noise_qa, write_noise_qa
+
+    qa = noise_qa(bands, [m.noise for m in maps], gaussian_kernels(len(bands.names), cfg.kernel_fwhm))
+    return write_noise_qa(qa, Path(out) / "noise_qa", f"Noise QA of the noise maps: bands "
+                          f"{', '.join(b.upper() for b in bands.names)}; Gaussian kernel FWHM {cfg.kernel_fwhm:g} px")

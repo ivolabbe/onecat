@@ -83,7 +83,7 @@ template from `Template.prior`) or `bayes` (mixture over the bank with an expone
 statistic's distribution on Gaussian noise. `oc.STACK` is the stack filter on PSF-matched bands.
 
 ```python
-cfg = oc.DetectConfig(combine="bayes")                       # filter="exact", null="mc", noise="regions"
+cfg = oc.DetectConfig(combine="bayes")                       # filter="exact", null="mc", noise="overlap_regions"
 kern = oc.source_kernels(psfs, re_pix=1.75)                  # PSF_b x exponential source; default: one 4 px Gaussian
 print([oc.effective_fwhm(k) for k in kern])                  # closest Gaussian FWHM (px) and overlap per band
 det = oc.DetectionImage.build(bands, bank, cfg, kernels=kern)                  # optional corr= (band_correlation)

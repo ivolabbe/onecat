@@ -1,0 +1,378 @@
+"""Noise validation of a detection build: where does the noise model leave the detection S/N off N(0, 1)?
+
+For every band, its detection S/N at its own kernel (noise.matched_snr through noisecheck.smoothed_snr):
+
+    before   z for rms = 1 / sqrt(wht), the science as it is
+    after    z for the noise model's rms (DetectionImage.noise), the model's sky subtracted
+
+and two stacks of the bands: "stack", the sum of the bands' z (after) over sqrt(number of bands with data), which is
+N(0, 1) wherever every band is; and "G", the detection image, when given. On blank sky (the blank sky of G, or of the
+stack without G, and of each band's own z) the median and the lower-half width (noise.lower_half_sigma) of each per
+region (the band's overlap region map, its weight classes, or the whole band; joint regions for the stacks) and per
+tile. A calibrated model gives width 1 and offset 0 in every region and tile, at every weight.
+
+noise_qa computes it; write_noise_qa writes:
+
+    noise_qa_maps.png   per band and stack (rows): the model's noise factor (rms x sqrt(wht)) and sky (sigma at the
+                        kernel scale) per region, and the residual width and offset per tile
+    noise_qa_wht.png    per band and stack (rows): width and offset against the weight (stacks: the mean of the
+                        bands' weights over their medians), per region before and after the model and per tile after
+    noise_qa.ecsv       the numbers: one row per band or stack, kind (region or tile) and id
+    noise_qa.json       per band and stack: the spread of width and offset over regions and tiles
+"""
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from onecat.bands import Bands
+from onecat.logs import check_range
+from onecat.noise import NoiseFactors, background_map, blank_sky, footprint_inner, rescaled_rms
+from onecat.noisecheck import (
+    EDGE,
+    MASK_SIGMA,
+    RegionStats,
+    checkerboard,
+    half_errors,
+    joint_regions,
+    region_stats,
+    smoothed_snr,
+    tile_labels,
+)
+
+log = logging.getLogger(__name__)
+
+TILE = 128            # px: tile of the residual maps
+
+
+@dataclass
+class RowQA:
+    """The noise validation of one band or stack.
+
+    Attributes:
+        name: band name, "stack" or "G".
+        labels: the regions of the row (band: overlap regions, weight classes or one region; stacks: joint regions).
+        before, after: RegionStats per region of z before and after the model (stacks: after only; before None).
+        tiles_before, tiles_after: the same per tile.
+        wht_region, wht_tile: median weight on the blank pixels of each region and tile (stacks: the mean of the
+            bands' weights over their medians).
+        factor: median noise factor (rms x sqrt(wht)) per region (None for the stacks).
+        sky: median sky of the model per region, in sigma of the kernel-scale S/N (None for the stacks or without a
+            sky).
+        stat: statistical error of one region's and one tile's width (percent) and offset (sigma) after the model,
+            from the two halves of a 32 px checkerboard (noisecheck.half_errors, over sqrt(2)): scatter beyond
+            it is structure.
+    """
+
+    name: str
+    labels: np.ndarray
+    before: RegionStats | None
+    after: RegionStats
+    tiles_before: RegionStats | None
+    tiles_after: RegionStats
+    wht_region: np.ndarray
+    wht_tile: np.ndarray
+    factor: np.ndarray | None = None
+    sky: np.ndarray | None = None
+    stat: dict | None = None
+
+    def summary(self) -> dict:
+        """Spread of width and offset after the model over regions and tiles (RegionStats.summary), and their
+        statistical errors."""
+        out = {"regions": self.after.summary(), "tiles": self.tiles_after.summary(), "stat": self.stat}
+        if self.before is not None:
+            out["regions_before"] = self.before.summary()
+        return out
+
+
+@dataclass
+class NoiseQA:
+    """noise_qa of a detection build: one RowQA per band, then "stack" and "G"."""
+
+    rows: list[RowQA]
+    tile: int
+    shape: tuple[int, int]
+
+    def row(self, name: str) -> RowQA:
+        return next(r for r in self.rows if r.name == name)
+
+
+def _medians(values: np.ndarray, labels: np.ndarray, use: np.ndarray, ids: np.ndarray) -> np.ndarray:
+    """Median of `values` on the pixels `use` of every label in ids (NaN where none)."""
+    ok = use & (labels >= 0) & np.isfinite(values)
+    lab, v = labels[ok].astype(np.int64), values[ok]
+    order = np.lexsort((v, lab))
+    lab, v = lab[order], v[order]
+    u, start, n = np.unique(lab, return_index=True, return_counts=True)
+    med = dict(zip(u.tolist(), [float(v[s + k // 2]) for s, k in zip(start, n, strict=True)], strict=True))
+    return np.array([med.get(int(i), np.nan) for i in ids], float)
+
+
+def _row(name: str, z_after: np.ndarray, z_before: np.ndarray | None, labels: np.ndarray, blank: np.ndarray,
+         tiles: np.ndarray, weight: np.ndarray, min_pixels: int, tile_min: int, factor: np.ndarray | None = None,
+         sky: np.ndarray | None = None) -> RowQA:
+    after = region_stats(z_after, labels, blank, min_pixels)
+    t_after = region_stats(z_after, tiles, blank, tile_min)
+    before = None if z_before is None else region_stats(z_before, labels, blank, min_pixels)
+    t_before = None if z_before is None else region_stats(z_before, tiles, blank, tile_min)
+    half = checkerboard(z_after.shape, 32)
+    stat = {}
+    for key, lab, k in (("regions", labels, min_pixels), ("tiles", tiles, tile_min)):
+        e = half_errors(z_after, lab, blank, half, k // 2)             # of half a region: sqrt(2) x that of a region
+        stat[key] = {q: None if v is None else round(v / np.sqrt(2), 2 if q == "width_pct" else 4) for q, v in e.items()}
+    return RowQA(stat=stat, name=name, labels=labels, before=before, after=after, tiles_before=t_before, tiles_after=t_after,
+                 wht_region=_medians(weight, labels, blank, after.ids),
+                 wht_tile=_medians(weight, tiles, blank, t_after.ids),
+                 factor=None if factor is None else _medians(factor, labels, blank, after.ids),
+                 sky=None if sky is None else _medians(sky, labels, blank, after.ids))
+
+
+def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.ndarray], g: np.ndarray | None = None,
+             tile: int = TILE, min_pixels: int = 5000, mask_sigma: float = MASK_SIGMA) -> NoiseQA:
+    """The noise validation of the bands under their noise model (module docstring).
+
+    Args:
+        bands: The bands of the detection build (bad native pixels removed as for detection).
+        noise: The noise model of every band (DetectionImage.noise, or noisemaps' measurement).
+        kernels: The detection kernel of every band (DetectionImage.kernels).
+        g: The detection image (DetectionImage.g); None: the stack only.
+        tile: Tile size (px) of the residual maps.
+        min_pixels: Blank pixels a region needs to be scored (tiles: at most tile^2 / 8).
+        mask_sigma: Upper clip of the blank sky (noise.blank_sky).
+    """
+    shape = bands.shape
+    n = len(bands.names)
+    tiles = tile_labels(shape, tile)
+    tile_min = min(min_pixels, tile * tile // 8)
+    cov_any = np.zeros(shape, bool)
+    n_cov = np.zeros(shape, np.int16)
+    total = np.zeros(shape, np.float32)
+    rel_w = np.zeros(shape, np.float32)
+    labels_b = []
+
+    def z_after(i: int) -> np.ndarray:
+        sci, wht = bands.read_band(i)
+        reg = bands.region_window(i)
+        bg = background_map(noise[i], reg, shape, wht)
+        return smoothed_snr(sci if bg is None else sci - bg, rescaled_rms(wht, noise[i], reg), kernels[i])
+
+    for i in range(n):                                   # the stack, without keeping every band's z in memory
+        sci, wht = bands.read_band(i)
+        nf = noise[i]
+        cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
+        cov_any |= cov
+        n_cov += cov
+        total += np.where(cov, z_after(i), 0.0).astype(np.float32)
+        rel_w += np.where(cov, wht / np.median(wht[cov]), 0.0).astype(np.float32)
+        if nf.region_factors is not None:
+            labels_b.append(bands.region_window(i))
+        elif len(nf.thresholds):
+            labels_b.append(np.where(cov, np.digitize(np.where(cov, wht, 0.0), nf.thresholds), -1))
+        else:
+            labels_b.append(np.where(cov, 0, -1))
+    rel_w = np.where(n_cov > 0, rel_w / np.maximum(n_cov, 1), np.nan).astype(np.float32)
+    stack = np.where(n_cov > 0, total / np.sqrt(np.maximum(n_cov, 1)), 0.0).astype(np.float32)
+    del total
+    valid = footprint_inner(cov_any, EDGE)
+    sky_mask = blank_sky(stack if g is None else g, valid, high=mask_sigma).mask
+    joint = joint_regions(labels_b)
+    rows = []
+    for i, name in enumerate(bands.names):
+        sci, wht = bands.read_band(i)
+        cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
+        reg = bands.region_window(i)
+        nf = noise[i]
+        z = z_after(i)
+        blank = sky_mask & blank_sky(z, footprint_inner(cov, EDGE), high=mask_sigma).mask
+        base = np.where(cov, 1.0 / np.sqrt(np.where(cov, wht, 1.0)), np.inf)
+        z0 = smoothed_snr(sci, base, kernels[i])
+        rms = rescaled_rms(wht, nf, reg)
+        factor = np.where(cov, rms * np.sqrt(np.where(cov, wht, 0.0)), np.nan)
+        bg = background_map(nf, reg, shape, wht)
+        sky = None if bg is None else smoothed_snr(np.where(cov, bg, 0.0), rms, kernels[i])
+        rows.append(_row(name, z, z0, labels_b[i], blank, tiles, wht, min_pixels, tile_min, factor, sky))
+    stack_valid = sky_mask & (n_cov == n)
+    rows.append(_row("stack", stack, None, joint, stack_valid, tiles, rel_w, min_pixels, tile_min))
+    if g is not None:
+        rows.append(_row("G", g, None, joint, sky_mask, tiles, rel_w, min_pixels, tile_min))
+    qa = NoiseQA(rows=rows, tile=tile, shape=shape)
+    for r in rows:
+        s = r.summary()
+        a, t = s["regions"], s["tiles"]
+        st = r.stat["tiles"]
+        log.info("noise QA %s: per region width median %s (rms %s%%), offset mean %s (rms %s); per %d px tile width "
+                 "rms %s%% (statistical %s%%), offset rms %s (statistical %s)", r.name, a.get("width_median"),
+                 a.get("width_rms_pct"), a.get("offset_mean"), a.get("offset_rms"), tile, t.get("width_rms_pct"),
+                 st["width_pct"], t.get("offset_rms"), st["offset"])
+        if a.get("regions"):
+            check_range(log, f"noise QA {r.name}: median width on blank sky", a["width_median"], 0.95, 1.10,
+                        why="a model calibrated at the kernel scale gives 1; faint sources below the clip widen it by "
+                            "a few percent")
+    return qa
+
+
+def _plt():
+    from onecat.noisecheck import _plt as plt
+
+    return plt()
+
+
+def maps_figure(qa: NoiseQA, path: str | Path, title: str = "") -> Path:
+    """noise_qa_maps.png: per row the model's factor and sky per region, the residual width and offset per tile."""
+    plt = _plt()
+    cmap = plt.get_cmap("RdBu_r").with_extremes(bad="#d9d9d9")
+    seq = plt.get_cmap("viridis").with_extremes(bad="#d9d9d9")
+    rows = qa.rows
+    fig, axes = plt.subplots(len(rows), 4, figsize=(13, 3.1 * len(rows)), squeeze=False, constrained_layout=True)
+    tl = tile_labels(qa.shape, qa.tile)[::qa.tile, ::qa.tile]
+    step = max(1, max(qa.shape) // 1024)
+    for ax_row, r in zip(axes, rows, strict=True):
+        for ax in ax_row:
+            ax.set_xticks([])
+            ax.set_yticks([])
+        lab = r.labels[::step, ::step]
+        if r.factor is not None and len(r.after.ids):
+            im = ax_row[0].imshow(r.after.paint(lab, r.factor), origin="lower", cmap=seq, interpolation="nearest")
+            fig.colorbar(im, ax=ax_row[0], shrink=0.8, label="rms x sqrt(wht)")
+            ax_row[0].set_title(f"{r.name.upper()}: noise factor per region", fontsize=9)
+        else:
+            w = r.after.paint(lab, r.wht_region) if len(r.after.ids) else None
+            if w is not None:
+                im = ax_row[0].imshow(w, origin="lower", cmap=seq, interpolation="nearest")
+                fig.colorbar(im, ax=ax_row[0], shrink=0.8, label="mean weight / median")
+            ax_row[0].set_title(f"{r.name}: relative weight per joint region", fontsize=9)
+        if r.sky is not None and len(r.after.ids):
+            im = ax_row[1].imshow(r.after.paint(lab, r.sky), origin="lower", cmap=cmap, vmin=-0.3, vmax=0.3,
+                                  interpolation="nearest")
+            fig.colorbar(im, ax=ax_row[1], shrink=0.8, label="sky subtracted (sigma)")
+            ax_row[1].set_title(f"sky per region: rms {np.nanstd(r.sky):.3f} sigma", fontsize=9)
+        elif len(r.after.ids):
+            im = ax_row[1].imshow(r.after.paint(lab, r.after.offset), origin="lower", cmap=cmap, vmin=-0.15,
+                                  vmax=0.15, interpolation="nearest")
+            fig.colorbar(im, ax=ax_row[1], shrink=0.8, label="offset (sigma)")
+            s = r.after.summary()
+            ax_row[1].set_title(f"offset per region: mean {s['offset_mean']:+.3f}, rms {s['offset_rms']:.3f}",
+                                fontsize=9)
+        t = r.tiles_after
+        if len(t.ids):
+            s = t.summary()
+            im = ax_row[2].imshow(100 * t.paint(tl, t.width - 1), origin="lower", cmap=cmap, vmin=-15, vmax=15,
+                                  interpolation="nearest")
+            fig.colorbar(im, ax=ax_row[2], shrink=0.8, label="width - 1 (%)")
+            st = (r.stat or {}).get("tiles", {})
+            ax_row[2].set_title(f"width per {qa.tile} px tile: median {s['width_median']:.3f},\nrms "
+                                f"{s['width_rms_pct']}% (statistical {st.get('width_pct')}%)", fontsize=9)
+            im = ax_row[3].imshow(t.paint(tl, t.offset), origin="lower", cmap=cmap, vmin=-0.3, vmax=0.3,
+                                  interpolation="nearest")
+            fig.colorbar(im, ax=ax_row[3], shrink=0.8, label="offset (sigma)")
+            ax_row[3].set_title(f"offset per tile: mean {s['offset_mean']:+.3f},\nrms {s['offset_rms']:.3f} "
+                                f"(statistical {st.get('offset')})", fontsize=9)
+    fig.suptitle(title, fontsize=10)
+    path = Path(path)
+    fig.savefig(path, dpi=90)
+    plt.close(fig)
+    return path
+
+
+def wht_figure(qa: NoiseQA, path: str | Path, title: str = "") -> Path:
+    """noise_qa_wht.png: per row width and offset against the weight, per region before and after the model (marker
+    area by blank pixels) and per tile after."""
+    plt = _plt()
+    rows = qa.rows
+    fig, axes = plt.subplots(len(rows), 2, figsize=(10, 2.9 * len(rows)), squeeze=False, constrained_layout=True)
+    for (aw, ao), r in zip(axes, rows, strict=True):
+        size = lambda s: 6 + 60 * np.sqrt(s.n / s.n.max())
+        t = r.tiles_after
+        for ax, q, ref in ((aw, "width", 1.0), (ao, "offset", 0.0)):
+            if len(t.ids):
+                ax.scatter(r.wht_tile, getattr(t, q), s=3, c="#9ecae1", lw=0, label=f"tiles ({qa.tile} px), model")
+            if r.before is not None and len(r.before.ids):
+                ax.scatter(_medians_like(r, r.before), getattr(r.before, q), s=size(r.before), facecolors="none",
+                           edgecolors="#7f7f7f", lw=0.8, label="regions, 1/sqrt(wht)")
+            if len(r.after.ids):
+                ax.scatter(r.wht_region, getattr(r.after, q), s=size(r.after), c="#d62728", lw=0,
+                           label="regions, model")
+            ax.axhline(ref, color="k", lw=0.6)
+            ax.set_xscale("log")
+            ax.set_xlabel("weight (bands: wht; stacks: mean of wht / median)")
+            ax.set_ylabel(f"{q} of the S/N on blank sky" + (" (sigma)" if q == "offset" else ""))
+        aw.set_title(f"{r.name}: width", fontsize=9)
+        ao.set_title(f"{r.name}: offset", fontsize=9)
+        ylo = [v for v in (r.after.width, t.width) if len(v)]
+        if ylo:
+            lo, hi = np.percentile(np.concatenate(ylo), [1, 99])
+            if r.before is not None and len(r.before.ids):
+                lo, hi = min(lo, r.before.width.min()), max(hi, r.before.width.max())
+            aw.set_ylim(min(lo, 0.9) - 0.02, max(hi, 1.1) + 0.02)
+        offs = [np.abs(v) for v in (r.after.offset, t.offset) if len(v)]
+        if r.before is not None and len(r.before.ids):
+            offs.append(np.abs(r.before.offset))
+        top = max(0.4, float(np.max(np.concatenate(offs))) + 0.05) if offs else 0.4
+        ao.set_ylim(-top, top)
+        aw.legend(fontsize=7, frameon=False, loc="best")
+    fig.suptitle(title, fontsize=10)
+    path = Path(path)
+    fig.savefig(path, dpi=90)
+    plt.close(fig)
+    return path
+
+
+def _medians_like(r: RowQA, s: RegionStats) -> np.ndarray:
+    """The weight of the regions of s (those of r.after, which share the labels and the blank pixels)."""
+    lut = dict(zip(r.after.ids.tolist(), r.wht_region.tolist(), strict=True))
+    return np.array([lut.get(int(i), np.nan) for i in s.ids], float)
+
+
+def qa_table(qa: NoiseQA):
+    """The numbers of noise_qa, one row per band or stack, kind and id (astropy Table)."""
+    from astropy.table import Table
+
+    cols = {k: [] for k in ("name", "kind", "id", "n_blank", "wht", "factor", "sky", "width_before", "offset_before",
+                            "width", "offset")}
+    for r in qa.rows:
+        for kind, a, b, w in (("region", r.after, r.before, r.wht_region),
+                              ("tile", r.tiles_after, r.tiles_before, r.wht_tile)):
+            lut_b = {} if b is None else {int(i): (wd, of) for i, wd, of in zip(b.ids, b.width, b.offset, strict=True)}
+            for j, i in enumerate(a.ids):
+                cols["name"].append(r.name)
+                cols["kind"].append(kind)
+                cols["id"].append(int(i))
+                cols["n_blank"].append(int(a.n[j]))
+                cols["wht"].append(float(w[j]))
+                cols["factor"].append(float(r.factor[j]) if kind == "region" and r.factor is not None else np.nan)
+                cols["sky"].append(float(r.sky[j]) if kind == "region" and r.sky is not None else np.nan)
+                wb, ob = lut_b.get(int(i), (np.nan, np.nan))
+                cols["width_before"].append(float(wb))
+                cols["offset_before"].append(float(ob))
+                cols["width"].append(float(a.width[j]))
+                cols["offset"].append(float(a.offset[j]))
+    return Table(cols)
+
+
+def write_noise_qa(qa: NoiseQA, out: str | Path, title: str = "", meta: dict | None = None) -> list[Path]:
+    """Write noise_qa_maps.png, noise_qa_wht.png, noise_qa.ecsv and noise_qa.json into `out`."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    paths = [maps_figure(qa, out / "noise_qa_maps.png", title), wht_figure(qa, out / "noise_qa_wht.png", title)]
+    t = qa_table(qa)
+    t.write(out / "noise_qa.ecsv", overwrite=True)
+    doc = {**(meta or {}), "tile": qa.tile, "rows": {r.name: r.summary() for r in qa.rows}}
+    (out / "noise_qa.json").write_text(json.dumps(doc, indent=1, default=float))
+    paths += [out / "noise_qa.ecsv", out / "noise_qa.json"]
+    log.info("wrote the noise QA to %s: %s", out, ", ".join(p.name for p in paths))
+    return paths
+
+
+def detection_qa(bands: Bands, det, out: str | Path, title: str = "", tile: int = TILE) -> list[Path]:
+    """noise_qa of a detection image (DetectionImage, exact filter: its noise, kernels and G) written into `out`."""
+    if det.kernels is None:
+        log.warning("noise QA skipped: the %s filter has no per-band kernels", det.filter)
+        return []
+    qa = noise_qa(bands, det.noise, det.kernels, det.g, tile=tile)
+    return write_noise_qa(qa, out, title or f"Noise QA: bands {', '.join(b.upper() for b in bands.names)}",
+                          meta={"bands": list(bands.names), "thresh_sigma": det.thresh_sigma})

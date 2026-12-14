@@ -1,18 +1,28 @@
-# Noise check per exposure region
+# Noise check per overlap region
 
 Is the detection noise right everywhere in a section? `onecat noise-check` measures, on blank sky, the width and the
-background offset of the smoothed S/N of every band, and of the detection significance G, per exposure region, for
-five noise models:
+background offset of the smoothed S/N of every band, and of the detection significance G, per overlap region, for
+each noise model. A model is a `DetectConfig.noise` with its options, named `<noise>[@pixel][+sky]`:
 
 | model | rms | sky |
 |---|---|---|
-| `weight` | 1/sqrt(wht) | as it is |
-| `aperpy` | 1/sqrt(wht) x aperpy's weight-class factor (pixel scale) | as it is |
-| `aperpy_regions` | 1/sqrt(wht) x aperpy's factor per exposure region (pixel scale) | as it is |
-| `regions` | 1/sqrt(wht) x the factor of the exposure region at the kernel scale | as it is |
-| `regions_sky` | as `regions` | sky of every exposure region subtracted (onecat's default; detection only) |
+| `weight` | 1/sqrt(wht), no reweighting | as it is |
+| `weight_classes` | 1/sqrt(wht) x the factor of the pixel's weight class (multi-Otsu, `noise_classes`) | as it is |
+| `texp_classes` | 1/sqrt(wht) x the factor of the exposure-time class of the pixel's overlap region (needs `[data] layout`) | as it is |
+| `overlap_regions` | 1/sqrt(wht) x the factor of the pixel's overlap region | as it is |
+| `aperpy` | aperpy's renormalization: weight classes, Gaussian fit to the negative half of the pixel histogram, pixel scale | as it is |
+| `<model>@pixel` | the classes or overlap regions measured on single pixels instead of the kernel-scale S/N | |
+| `<model>+sky` | | the sky of every class or overlap region subtracted (onecat's default: `overlap_regions+sky`) |
+
+The classes and overlap regions measure their factors at the scale of the detection kernel by default: the S/N after
+the 4 px Gaussian, which includes the pixel correlations (kappa). At the pixel scale (`@pixel`, and `aperpy`) the noise
+of UDS LW at the kernel is 1.8 times and of F250M 2.1 times what the factors give.
 
 A calibrated model gives width 1 and offset 0 in every region.
+
+`aperpy` follows aperpy's main branch at a recorded commit (`onecat.aperpy_sync`). Check an aperpy checkout with
+`onecat aperpy-sync <aperpy>/src/build_detection.py`; `ONECAT_APERPY_SRC=<that file> pytest tests/test_aperpy_sync.py`
+also compares the chi-mean images of aperpy and onecat on a small mosaic.
 
 ## Run
 
@@ -24,7 +34,10 @@ The config names the section (`[data]`, as in the strategy configs: mosaics, wei
 region), the cache of its cuts and the output directory. A cache that holds `<band>_sci.npy`, `<band>_wht.npy` and
 `<band>_regions.npy` needs no mosaics.
 
-Region maps (regionmap exposure region maps, GeoJSON) come from the exposures' WCS (`pip install onecat[regions]`):
+Region maps (regionmap region maps, GeoJSON) come from the exposures' WCS (`pip install onecat[regions]`). With
+`[data] layout = "uds_n3.0"` instead of `regions`, the overlap region and exposure-time maps of every band come from
+the field's exposure tables shipped with onecat (`onecat.layout`), cached as `<band>_regions.npy` and `<band>_texp.npy`;
+`texp_classes` needs them. Without the layout:
 
 ```bash
 onecat region-map <root>_wcs.csv <band>_regions.geojson [--section <mosaic.fits> X0 Y0 W H] [--area-min 100]

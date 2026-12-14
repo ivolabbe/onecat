@@ -132,7 +132,8 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
                  path: str | Path | None = None, header: fits.Header | None = None,
                  kernels: list[np.ndarray] | None = None, corr: np.ndarray | None = None) -> CatalogRun:
     """Detection image, purity threshold, SEP once, detection columns and aperture fluxes; written next to `path` (G)
-    if given (header: e.g. the WCS). kernels, corr: exact filter (DetectionImage.build)."""
+    if given (header: e.g. the WCS), with the noise QA in <name>_noise_qa/ (onecat.noiseqa). kernels, corr: exact
+    filter (DetectionImage.build)."""
     scan, t_g, pur = purity_threshold(bands, bank, cfg, seg_cfg, cat_cfg, kernels, corr)
     det = DetectionImage.build(bands, bank, like=replace(scan, thresh_sigma=t_g))
     seg = segment(det.g, det.thresh_sigma, seg_cfg)
@@ -157,4 +158,7 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
         cat.write(sibling(path, "_cat.fits"), overwrite=True)
         pur.write(sibling(path, "_purity.ecsv"), overwrite=True)
         log.info("wrote %s and its segmap, catalog and purity table", path)
+        from onecat.noiseqa import detection_qa
+
+        detection_qa(bands, det, sibling(path, "_noise_qa"))
     return CatalogRun(det=det, segmap=seg.segmap, catalog=cat, purity=pur)

@@ -3,7 +3,7 @@
 ## Noise
 
 Each band's rms is 1/√w from its weight map w, times one factor per exposure region measured at the scale of the
-band's detection kernel (`DetectConfig.noise="regions"`, the default; `detimage._region_noise`). No absolute scale of
+band's detection kernel (`DetectConfig.noise="overlap_regions"`, the default; `detimage._region_noise`). No absolute scale of
 the weights enters.
 
 1. Bad native pixels: S/N sci·√w below its median − 5 × its lower-half width, on native pixels before any smoothing

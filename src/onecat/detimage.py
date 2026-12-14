@@ -44,6 +44,7 @@ from onecat.noise import (
     ACF_SIZE,
     NoiseFactors,
     RegionNoise,
+    aperpy_factors,
     background_corrected,
     blank_sky,
     central,
@@ -53,6 +54,7 @@ from onecat.noise import (
     pixel_autocorrelation,
     region_noise_factors,
     rescaled_rms,
+    weight_classes,
 )
 from onecat.significance import (
     effective_templates_weights,
@@ -248,12 +250,7 @@ class DetectionImage:
                     else [np.asarray(k, float) / np.sum(k) for k in kernels])
             if len(kern) != n_b:
                 raise ValueError(f"{len(kern)} kernels for {n_b} bands")
-            if cfg.noise == "regions":
-                noise = _region_noise(bands, bank, kern, cfg)
-            elif cfg.noise == "weight":
-                noise = [NoiseFactors(thresholds=np.array([]), factors=np.array([1.0])) for _ in bands.names]
-            else:
-                raise ValueError(f"noise must be 'regions' or 'weight', not {cfg.noise!r}")
+            noise = band_noise_factors(bands, bank, kern, cfg)
             a = _sample_vectors(bands, weights, noise, kern, cfg)
             combine, thresh_sigma, fwhm = cfg.combine, cfg.thresh_sigma, cfg.kernel_fwhm
             fscale = flux_scales(a, corr, cfg.flux_snr) if combine == "bayes" else None
@@ -283,7 +280,7 @@ class DetectionImage:
         (log.info if like is None else log.debug)(
             "detection image %s(exact filter, %s): %d templates, threshold %.3f sigma, flag bits at S_k >= %.3f",
             "(negated) " if negate else "", combine, len(bank), thresh_sigma, thresh)
-        if like is None and not negate and cfg.noise == "regions":
+        if like is None and not negate and cfg.noise in MEASURED:
             _check_center(g, bands, cfg.subtract_sky)
         return cls(g=g, kmax=kmax, bits=bits, bank=list(bank), bands=list(bands.names), noise=noise,
                    sigmas=np.ones(len(bank)), k_eff=float(k_eff), thresh_sigma=float(thresh_sigma),
@@ -324,7 +321,7 @@ def strips(bands: Bands, noise: Sequence[NoiseFactors], strip_rows: int, kernel:
         regs = [bands.region_window(i, r0, r1) for i in range(len(noise))]
         rmss = [rescaled_rms(w, nf, r) for w, nf, r in zip(whts, noise, regs, strict=True)]
         if subtract_sky:
-            scis = [background_corrected(s, nf, r) for s, nf, r in zip(scis, noise, regs, strict=True)]
+            scis = [background_corrected(s, nf, r, w) for s, nf, r, w in zip(scis, noise, regs, whts, strict=True)]
         yield slice(y0, y1), slice(y0 - r0, y1 - r0), [sign * s for s in scis], rmss
 
 
@@ -416,10 +413,11 @@ class BandRegionNoise:
     """The noise of one band as measure_region_noise found it.
 
     Attributes:
-        noise: The band's NoiseFactors for detection (region factors at the kernel scale, region sky).
-        kernel: The kernel-scale RegionNoise (None: the band kept its first-pass factor).
-        pixel: The pixel-scale RegionNoise on the same blank sky (pixel=True; None otherwise or as for kernel).
-        labels: The region map measured (a band without a map: 0 on its data).
+        noise: The band's NoiseFactors for detection (a factor and sky per overlap region or weight class).
+        kernel: The kernel-scale RegionNoise (None: noise_scale "pixel", or the band kept its first-pass factor).
+        pixel: The pixel-scale RegionNoise on the same blank sky (noise_scale "pixel" or pixel=True; None otherwise
+            or as for kernel).
+        labels: The regions or classes measured (a band without a map: 0 on its data).
     """
 
     noise: NoiseFactors
@@ -428,16 +426,43 @@ class BandRegionNoise:
     labels: np.ndarray | None = None
 
 
-def _region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequence[np.ndarray],
-                  cfg: DetectConfig) -> list[NoiseFactors]:
-    """The NoiseFactors of measure_region_noise (noise "regions")."""
-    return [r.noise for r in measure_region_noise(bands, bank, kernels, cfg)]
+MEASURED = ("overlap_regions", "weight_classes", "texp_classes")    # noise measured on blank sky (measure_region_noise)
+
+
+def band_noise_factors(bands: Bands, bank: Sequence[Template], kernels: Sequence[np.ndarray],
+                       cfg: DetectConfig) -> list[NoiseFactors]:
+    """The NoiseFactors of every band for DetectConfig.noise: measure_region_noise (overlap_regions, weight_classes),
+    1 / sqrt(wht) as it is (weight) or aperpy's renormalization (aperpy: noise.aperpy_factors on all pixels with data,
+    as aperpy)."""
+    if cfg.noise in MEASURED:
+        return [r.noise for r in measure_region_noise(bands, bank, kernels, cfg)]
+    if cfg.noise == "weight":
+        return [NoiseFactors(thresholds=np.array([]), factors=np.array([1.0])) for _ in bands.names]
+    if cfg.noise == "aperpy":
+        out = []
+        for i, name in enumerate(bands.names):
+            sci, wht = bands.read_band(i)
+            nf = aperpy_factors(sci, wht, cfg.noise_classes)
+            log.info("%s: aperpy noise factors %s at weight thresholds %s (pixel scale)", name,
+                     np.round(nf.factors, 4).tolist(), np.round(nf.thresholds, 3).tolist())
+            out.append(nf)
+        return out
+    raise ValueError(f"unknown noise {cfg.noise!r}")
+
+
+def region_classes(regions: np.ndarray, classes: np.ndarray, n_classes: int) -> np.ndarray:
+    """The class of most pixels of every region (index = region id; -1 for a region without classified pixels)."""
+    ok = (regions >= 0) & (classes >= 0)
+    n_reg = int(regions.max()) + 1 if (regions >= 0).any() else 0
+    counts = np.bincount(regions[ok].astype(np.int64) * n_classes + classes[ok], minlength=n_reg * n_classes)
+    counts = counts.reshape(n_reg, n_classes)
+    return np.where(counts.sum(axis=1) > 0, counts.argmax(axis=1), -1)
 
 
 def measure_region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequence[np.ndarray], cfg: DetectConfig,
                          pixel: bool = False) -> list[BandRegionNoise]:
-    """Noise "regions": per band one factor per exposure region at the scale of its kernel; no absolute scale of the
-    weights enters.
+    """Noise "overlap_regions", "weight_classes" or "texp_classes": per band one factor (and sky) per overlap region or
+    per class of weight or exposure time, at the scale of cfg.noise_scale; no absolute scale of the weights enters.
 
     Bad native pixels are removed before, on the bands (Bands.remove_bad_pixels), so that every build leaves out the
     same pixels.
@@ -446,10 +471,18 @@ def measure_region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequen
        for the band. A weight map off by any constant factor gives the same result.
     2. A first G (union) with those factors; its blank sky (blank_sky on G) masks every source detected in the union,
        also those faint in one band.
-    3. Per band, the factor of every exposure region on the blank sky of both G and the band's own z
-       (region_noise_factors); a band without a region map is one region (warning).
-    With pixel=True also the pixel-scale factors (no kernel) on the same blank sky (onecat.noisemaps).
+    3. Per band, the factor and sky of every overlap region (the band's region map; a band without one is one region,
+       warning) or class of weight or exposure time (noise.weight_classes, cfg.noise_classes; texp classes are applied
+       per overlap region, region_classes) on the blank sky of both G and the band's
+       own z (region_noise_factors): on the matched-filter S/N of the band's kernel (noise_scale "kernel", which
+       includes the pixel correlations at that kernel) or on single pixels (noise_scale "pixel").
+    With pixel=True also the pixel-scale factors on the same blank sky (onecat.noisemaps).
     """
+    if cfg.noise not in MEASURED:
+        raise ValueError(f"measure_region_noise measures noise {MEASURED}, not {cfg.noise!r}")
+    classes = cfg.noise == "weight_classes"
+    by_texp = cfg.noise == "texp_classes"
+    on_kernel = cfg.noise_scale == "kernel"
     if bands.bad is None:
         log.info("noise regions: no bad pixels removed from the bands (Bands.remove_bad_pixels)")
     weights = np.array([t.weights for t in bank], float)
@@ -498,39 +531,61 @@ def measure_region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequen
             continue
         sci, wht = bands.read_band(i)
         reg = bands.region_window(i)
-        check(log, reg is not None, "%s: no exposure region map (Bands(regions=...)): one noise factor for the band, "
-              "which misses the noise steps between exposure sets", name)
-        labels = np.where(wht > 0, 0, -1) if reg is None else reg
+        if classes:
+            thresholds, labels = weight_classes(wht, cfg.noise_classes)
+            what = f"{len(thresholds) + 1} weight classes"
+        elif by_texp:
+            texp = bands.texp_window(i)
+            if texp is None or reg is None:
+                raise ValueError(f"{name}: noise texp_classes needs the band's exposure-time and overlap region maps "
+                                 "(Bands texp and regions, e.g. from onecat.layout)")
+            thresholds, labels = weight_classes(np.where(wht > 0, texp, 0.0), cfg.noise_classes)
+            what = f"{len(thresholds) + 1} exposure-time classes (texp cuts {np.round(thresholds, 0).tolist()} s)"
+        else:
+            check(log, reg is not None, "%s: no overlap region map (Bands(regions=...)): one noise factor for the band, "
+                  "which misses the noise steps between exposure sets", name)
+            thresholds, labels = np.array([]), np.where(wht > 0, 0, -1) if reg is None else reg
+            what = "overlap regions"
         sources = ~bg.mask | ~band_blank[i]               # the union's sources and the band's own clipped pixels
         try:
-            rn = region_noise_factors(sci, wht, labels, mask=sources, kernel=kern, min_pixels=cfg.region_min_pixels,
-                                      edge=EDGE)
+            rn = region_noise_factors(sci, wht, labels, mask=sources, kernel=kern if on_kernel else None,
+                                      min_pixels=cfg.region_min_pixels, edge=EDGE)
         except ValueError as e:                            # too few blank pixels: keep the band factor
             log.warning("%s: %s; the band factor %.4f is used", name, e, float(first[i].factors[0]))
             out_noise.append(BandRegionNoise(first[i]))
             continue
         m = rn.factors[rn.measured]
         sky = rn.sky() if cfg.subtract_sky else None
-        nf = NoiseFactors(thresholds=np.array([]), factors=np.array([rn.fallback]), region_sky=sky,
-                          region_factors=None if reg is None else rn.factors)
-        pix = None
-        if pixel:
+        if classes:
+            nf = NoiseFactors(thresholds=thresholds, factors=rn.factors, region_sky=sky)
+        elif by_texp:                                      # applied per overlap region: the class of most pixels
+            cls_of = region_classes(reg, labels, len(rn.factors))
+            ok = cls_of >= 0
+            nf = NoiseFactors(thresholds=np.array([]), factors=np.array([rn.fallback]),
+                              region_factors=np.where(ok, rn.factors[np.maximum(cls_of, 0)], rn.fallback),
+                              region_sky=None if sky is None else np.where(ok, sky[np.maximum(cls_of, 0)], 0.0))
+        else:
+            nf = NoiseFactors(thresholds=np.array([]), factors=np.array([rn.fallback]), region_sky=sky,
+                              region_factors=None if reg is None else rn.factors)
+        pix = rn if not on_kernel else None
+        if pixel and on_kernel:
             pix = region_noise_factors(sci, wht, labels, mask=sources, kernel=None, min_pixels=cfg.region_min_pixels,
                                        edge=EDGE)
-        out_noise.append(BandRegionNoise(nf, rn, pix, labels))
+        out_noise.append(BandRegionNoise(nf, rn if on_kernel else None, pix, labels))
         present = np.zeros(len(rn.measured), bool)
         present[np.unique(labels[labels >= 0])] = True
         borrowed = present & ~rn.measured & (rn.neighbor >= 0)
         if sky is not None:
-            log.info("%s: sky subtracted in %d exposure regions (%d with the factor and sky of their nearest measured "
-                     "region): %+.3f sigma at the kernel scale over all blank pixels, per region scatter %.3f sigma",
-                     name, int(present.sum()), int(borrowed.sum()), rn.offset_all,
+            log.info("%s: sky subtracted in %d %s (%d with the factor and sky of their nearest measured region): "
+                     "%+.3f sigma at the %s scale over all blank pixels, per region scatter %.3f sigma",
+                     name, int(present.sum()), what, int(borrowed.sum()), rn.offset_all, cfg.noise_scale,
                      float(np.std(rn.offsets[rn.measured])) if rn.measured.any() else 0.0)
         off = rn.offsets[rn.measured]
         n_present = len(np.unique(labels[labels >= 0]))     # map ids are global: most are outside a section
-        log.info("%s: noise factors of %d of %d exposure regions at the kernel scale: median %.4f, scatter %.1f%% "
-                 "(band factor of the first pass %.4f); background offset %+.3f sigma, per region scatter %.3f, "
-                 "max |offset| %.3f", name, len(m), n_present, float(np.median(m)) if len(m) else rn.fallback,
+        log.info("%s: noise factors of %d of %d %s at the %s scale: median %.4f, scatter %.1f%% "
+                 "(band factor of the first pass at the kernel scale %.4f); background offset %+.3f sigma, per region "
+                 "scatter %.3f, max |offset| %.3f", name, len(m), n_present, what, cfg.noise_scale,
+                 float(np.median(m)) if len(m) else rn.fallback,
                  100 * float(np.std(m / np.median(m))) if len(m) else 0.0, float(first[i].factors[0]), rn.offset_all,
                  float(np.std(off)) if len(off) else 0.0, float(np.abs(off).max()) if len(off) else 0.0)
     return out_noise

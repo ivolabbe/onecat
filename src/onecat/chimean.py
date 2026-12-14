@@ -208,7 +208,7 @@ class ChiMeanImage:
         source); equal to the full image farther than the kernel half-width from the window edge."""
         kernel = gaussian_kernel(self.kernel_fwhm)
         regions = [None] * len(whts) if regions is None else regions
-        scis = [background_corrected(s, nf, r) for s, nf, r in zip(scis, self.noise, regions, strict=True)]
+        scis = [background_corrected(s, nf, r, w) for s, nf, r, w in zip(scis, self.noise, regions, whts, strict=True)]
         y = smoothed_snr(scis, self.rms(whts, regions), kernel)
         return chi_mean([yb / s for yb, s in zip(y, self.sigmas, strict=True)], self.positive, self.scale)[0]
 

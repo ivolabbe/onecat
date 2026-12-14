@@ -1,0 +1,54 @@
+"""Noise validation of a detection build (onecat.noiseqa)."""
+import json
+
+import numpy as np
+import pytest
+
+from onecat import Bands, DetectConfig, DetectionImage, default_bank
+from onecat.noiseqa import detection_qa, noise_qa
+
+NAMES = ("f277w", "f356w", "f444w")
+
+
+def qa_bands(n: int = 384, seed: int = 3) -> Bands:
+    """Three regions: left top unit noise, right half 1.3 x noisier than its weight says with a sky of 0.2 (science
+    units, 0.9 sigma at the 4 px kernel), left bottom half the weight."""
+    rng = np.random.default_rng(seed)
+    regions = np.zeros((n, n), np.int64)
+    regions[:, n // 2:] = 1
+    regions[n // 2:, :n // 2] = 2
+    wht = np.where(regions == 2, 0.5, 1.0).astype(np.float32)
+    sigma = np.where(regions == 1, 1.3, 1.0) / np.sqrt(wht)
+    scis = {b: (rng.normal(size=(n, n)) * sigma + np.where(regions == 1, 0.2, 0.0)).astype(np.float32) for b in NAMES}
+    return Bands.from_arrays(scis, whts={b: wht for b in NAMES}, regions={b: regions for b in NAMES})
+
+
+def test_noise_qa_shows_what_the_model_corrects_per_region_and_weight():
+    bands = qa_bands()
+    det = DetectionImage.build(bands, default_bank(NAMES), DetectConfig(null_draws=100, region_min_pixels=5000))
+    qa = noise_qa(bands, det.noise, det.kernels, det.g, tile=64, min_pixels=3000)
+    assert [r.name for r in qa.rows] == [*NAMES, "stack", "G"]
+    r = qa.row("f356w")
+    i1 = list(r.after.ids).index(1)
+    assert r.before.width[i1] == pytest.approx(1.3, abs=0.05) and r.before.offset[i1] > 0.6   # what the weights miss
+    assert np.allclose(r.after.width, 1.0, atol=0.04) and np.all(np.abs(r.after.offset) < 0.1)
+    assert r.factor[i1] / r.factor[list(r.after.ids).index(0)] == pytest.approx(1.3, abs=0.05)
+    assert r.sky[i1] == pytest.approx(0.9, abs=0.1)
+    assert r.wht_region[list(r.after.ids).index(2)] == pytest.approx(0.5)
+    s = qa.row("stack").summary()
+    assert s["regions"]["width_median"] == pytest.approx(1.0, abs=0.04)
+    # pure noise after the model: the tile scatter is statistical
+    assert s["tiles"]["width_rms_pct"] < 1.5 * s["stat"]["tiles"]["width_pct"]
+
+
+def test_detection_qa_writes_figures_and_tables(tmp_path):
+    bands = qa_bands(n=256)
+    det = DetectionImage.build(bands, default_bank(NAMES), DetectConfig(null_draws=100, region_min_pixels=3000))
+    paths = detection_qa(bands, det, tmp_path / "qa", tile=64)
+    assert {p.name for p in paths} == {"noise_qa_maps.png", "noise_qa_wht.png", "noise_qa.ecsv", "noise_qa.json"}
+    doc = json.loads((tmp_path / "qa" / "noise_qa.json").read_text())
+    assert set(doc["rows"]) == {*NAMES, "stack", "G"}
+    from astropy.table import Table
+
+    t = Table.read(tmp_path / "qa" / "noise_qa.ecsv")
+    assert set(t["kind"]) == {"region", "tile"} and np.isfinite(t["width_before"][t["name"] == "f444w"]).all()

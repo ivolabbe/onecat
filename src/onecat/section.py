@@ -26,7 +26,8 @@ def _stat(sci: Path, wht: Path) -> dict[str, list]:
 
 
 def cut_section(files: Mapping[str, tuple[str | Path, str | Path]], region: tuple[int, int, int, int],
-                cache: str | Path, regions: Mapping[str, str | Path] | None = None) -> Bands:
+                cache: str | Path, regions: Mapping[str, str | Path] | None = None,
+                layout: str | Path | None = None) -> Bands:
     """The bands of a region, from the cache where it is current, else cut from the mosaics and cached.
 
     Args:
@@ -35,7 +36,10 @@ def cut_section(files: Mapping[str, tuple[str | Path, str | Path]], region: tupl
         cache: directory of the cuts of this region.
         regions: {band: exposure region map (regionmap GeoJSON)}: rasterized onto the region with the science mosaic's
             WCS (background.rasterize_regions) and cached as <band>_regions.npy; the bands carry them
-            (Bands.regions) for the detection noise "regions".
+            (Bands.regions) for the detection noise "overlap_regions".
+        layout: instead of `regions`, a field of exposure tables (onecat.layout.field_dir, e.g. "uds_n3.0"): every
+            band's overlap region map and exposure-time map from its exposure table on the field's mosaic grid
+            (layout.exposure_layout), cached as <band>_regions.npy and <band>_texp.npy (Bands.regions, Bands.texp).
 
     Returns:
         Bands in memory (float32; non-finite science set to 0 with weight 0).
@@ -73,7 +77,11 @@ def cut_section(files: Mapping[str, tuple[str | Path, str | Path]], region: tupl
         bad = ~np.isfinite(sci) | ~np.isfinite(wht)
         scis[band] = np.where(bad, 0.0, sci).astype(np.float32)
         whts[band] = np.where(bad, 0.0, wht).astype(np.float32)
-    region_maps = {}
+    if regions and layout is not None:
+        raise ValueError("give region maps (regions) or a layout field (layout), not both")
+    region_maps, texp_maps = {}, {}
+    if layout is not None:
+        region_maps, texp_maps = _layout_maps(list(files), layout, (x0, y0, w, h), cache, man)
     for band, geo in (regions or {}).items():
         geo = Path(geo)
         cr = cache / f"{band}_regions.npy"
@@ -98,4 +106,30 @@ def cut_section(files: Mapping[str, tuple[str | Path, str | Path]], region: tupl
         tmp = cache / f"section.json.{os.getpid()}"                  # atomic: jobs that share a cache start together
         tmp.write_text(json.dumps(man, indent=1))
         os.replace(tmp, man_file)
-    return Bands.from_arrays(scis, whts=whts, regions=region_maps or None)
+    return Bands.from_arrays(scis, whts=whts, regions=region_maps or None, texp=texp_maps or None)
+
+
+def _layout_maps(bands: list[str], field: str | Path, region: tuple[int, int, int, int], cache: Path,
+                 man: dict) -> tuple[dict, dict]:
+    """The overlap region and exposure-time maps of every band from the field's exposure tables, cached."""
+    from onecat import layout as lo
+
+    x0, y0, w, h = region
+    fd = lo.field_dir(field)
+    regions, texp = {}, {}
+    for band in bands:
+        cr, ct = cache / f"{band}_regions.npy", cache / f"{band}_texp.npy"
+        key = f"layout:{band}"
+        table = next(iter(sorted((fd / "wcs").glob(f"{band}_wcs.csv*"))), None)
+        if table is None:
+            raise FileNotFoundError(f"{band}: no exposure table in {fd / 'wcs'}")
+        src = {"table": [str(table), table.stat().st_size, int(table.stat().st_mtime)]}
+        if cr.exists() and ct.exists() and man["bands"].get(key) == src:
+            regions[band], texp[band] = np.load(cr), np.load(ct)
+            continue
+        lay = lo.exposure_layout(table, lo.section_wcs(field, (x0, y0, w, h)), (h, w), band)
+        np.save(cr, lay.regions)
+        np.save(ct, lay.texp)
+        man["bands"][key] = src
+        regions[band], texp[band] = lay.regions, lay.texp
+    return regions, texp

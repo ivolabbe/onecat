@@ -1,4 +1,4 @@
-"""Scale-free blank sky, bad native pixels and the noise "regions" path on the noise mock (onecat.noisemock)."""
+"""Scale-free blank sky, bad native pixels and the noise "overlap_regions" path on the noise mock (onecat.noisemock)."""
 import numpy as np
 import pytest
 
@@ -102,7 +102,7 @@ def test_region_noise_is_scale_free_and_removes_bad_pixels_from_every_build():
     raw, mocks = mock_bands()
     bands = raw.remove_bad_pixels()
     bank = default_bank(bands.names)
-    cfg = DetectConfig(noise="regions", region_min_pixels=2000)
+    cfg = DetectConfig(noise="overlap_regions", region_min_pixels=2000)
     det = DetectionImage.build(bands, bank, cfg)
     for nf, c in zip(det.noise, (1.0, 1e6)):           # factor x 1/sqrt(wht) = the noise at the kernel scale
         assert nf.factors[0] / np.sqrt(c) == pytest.approx(1.0, abs=0.06)    # faint sources: a few percent

@@ -198,6 +198,20 @@ t = oc.threshold_for_purity(table, max_false=0.1)
   (UDS F444W 2k: drizzle kappa 1.59, measured 1.77, extra 4% of the variance); per region a noise factor over
   1/sqrt(wht_per_s x texp) and a sky (`layout.BandParams`, one ECSV per band). On F444W 2k the redrawn noise has the
   learned pixel factors to 0.4% and the kernel factors to 1.1% (rms over 8 regions), kappa 1.766 against 1.769.
+- **Noise options named by their algorithm, noise QA in every build (2026-12-15).** `DetectConfig.noise` is one of
+  `weight` (1/sqrt(wht) as it is), `weight_classes` (one factor per multi-Otsu class of the weights), `texp_classes`
+  (one factor per class of the exposure-time map from the exposure table, applied per overlap region),
+  `overlap_regions` (one factor per overlap region; the default, formerly "regions") and `aperpy` (aperpy's
+  renormalization: weight classes, Gaussian fit to the negative half of the pixel histogram, pixel scale). The
+  classes and overlap regions are measured at the kernel scale by default (`noise_scale`): drizzled pixels correlate,
+  so a factor measured on single pixels misses kappa (UDS at the 4 px Gaussian: 1.77 F444W, 1.82 F356W, 2.10 F250M)
+  and weights the bands wrongly against each other ((2.10/1.77)^2 = 1.41 for F250M against F444W). `aperpy` follows
+  aperpy's main branch at a recorded commit (`onecat.aperpy_sync`: hashes of `scaled_chi_mean` and
+  `chi_mean_moments` at ff13c26; `onecat aperpy-sync` and `tests/test_aperpy_sync.py` with `ONECAT_APERPY_SRC`; the
+  chi-mean images agree to 1e-4), reimplemented, never imported or copied. Every written detection build
+  (`pipeline.make_catalog`, `onecat aperpy`) and `onecat noise-maps` write `onecat.noiseqa`: per band, the stack of
+  the bands' S/N and G, the width and offset of the S/N on blank sky per region and per tile, before and after the
+  model, with their statistical errors, as maps and against the weight.
 - **Scale-free noise, one blank-sky function (2026-12-13, revised the same day).** No absolute scale of the weights
   enters: per band, the matched-filter S/N of its kernel for rms = 1/sqrt(wht) (`noise.matched_snr`, the S/N that
   detection thresholds) gives one band factor from its blank sky; a first G with those factors gives the source mask;

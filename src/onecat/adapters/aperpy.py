@@ -152,6 +152,10 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
     if cat_cfg is None:
         det = DetectionImage.build(b, bank, cfg, kernels=kern)
         write_detection(det, out, header=header)
+        from onecat.io import sibling
+        from onecat.noiseqa import detection_qa
+
+        detection_qa(b, det, sibling(out, "_noise_qa"))
     else:
         b.wcs = WCS(header)
         det = make_catalog(b, bank, cfg, seg_cfg, cat_cfg, path=out, header=header, kernels=kern).det

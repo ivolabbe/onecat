@@ -49,7 +49,6 @@ from onecat.noise import (
                            NoiseFactors,
                            RegionNoise,
                            aperpy_factors,
-                           aperpy_region_factors,
                            blank_sky,
                            correlation_factor,
                            lower_half_sigma,
@@ -57,6 +56,7 @@ from onecat.noise import (
                            region_noise_factors,
                            region_rms,
                            rescaled_rms,
+                           weight_classes,
                            white_noise,
 )
 from onecat.pipeline import CatalogConfig, CatalogRun, aperture_photometry, make_catalog, purity_threshold
@@ -113,7 +113,6 @@ __all__ = [
                            "Template",
                            "annulus_contrast",
                            "aperpy_factors",
-                           "aperpy_region_factors",
                            "aperture_photometry",
                            "band_correlation",
                            "band_maps",
@@ -185,6 +184,7 @@ __all__ = [
                            "total_image",
                            "train_test_split",
                            "uniform_positions",
+                           "weight_classes",
                            "white_noise",
                            "with_priors",
                            "write_detection",
