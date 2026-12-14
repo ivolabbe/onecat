@@ -174,8 +174,11 @@ class BandNoiseModel:
         kernel_factors: (R,) noise of the kernel's matched-filter S/N over 1 / sqrt(wht) in each region.
         sky: (R,) sky of each region in science units (RegionNoise.sky at the kernel scale).
         corr_sigma: Sigma (px) of the Gaussian that correlates white noise to the median kernel_factors /
-            pixel_factors of the band (corr_sigma_for_kappa).
+            pixel_factors of the band (corr_sigma_for_kappa); not used with drizzle.
         bad_fraction: Fraction of the pixels with data that are bad (onecat.noise.bad_pixel_cut).
+        drizzle: (scale ratio, pixfrac): the noise is drizzle-correlated (onecat.layout.drizzle_acf) instead.
+        extra: (R,) with drizzle: fraction of the variance in each region that is correlated at the PSF scale.
+        psf_sigma: Sigma (px) of that extra correlation.
     """
 
     name: str
@@ -186,6 +189,9 @@ class BandNoiseModel:
     sky: np.ndarray
     corr_sigma: float
     bad_fraction: float
+    drizzle: tuple[float, float] | None = None
+    extra: np.ndarray | None = None
+    psf_sigma: float = 0.0
 
     @property
     def kappa(self) -> float:
@@ -269,6 +275,21 @@ class SurveyMock:
         return s[self.truth["y"].astype(int), self.truth["x"].astype(int)]
 
 
+def _layout_noise(m: BandNoiseModel, shape: tuple[int, int], rng: np.random.Generator) -> np.ndarray:
+    """Unit-variance noise with drizzle correlation, plus in each region the fraction m.extra of the variance
+    correlated by a Gaussian of m.psf_sigma (onecat.layout)."""
+    from onecat.layout import acf_filter, correlated_field, drizzle_acf
+
+    z = correlated_field(rng, shape, acf_filter(drizzle_acf(*m.drizzle)))
+    if m.extra is None or not np.any(m.extra > 0) or m.psf_sigma <= 0:
+        return z
+    half = int(np.ceil(4 * m.psf_sigma))
+    x = np.arange(-half, half + 1)
+    g = np.exp(-(x[:, None] ** 2 + x[None, :] ** 2) / (2 * m.psf_sigma**2))
+    e = np.where(m.regions >= 0, m.extra[np.clip(m.regions, 0, len(m.extra) - 1)], np.median(m.extra))
+    return (np.sqrt(1 - e) * z + np.sqrt(e) * correlated_field(rng, shape, g)).astype(np.float32)
+
+
 def survey_mock(models: list[BandNoiseModel], kernel: np.ndarray, names: list[str] | None = None, sky: bool = True,
                 seed: int = 1, source_density: float = SOURCE_DENSITY, source_sigma: tuple[float, float] = (0.5, 3.5),
                 source_amp: tuple[float, float] = (0.3, 200.0), bad_depth: tuple[float, float] = (5.0, 100.0),
@@ -315,10 +336,13 @@ def survey_mock(models: list[BandNoiseModel], kernel: np.ndarray, names: list[st
         reg = np.clip(m.regions, 0, len(m.pixel_factors) - 1)
         factor = np.where(inside, m.pixel_factors[reg], np.median(m.pixel_factors))
         sigma = np.where(has, factor / np.sqrt(np.where(has, m.wht, 1.0)), 0.0).astype(np.float32)
-        z = rng.normal(size=shape).astype(np.float32)
-        if m.corr_sigma > 0:
-            z = ndimage.gaussian_filter(z, m.corr_sigma)
-            z /= z.std()
+        if m.drizzle is not None:
+            z = _layout_noise(m, shape, rng)
+        else:
+            z = rng.normal(size=shape).astype(np.float32)
+            if m.corr_sigma > 0:
+                z = ndimage.gaussian_filter(z, m.corr_sigma)
+                z /= z.std()
         img = z * sigma + src
         n_bad = round(m.bad_fraction * has.sum())
         idx = rng.choice(np.flatnonzero(has), size=n_bad, replace=False)

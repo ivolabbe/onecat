@@ -61,8 +61,22 @@ onecat noise-check examples/noise_check/configs/uds_2k_mock10.toml     # ten moc
 ```
 
 `[mock]`: `bands` (mock band names; default the data bands), `seed`, `sky` (the data's sky per region, or zero),
-`source_density`, `real_snr` (noiseless S/N over the bands of a real source, default 2), `target` (false groups of
-the equal-false comparison; default those of `regions_sky` at the first threshold).
+`source_density`, `real_snr` (noiseless S/N over the bands of a source counted as recovered, default 2), `false_snr`
+(a group whose peak has a noiseless S/N below this is false, default 1), `target` (false groups of the equal-false
+comparison; default those of `regions_sky` at the first threshold), `layout`, `learn` (below).
+
+With `layout = "uds_n3.0"` every mock band is built from its exposure layout instead of the data's weight map
+(`onecat.layout`): the band's exposure table (shipped in `src/onecat/data/uds_n3.0/wcs`, 24 bands) gives the
+exposure-time map and the exposure region map of the section; per region a noise factor over 1/sqrt(wht_per_s x
+texp), the extra correlation at the PSF scale on top of the drizzle correlation (square kernel, pixfrac 0.75), and the
+sky. With `learn = true` these are learned on the data bands of the section and written to `<out>/noise`; with
+`learn = false` they come from the field's tables (`data/uds_n3.0/noise`) and no data are read. A band without its
+own values takes those of the data band nearest in wavelength (warning: its depth per second is that band's).
+
+```bash
+onecat noise-check examples/noise_check/configs/uds_2k_layout.toml      # the three data bands
+onecat noise-check examples/noise_check/configs/uds_2k_layout10.toml    # ten bands, each with its own layout
+```
 
 | file | content |
 |---|---|

@@ -30,7 +30,7 @@ onecat = "onecat.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-onecat = ["data/*.json"]
+onecat = ["data/*.json", "data/uds_n3.0/*.md", "data/uds_n3.0/*.hdr", "data/uds_n3.0/wcs/*.csv.gz", "data/uds_n3.0/noise/*.ecsv"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "studies/detection/tests"]

@@ -737,6 +737,11 @@ class MockConfig:
         false_snr: A group whose peak has a noiseless S/N over the bands (SurveyMock.snr_map) below this is false: the
             noise made it.
         target: False groups of the equal-false comparison (default: those of the first model at the first threshold).
+        layout: field of the exposure layouts (onecat.layout.field_dir: "uds_n3.0" or a directory): every mock band
+            is built from its exposure table and per-region noise parameters instead of the data's weight map.
+        learn: with layout: learn the parameters of the data bands on the section (written to <out>/noise);
+            False: the field's own tables (<field>/noise). A band without parameters takes those of the band nearest
+            in wavelength (warning).
     """
 
     bands: list[str] | None = None
@@ -746,6 +751,8 @@ class MockConfig:
     real_snr: float = 2.0
     false_snr: float = 1.0
     target: int | None = None
+    layout: str | None = None
+    learn: bool = True
 
 
 @dataclass
@@ -871,15 +878,14 @@ def truth_table(res: Mapping[str, TruthCheck], thresholds: Sequence[float], n_re
 
 
 def run_mock(cfg: NoiseCheckConfig) -> dict:
-    """The mock check of cfg: learn the noise of every band of the section (noisemock.learn_band_noise), make a
-    survey mock (noisemock.survey_mock) and score every noise model on it (truth_check); writes mock.json and
-    mock.md into cfg.out and returns the content of mock.json."""
+    """The mock check of cfg: the noise of every mock band, learned from the section's weight and region maps
+    (data_models) or from the exposure layouts (layout_models, [mock] layout), a survey mock (noisemock.survey_mock)
+    and every noise model scored on it (truth_check); writes mock.json and mock.md into cfg.out and returns the
+    content of mock.json."""
     from onecat.logs import step
-    from onecat.noisemock import learn_band_noise, survey_mock
+    from onecat.noisemock import survey_mock
     from onecat.section import cut_section
     from onecat.significance import gaussian_kernel
-    from onecat.strategy import code_version
-    from onecat.templates import default_bank
 
     mc = cfg.mock
     out = Path(cfg.out)
@@ -887,10 +893,27 @@ def run_mock(cfg: NoiseCheckConfig) -> dict:
     files = {b: (cfg.sci.format(key=k, band=b), cfg.wht.format(key=k, band=b)) for b, k in cfg.bands.items()}
     region_files = None if cfg.regions is None else \
         {b: Path(cfg.regions.format(key=k, band=b)) for b, k in cfg.bands.items()}
-    with step(log, "section"):
-        data = cut_section(files, cfg.region, cfg.cache, region_files)
     kernel = gaussian_kernel(cfg.detect.kernel_fwhm)
     kernel = kernel / kernel.sum()
+    data = None
+    if mc.layout is None or mc.learn:
+        with step(log, "section"):
+            data = cut_section(files, cfg.region, cfg.cache, region_files)
+    if mc.layout is not None:
+        models = layout_models(cfg, data, kernel, out)
+    else:
+        models = data_models(cfg, data, kernel)
+    with step(log, "survey mock"):
+        mock = survey_mock(models, kernel, names=mc.bands if mc.layout is None else None, sky=mc.sky, seed=mc.seed,
+                           source_density=mc.source_density)
+    return _score_mock(cfg, mock, models, kernel, data, out)
+
+
+def data_models(cfg: NoiseCheckConfig, data: Bands, kernel: np.ndarray) -> list:
+    """The noise model of every data band, learned from its weight and region maps (noisemock.learn_band_noise)."""
+    from onecat.logs import step
+    from onecat.noisemock import learn_band_noise
+
     models = []
     for i, b in enumerate(data.names):
         sci, wht = data.read_band(i)
@@ -903,8 +926,65 @@ def run_mock(cfg: NoiseCheckConfig) -> dict:
         log.info("%s: kappa %.3f (corr_sigma %.3f px), bad pixels %.4f%%, kernel factors %.3f-%.3f, sky rms %.3g",
                  b, mm.kappa, mm.corr_sigma, 100 * mm.bad_fraction, mm.kernel_factors.min(), mm.kernel_factors.max(),
                  float(np.std(mm.sky)))
-    with step(log, "survey mock"):
-        mock = survey_mock(models, kernel, names=mc.bands, sky=mc.sky, seed=mc.seed, source_density=mc.source_density)
+    return models
+
+
+def layout_models(cfg: NoiseCheckConfig, data: Bands | None, kernel: np.ndarray, out: Path) -> list:
+    """The noise model of every mock band from its exposure layout (onecat.layout): the parameters of the data bands
+    learned on the section (mc.learn; written to <out>/noise) or the field's tables; other bands borrow those of the
+    band nearest in wavelength."""
+    from onecat import layout as lo
+    from onecat.logs import step
+
+    mc = cfg.mock
+    names = mc.bands or (list(data.names) if data is not None else list(cfg.bands))
+    swcs = lo.section_wcs(mc.layout, cfg.region)
+    shape = (cfg.region[3], cfg.region[2])
+    fd = lo.field_dir(mc.layout)
+    layouts = {}
+
+    def layout_of(b: str) -> lo.Layout:
+        if b not in layouts:
+            with step(log, f"{b}: exposure layout"):
+                layouts[b] = lo.exposure_layout(next((fd / "wcs").glob(f"{b}_wcs.csv*")), swcs, shape, b)
+        return layouts[b]
+
+    params = {}
+    if mc.learn and data is not None:
+        (out / "noise").mkdir(parents=True, exist_ok=True)
+        for i, b in enumerate(data.names):
+            sci, wht = data.read_band(i)
+            with step(log, f"{b}: learn the noise per exposure region"):
+                params[b] = lo.learn_band_params(sci, wht, layout_of(b), kernel, cfg.detect.kernel_fwhm,
+                                                 min_pixels=cfg.detect.region_min_pixels,
+                                                 source=f"{cfg.name}: section {list(cfg.region)}")
+            params[b].write(out / "noise" / f"{b}_noise.ecsv")
+    else:
+        for f in sorted((fd / "noise").glob("*_noise.ecsv")):
+            p = lo.BandParams.read(f)
+            params[p.band] = p
+    if not params:
+        raise ValueError(f"no noise parameters: learn them from data bands or ship them in {fd / 'noise'}")
+    models = []
+    for b in names:
+        p = params.get(b)
+        if p is None:
+            p = lo.nearest_params(b, params)
+            check(log, False, "%s: no noise parameters; those of %s (nearest in wavelength) with its own layout: its "
+                  "depth per second is %s's", b, p.band, p.band)
+            p = replace(p, band=b, psf_fwhm=lo.psf_fwhm_px(b, lo.pixel_scale(swcs)))
+        models.append(lo.layout_band_model(layout_of(b), p, kernel, cfg.mock.seed))
+    return models
+
+
+def _score_mock(cfg: NoiseCheckConfig, mock, models: list, kernel: np.ndarray, data: Bands | None,
+                out: Path) -> dict:
+    """Score every model of cfg on the mock (truth_check) and write mock.json and mock.md."""
+    from onecat.logs import step
+    from onecat.strategy import code_version
+    from onecat.templates import default_bank
+
+    mc = cfg.mock
     snr0 = mock.snr_map(kernel)
     n_real = int((mock.source_snr(kernel, snr0) >= mc.real_snr).sum())
     bank = default_bank(mock.names)
@@ -920,18 +1000,25 @@ def run_mock(cfg: NoiseCheckConfig) -> dict:
     res = {m: res[m] for m in cfg.models}
     x0, y0, w, h = cfg.region
     learned = {mm.name: {"kappa": round(mm.kappa, 4), "corr_sigma": round(mm.corr_sigma, 4),
+                         "drizzle": mm.drizzle, "psf_sigma": round(mm.psf_sigma, 3),
+                         "extra": None if mm.extra is None else [round(float(v), 4) for v in mm.extra],
                          "bad_fraction": mm.bad_fraction, "kernel_factors": [round(float(v), 4) for v in mm.kernel_factors],
                          "sky": [float(v) for v in mm.sky]} for mm in models}
+    how = "learned on the section" if mc.learn else "from the field tables"
+    source = f"exposure layouts of {mc.layout} (noise per region {how})" if mc.layout else \
+        "the section's weight and region maps"
+    data_names = ", ".join(b.upper() for b in data.names) if data is not None else "none"
     doc = {"name": cfg.name, "code_version": code_version(), "config": str(cfg.source), "region": list(cfg.region),
-           "data_bands": list(data.names), "mock_bands": mock.names, "seed": mc.seed, "sky": mc.sky,
+           "data_bands": [] if data is None else list(data.names), "mock_bands": mock.names,
+           "layout": mc.layout, "learn": mc.learn, "seed": mc.seed, "sky": mc.sky,
            "source_density": mc.source_density, "sources": len(mock.truth["x"]), "real_snr": mc.real_snr,
            "false_snr": mc.false_snr,
            "real_sources": n_real, "zero": mock.zero, "learned": learned,
            "models": {m: r.summary() for m, r in res.items()}}
     (out / "mock.json").write_text(json.dumps(doc, indent=1, default=float))
     (out / "mock.md").write_text(
-        f"# Mock check: {cfg.name}\n\nNoise learned from the section {w} x {h} px at ({x0}, {y0}) "
-        f"({', '.join(b.upper() for b in data.names)}); mock bands {', '.join(b.upper() for b in mock.names)}; "
+        f"# Mock check: {cfg.name}\n\nNoise from {source}; section {w} x {h} px at ({x0}, {y0}); data bands "
+        f"{data_names}; mock bands {', '.join(b.upper() for b in mock.names)}; "
         f"{len(mock.truth['x'])} sources, flat f_nu; sky per exposure region {'as in the data' if mc.sky else 'zero'}; "
         f"seed {mc.seed}. False: groups of G (>= {cfg.min_area} px) whose peak has a noiseless S/N over the bands "
         f"below {mc.false_snr:g}; recovered: sources of noiseless S/N >= {mc.real_snr:g} inside a group; negated G: "

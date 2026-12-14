@@ -190,6 +190,14 @@ t = oc.threshold_for_purity(table, max_false=0.1)
   writes per band the sky-subtracted science, weights or rms at the pixel and the kernel scale, and the region table,
   for other packages. Input: an onecat TOML config or an aperpy config and detection nickname (the bands and native
   images of `onecat aperpy`); region maps from a pattern or built from each mosaic's `<root>_wcs.csv`.
+- **Mock noise from the exposure layout (2026-12-15).** `onecat.layout` builds a mock band without its mosaic: the
+  exposure table (`<root>_wcs.csv`, shipped for UDS n3.0 in `data/uds_n3.0`) gives the exposure-time map and the region
+  map (regionmap, regions keyed by their set of exposures); the noise is drizzle-correlated (square kernel: ACF
+  A(dx) A(dy), A = box_d * box_d * box_1 * box_1, d = pixfrac x input/output scale; pixfrac 0.75 from the mosaics'
+  DRIZPIXF) plus, per region, a fraction of the variance correlated at the PSF width, fitted to the measured kappa
+  (UDS F444W 2k: drizzle kappa 1.59, measured 1.77, extra 4% of the variance); per region a noise factor over
+  1/sqrt(wht_per_s x texp) and a sky (`layout.BandParams`, one ECSV per band). On F444W 2k the redrawn noise has the
+  learned pixel factors to 0.4% and the kernel factors to 1.1% (rms over 8 regions), kappa 1.766 against 1.769.
 - **Scale-free noise, one blank-sky function (2026-12-13, revised the same day).** No absolute scale of the weights
   enters: per band, the matched-filter S/N of its kernel for rms = 1/sqrt(wht) (`noise.matched_snr`, the S/N that
   detection thresholds) gives one band factor from its blank sky; a first G with those factors gives the source mask;

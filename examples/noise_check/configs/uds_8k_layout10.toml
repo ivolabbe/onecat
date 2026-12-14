@@ -1,0 +1,42 @@
+# Mock check (onecat.noisecheck.run_mock) on the exposure layouts of UDS n3.0 (onecat.layout): per band the layout from its
+# exposure table, the noise per region learned on the 8192^2 default UDS section; sources of known position.
+# Run:  onecat noise-check examples/noise_check/configs/uds_8k_layout10.toml [-v]
+# The cache holds the cuts (F250M, F356W, F444W from the local 8k cache, F250M without background subtraction; F277W cut
+# from the local mosaic) and the region maps of the exposure layouts (onecat.layout). The mosaic and region
+# map paths are OzStar's: absent here, so cut_section reads the cache.
+name = "uds_8k_layout10"
+out = "/Users/ivo/data/minerva/kron_injections/detection_strategies/v01/background/v01/mock_check_8192_layout10_v1"
+cache = "/Users/ivo/data/minerva/kron_injections/detection_strategies/v01/background/v01/sections_c14000_8192_layout"
+
+[data]
+sci = "/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/mosaics/uds-grizli-v8.0-minerva-v3.0-40mas-{key}_drc_sci_bkgsub.fits.gz"
+wht = "/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/mosaics/uds-grizli-v8.0-minerva-v3.0-40mas-{key}_drc_wht.fits.gz"
+regions = "/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/regions/{band}_regions.geojson"   # onecat region-map
+region = [9903, 9903, 8192, 8192]     # x0, y0, width, height (mosaic pixels, zero-based)
+
+[data.bands]
+f250m = "f250m-clear"
+f277w = "f277w-clear"
+f356w = "f356w-clear"
+f444w = "f444w-clear"
+
+[check]
+models = ["weight", "aperpy", "aperpy_regions", "regions", "regions_sky"]
+thresholds = [4.0, 5.0]                 # G thresholds of the false-group counts
+min_area = 5                            # px of a group
+mask_sigma = 3.5                        # blank sky: noise.blank_sky upper clip (clips -5, +3.5, grown 3 px)
+min_pixels = 5000                       # blank pixels a region needs to be scored (half B of the checkerboard)
+cell = 64                               # checkerboard cell, px
+tile = 128                              # tile maps of every model, px
+
+[detect]                                # onecat.DetectConfig; the noise is set per model
+kernel_fwhm = 4.0                       # region_min_pixels: the default 40000, as detection
+
+[mock]                                  # onecat.noisecheck.MockConfig
+bands = ["f090w", "f115w", "f150w", "f200w", "f250m", "f277w", "f300m", "f356w", "f410m", "f444w"]   # each from its own exposure table; bands without learned noise borrow the nearest data band's
+seed = 1
+sky = true                              # the data's sky per exposure region
+real_snr = 2.0                          # noiseless S/N over the bands of a source counted as recovered
+false_snr = 1.0                         # a group is false when the noiseless S/N at its peak is below this
+layout = "uds_n3.0"                     # exposure layouts shipped with onecat
+learn = true                            # noise per region learned on the data bands of the section
