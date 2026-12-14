@@ -425,7 +425,9 @@ def pixel_autocorrelation(z: np.ndarray, mask: np.ndarray, r: int = 6, size: int
 
 def correlation_factor(kernel: np.ndarray, rho: np.ndarray) -> float:
     """kappa: the noise of an image filtered with `kernel` over its value for independent pixels, for pixel noise with
-    autocorrelation rho (pixel_autocorrelation). Closed form, no simulated noise:
+    autocorrelation rho (pixel_autocorrelation). The explicit route, for models of the noise only (mock noise, the
+    pixel/kernel split of noise maps): detection measures kappa directly as the width of the matched-filter S/N
+    (matched_snr), which includes every lag, where this sum stops at the lags of rho. Closed form, no simulated noise:
 
         kappa^2 = sum_d A(d) rho(d) / A(0),   A(d) = sum_i K_i K_(i+d)  (the autocorrelation of the kernel)
 
@@ -484,7 +486,12 @@ def footprint_inner(footprint: np.ndarray, edge: int) -> np.ndarray:
 
 def matched_snr(sci: np.ndarray, wht: np.ndarray, kernel: np.ndarray | None = None) -> np.ndarray:
     """S/N of one band for rms = 1 / sqrt(wht): without a kernel sci sqrt(wht); with one the matched filter
-    K * (sci wht) / sqrt(K^2 * wht) (onecat.matched.band_maps: N / sqrt(W)); 0 without data (float32)."""
+    K * (sci wht) / sqrt(K^2 * wht) (onecat.matched.band_maps: N / sqrt(W)); 0 without data (float32).
+
+    For correlated noise its width on blank sky is kappa = sqrt(sum_d A(d) rho(d) / A(0)), A the autocorrelation of
+    the kernel and rho that of the noise (constant wht): the data's autocorrelation weighted by the filter's, at every
+    lag. Detection measures this width directly and never computes rho (docs/method.md, "K, kappa and the pixel
+    correlation C")."""
     cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
     w = np.where(cov, wht, 0.0).astype(np.float32)
     if kernel is None:

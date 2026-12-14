@@ -346,6 +346,7 @@ code{font-size:14px;overflow-wrap:anywhere}
 </div>
 </div>
 <h3>K, κ and the pixel correlation C in detection</h3>
+<p>Notation: K is the detection kernel, an array (a vector in Kᵀ C K); κ is a number. K and K<sub>eff</sub> in the Gaussianization above count templates.</p>
 <div class="two">
 <div>
 <p><b>K</b> is the detection kernel. It is chosen, not measured: a unit-sum 2D Gaussian of FWHM 4&nbsp;px sampled at pixel centers (<code>significance.gaussian_kernel</code>), σ<sub>K</sub> = FWHM / 2.35 = 1.702&nbsp;px, 15 × 15&nbsp;px, peak 0.0549, ‖K‖<sub>2</sub> = 0.166.</p>
@@ -360,7 +361,10 @@ code{font-size:14px;overflow-wrap:anywhere}
 <p class="eq">factor<sub>pixel</sub> = width of sci √w</p>
 <p class="eq">factor<sub>kernel</sub> = width of z(p) = Σ<sub>q</sub> K(q−p) sci(q) w(q) / √(Σ<sub>q</sub> K(q−p)² w(q))</p>
 <p class="eq">κ = factor<sub>kernel</sub> / factor<sub>pixel</sub></p>
-<p>z is the S/N each pixel would have if the pixels were independent with rms 1/√w. Its measured width already contains Kᵀ C K at every lag, so detection never builds C. Detection uses factor<sub>kernel</sub> per overlap region or weight class (rms = factor<sub>kernel</sub> / √w); κ is a diagnostic. A factor measured at the pixel scale misses κ and weights the bands wrongly against each other: (2.10 / 1.77)² = 1.41 for F250M against F444W.</p>
+<p>p is the pixel where z is evaluated; q runs over the pixels within 7&nbsp;px of p, and K(q−p) is the kernel weight at that offset. z is the S/N each pixel would have if the pixels were independent with rms 1/√w. The variance of the filtered noise is the autocorrelation of the data weighted by the autocorrelation A of the filter:</p>
+<p class="eq">Var(K ∗ n) = Σ<sub>d</sub> A(d) Cov(d),&nbsp; A(d) = Σ<sub>i</sub> K<sub>i</sub> K<sub>i+d</sub></p>
+<p class="eq">width(z)² = Σ<sub>d</sub> A(d) ρ(d) / A(0) = κ²</p>
+<p>(relative to 1/√w; constant w for simplicity). So the noise detection uses is the data's autocorrelation weighted by the filter's. Detection never computes the autocorrelation: it filters the data with K and takes the width of z on blank sky, which equals this weighted sum with every lag included, with no ρ cutoff, no FFT over masked pairs and no correction at mask edges. ρ is computed explicitly only where a model of the noise is needed (below); there the sum stops at 6&nbsp;px. Detection uses factor<sub>kernel</sub> per overlap region or weight class (rms = factor<sub>kernel</sub> / √w); κ is a diagnostic. A factor measured at the pixel scale misses κ and weights the bands wrongly against each other: (2.10 / 1.77)² = 1.41 for F250M against F444W.</p>
 <p><b>How C is measured</b> (mock noise and the pixel/kernel split of <code>onecat noise-maps</code> only): <code>noise.pixel_autocorrelation</code> on blank sky (mask m), central 2048²&nbsp;px, z = sci / rms with its mean subtracted, by FFT over pairs of blank pixels, normalized to ρ(0) = 1 for lags |d| ≤ 6&nbsp;px; then κ from the formula above (<code>noise.correlation_factor</code>). This route misses correlation beyond 6&nbsp;px; the direct width ratio does not.</p>
 <p class="eq">ρ(d) = Σ<sub>i</sub> z<sub>i</sub> z<sub>i+d</sub> / Σ<sub>i</sub> m<sub>i</sub> m<sub>i+d</sub></p>
 </div>

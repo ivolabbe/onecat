@@ -47,6 +47,9 @@ sources below the clip widen it by 1.6–3.2%. `noise="weight"` takes 1/√w as 
 
 ### K, kappa and the pixel correlation C
 
+Notation: K is the detection kernel, an array (a vector in Kᵀ C K); κ is a number; K_eff, in the maximum over
+templates, counts templates.
+
 K is the detection kernel. It is chosen, not measured: a unit-sum 2D Gaussian of FWHM 4 px sampled at pixel centers
 (`significance.gaussian_kernel`):
 
@@ -74,9 +77,20 @@ and the band's own clip, grown 3 px):
     width         = median − 15.87th percentile
     κ             = factor_kernel / factor_pixel
 
-The width is the lower-half σ, so faint sources and sky offsets do not enter. z is the S/N each pixel would have if the
-pixels were independent with rms 1/√w; its measured width already contains Kᵀ C K at every lag, so detection never
-builds C. Detection uses factor_kernel per region or class (rms = factor_kernel / √w); κ is a diagnostic. A factor
+p is the pixel where z is evaluated; q runs over the pixels within 7 px of p, and K(q−p) is the kernel weight at that
+offset. The width is the lower-half σ, so faint sources and sky offsets do not enter. z is the S/N each pixel would
+have if the pixels were independent with rms 1/√w.
+
+The variance of the filtered noise is the autocorrelation of the data weighted by the autocorrelation A of the filter:
+
+    Var(K ∗ n) = Σ_d A(d) Cov(d),         A(d) = Σ_i K_i K_(i+d)
+    width(z)²  = Σ_d A(d) ρ(d) / A(0) = κ²     (relative to 1/√w; constant w for simplicity)
+
+So the noise detection uses is the data's autocorrelation weighted by the filter's. Detection never computes the
+autocorrelation: it filters the data with K and takes the width of z on blank sky, which equals this weighted sum with
+every lag included, with no ρ cutoff, no FFT over masked pairs and no correction at mask edges. ρ is computed
+explicitly only where a model of the noise is needed: to color mock noise and to split `onecat noise-maps` into pixel
+and kernel products; there the sum stops at 6 px. Detection uses factor_kernel per region or class (rms = factor_kernel / √w); κ is a diagnostic. A factor
 measured at the pixel scale (`noise_scale="pixel"`, and aperpy) misses κ, and weights the bands wrongly against each
 other: (2.10 / 1.77)² = 1.41 for F250M against F444W.
 

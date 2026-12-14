@@ -17,7 +17,9 @@ Classes track depth: every pixel of a class shares one factor wherever it lies. 
 exposures: two areas of the same depth from different visits get their own factors.
 
 The classes and overlap regions measure their factors at the scale of the detection kernel by default: the S/N after
-the 4 px Gaussian, which includes the pixel correlations (kappa). At the pixel scale (`@pixel`, and `aperpy`) the noise
+the 4 px Gaussian, which includes the pixel correlations (kappa). Its width on blank sky is the data's autocorrelation
+weighted by the kernel's, at every lag, measured without computing the autocorrelation (docs/method.md, "K, kappa and
+the pixel correlation C"). At the pixel scale (`@pixel`, and `aperpy`) the noise
 of UDS LW at the kernel is 1.8 times and of F250M 2.1 times what the factors give.
 
 A calibrated model gives width 1 and offset 0 in every region.
