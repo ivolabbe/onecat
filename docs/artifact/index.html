@@ -529,6 +529,58 @@ code{font-size:14px;overflow-wrap:anywhere}
 </div>
 </div></section>
 
+<section class="band alt" id="statistics"><div class="wrap">
+<h2>Statistics in onecat</h2>
+<p>Every statistic below is built from z, each band's matched-filter S/N for rms = 1/√w (K the 4 px Gaussian detection kernel, w = wht, p the pixel, q the pixels within 7 px of p). The noise model makes z<sub>b</sub> / f<sub>b</sub> unit normal on blank sky in every overlap region or class.</p>
+<p class="eq">z(p) = Σ<sub>q</sub> K(q−p) sci(q) w(q) / √(Σ<sub>q</sub> K(q−p)² w(q))</p>
+<h3>Per band: noise and its calibration</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>statistic</th><th>definition</th><th>code</th></tr></thead><tbody>
+<tr><td>z, the band S/N at the kernel</td><td>z(p) = Σ<sub>q</sub> K(q−p) sci(q) w(q) / √(Σ<sub>q</sub> K(q−p)² w(q))</td><td><code>noise.matched_snr</code>, <code>matched.band_maps</code></td></tr>
+<tr><td>pixel S/N</td><td>sci √w</td><td><code>noise.matched_snr(kernel=None)</code></td></tr>
+<tr><td>sky level at the kernel</td><td>K ∗ (sci w) / (K ∗ w)</td><td><code>noise.matched_flux</code></td></tr>
+<tr><td>width and median on blank sky</td><td>width = median − 15.87th percentile; blank sky by iterated clips at −5 and +3.5 widths, grown 3 px</td><td><code>noise.lower_half_sigma</code>, <code>noise.blank_sky</code></td></tr>
+<tr><td>noise factor f and sky per region or class</td><td>width and median of z per overlap region or weight class; small regions take those of their nearest measured one</td><td><code>noise.region_noise_factors</code>, <code>noise.weight_classes</code></td></tr>
+<tr><td>aperpy's factors</td><td>Gaussian fit to the negative half of the pixel histogram per weight class, pixel scale</td><td><code>noise.aperpy_factors</code></td></tr>
+<tr><td>bad native pixels</td><td>pixel S/N below median − 5 widths</td><td><code>noise.bad_pixel_cut</code></td></tr>
+<tr><td>κ</td><td>factor_kernel / factor_pixel; or √(Σ<sub>d</sub> A(d) ρ(d) / A(0)), the data's autocorrelation weighted by the kernel's</td><td><code>width ratio</code>, <code>noise.correlation_factor</code></td></tr>
+<tr><td>ρ, pixel autocorrelation</td><td>Σ z<sub>i</sub> z<sub>i+d</sub> / Σ m<sub>i</sub> m<sub>i+d</sub> on blank sky, lags ≤ 6 px (mock noise and noise maps only)</td><td><code>noise.pixel_autocorrelation</code></td></tr>
+<tr><td>R, band correlation</td><td>correlation matrix of the unit-variance band maps N<sub>b</sub> / √W<sub>b</sub> on blank sky</td><td><code>matched.band_correlation</code></td></tr>
+</tbody></table></div>
+<h3>Detection: combining the bands (exact filter, the default)</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>statistic</th><th>definition</th><th>code</th></tr></thead><tbody>
+<tr><td>template S/N S<sub>k</sub> and flux F<sub>k</sub></td><td>S<sub>k</sub> = Σ<sub>b</sub> t<sub>b</sub> N<sub>b</sub> / √(Σ<sub>b</sub> t<sub>b</sub>² W<sub>b</sub>) (with R if given); F<sub>k</sub> its maximum-likelihood flux, σ<sub>F</sub> its error</td><td><code>matched.template_snr</code></td></tr>
+<tr><td>union (default)</td><td>max<sub>k</sub> S<sub>k</sub></td><td><code>matched.statistic(combine="union")</code></td></tr>
+<tr><td>weighted union</td><td>max<sub>k</sub> [ln w<sub>k</sub> + S<sub>k</sub> |S<sub>k</sub>| / 2]</td><td><code>combine="weighted"</code>, <code>matched.template_term</code></td></tr>
+<tr><td>SED Bayes</td><td>ln Σ<sub>k</sub> exp(ln w<sub>k</sub> + ln BF<sub>k</sub>), ln BF<sub>k</sub> = ln β<sub>k</sub> + ln Φ(S<sub>k</sub> − β<sub>k</sub>) − ln φ(S<sub>k</sub> − β<sub>k</sub>), exponential flux prior</td><td><code>combine="bayes"</code>, <code>matched.log_bayes_factor</code>, <code>matched.flux_scales</code></td></tr>
+<tr><td>G, the significance</td><td>Φ⁻¹ of the statistic's distribution on Gaussian noise (Monte Carlo body, union-bound tail), or G = Φ⁻¹(Φ(S<sub>max</sub>)^K<sub>eff</sub>)</td><td><code>matched.null_table</code>, <code>significance.gaussianize</code></td></tr>
+<tr><td>K<sub>eff</sub></td><td>the number of independent unit normals with the same median maximum</td><td><code>matched.effective_templates_vectors</code>, <code>significance.effective_templates</code></td></tr>
+<tr><td>stack filter (earlier default)</td><td>D<sub>k</sub> = Σ<sub>b</sub> t<sub>b</sub> sci<sub>b</sub> / rms<sub>b</sub>² / √(Σ<sub>b</sub> t<sub>b</sub>² / rms<sub>b</sub>²) on PSF-matched bands, smoothed, max over k, Gaussianized; F the flux stack</td><td><code>stack.matched_stack</code>, <code>stack.flux_stack</code>, <code>detimage.smoothed_max</code></td></tr>
+<tr><td>chi-mean (benchmark)</td><td>C = (√Σ<sub>b</sub> z<sub>b</sub>² − μ_n) / σ<sub>n</sub>, positive (max(z<sub>b</sub>, 0)) or sign-blind, smoothed first; or Φ⁻¹ of its exact null</td><td><code>chimean.chi_mean</code>, <code>chimean.chi2_significance</code></td></tr>
+<tr><td>aperpy's chi-mean</td><td>the same on unsmoothed band S/N with aperpy's factors</td><td><code>aperpy_sync.chi_mean_image</code></td></tr>
+</tbody></table></div>
+<h3>Catalog and threshold</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>statistic</th><th>definition</th><th>code</th></tr></thead><tbody>
+<tr><td>det_peak, det_snr, det_template</td><td>peak of G in the segment (σ); matched-filter S/N and index of the best template there</td><td><code>catalog.detection_columns</code></td></tr>
+<tr><td>det_flag</td><td>bit k if at least minarea pixels of the segment have S<sub>k</sub> at or above the union's threshold</td><td><code>catalog.template_flags</code>, <code>significance.flag_threshold</code></td></tr>
+<tr><td>det_contrast</td><td>peak of G minus the 16th percentile of G in a 10–20 px annulus</td><td><code>catalog.annulus_contrast</code></td></tr>
+<tr><td>p_astro</td><td>1 − N<sub>neg</sub> / N<sub>data</sub> per det_snr, from the negated data (isotonic fit); the catalog threshold at p_astro 0.8</td><td><code>purity.pastro</code>, <code>purity.threshold_for_pastro</code></td></tr>
+<tr><td>faint false fraction</td><td>N<sub>neg</sub> / N<sub>data</sub> with t ≤ det_snr &lt; 2t</td><td><code>purity.faint_false_fraction</code>, <code>purity.threshold_for_purity</code></td></tr>
+<tr><td>equal false count</td><td>the lowest threshold with at most n negated detections</td><td><code>purity.threshold_for_count</code>, <code>noisecheck.threshold_for_false</code></td></tr>
+</tbody></table></div>
+<h3>Validation (onecat noise-check, onecat.noiseqa)</h3>
+<div class="scroll"><table class="stack">
+<thead><tr><th>statistic</th><th>definition</th><th>code</th></tr></thead><tbody>
+<tr><td>noise statistics of z, the stack and G</td><td>widths p16, MAD, clipped std, upper half; offsets median, clipped mean, mode; negative tails below −3, −4, −5 widths against a Gaussian</td><td><code>noisecheck.noise_stats</code></td></tr>
+<tr><td>width and offset per region and per tile</td><td>per overlap region, weight class, joint region or 128 px tile, before and after the model; against the weight</td><td><code>noisecheck.region_stats</code>, <code>noiseqa.noise_qa</code></td></tr>
+<tr><td>statistical error of a region or tile</td><td>from the two halves of a checkerboard</td><td><code>noisecheck.half_errors</code></td></tr>
+<tr><td>false and detected groups</td><td>connected groups of at least 5 px above a threshold in the negated G and in G</td><td><code>noisecheck.detection_noise</code></td></tr>
+<tr><td>mock truth</td><td>false: groups whose peak has a noiseless S/N below 1; recovered: sources of noiseless S/N ≥ 2 inside a group; compared at equal true false count</td><td><code>noisecheck.truth_check</code>, <code>noisecheck.threshold_for_truth</code></td></tr>
+</tbody></table></div>
+</div></section>
+
 <section class="band"><div class="wrap">
 <h2>Detection options in onecat</h2>
 <p><b>Names.</b> Method names follow Lang &amp; Hogg (2026): the SED union is the logical OR of the SED-matched maps, the pixel maximum over the bank (called max-matched before 2026-12-13; run keys <code>max_matched</code>, <code>lang_union</code>); SED Bayes is the Bayesian mixture; chi-squared is the chi-mean smoothed first and chi-positive its positive-only version; the single-band union has one template per band. Code and run records keep their keys.</p>

@@ -2,32 +2,34 @@
 
 ## Statistics in onecat
 
-Every statistic below is built from z, each band's matched-filter S/N (Noise). Code names in parentheses.
+Every statistic below is built from z, each band's matched-filter S/N for rms = 1/√w (K the 4 px Gaussian detection kernel, w = wht, p the pixel, q the pixels within 7 px of p). The noise model makes z_b / f_b unit normal on blank sky in every overlap region or class. Code names in the last column.
+
+    z(p) = Σ_q K(q−p) sci(q) w(q) / √(Σ_q K(q−p)² w(q))
 
 **Per band: noise and its calibration**
 
 | statistic | definition | code |
 |---|---|---|
-| z, the band S/N at the kernel | z(p) = Σ_q K(q−p) sci(q) w(q) / √(Σ_q K(q−p)² w(q)) | `noise.matched_snr`, `matched.band_maps` (N_b, W_b) |
+| z, the band S/N at the kernel | z(p) = Σ_q K(q−p) sci(q) w(q) / √(Σ_q K(q−p)² w(q)) | `noise.matched_snr`, `matched.band_maps` |
 | pixel S/N | sci √w | `noise.matched_snr(kernel=None)` |
 | sky level at the kernel | K ∗ (sci w) / (K ∗ w) | `noise.matched_flux` |
 | width and median on blank sky | width = median − 15.87th percentile; blank sky by iterated clips at −5 and +3.5 widths, grown 3 px | `noise.lower_half_sigma`, `noise.blank_sky` |
-| noise factor f and sky per region or class | width and median of z per overlap region or weight class; small regions from their nearest measured one | `noise.region_noise_factors`, `noise.weight_classes` |
+| noise factor f and sky per region or class | width and median of z per overlap region or weight class; small regions take those of their nearest measured one | `noise.region_noise_factors`, `noise.weight_classes` |
 | aperpy's factors | Gaussian fit to the negative half of the pixel histogram per weight class, pixel scale | `noise.aperpy_factors` |
 | bad native pixels | pixel S/N below median − 5 widths | `noise.bad_pixel_cut` |
-| κ | factor_kernel / factor_pixel; or √(Σ_d A(d) ρ(d) / A(0)) from ρ | width ratio; `noise.correlation_factor` |
-| ρ, pixel autocorrelation | Σ z_i z_(i+d) / Σ m_i m_(i+d) on blank sky, lags ≤ 6 px | `noise.pixel_autocorrelation` |
+| κ | factor_kernel / factor_pixel; or √(Σ_d A(d) ρ(d) / A(0)), the data's autocorrelation weighted by the kernel's | `width ratio`, `noise.correlation_factor` |
+| ρ, pixel autocorrelation | Σ z_i z_(i+d) / Σ m_i m_(i+d) on blank sky, lags ≤ 6 px (mock noise and noise maps only) | `noise.pixel_autocorrelation` |
 | R, band correlation | correlation matrix of the unit-variance band maps N_b / √W_b on blank sky | `matched.band_correlation` |
 
-**Detection: combining the bands** (exact filter, the default)
+**Detection: combining the bands (exact filter, the default)**
 
 | statistic | definition | code |
 |---|---|---|
 | template S/N S_k and flux F_k | S_k = Σ_b t_b N_b / √(Σ_b t_b² W_b) (with R if given); F_k its maximum-likelihood flux, σ_F its error | `matched.template_snr` |
-| union | max_k S_k | `matched.statistic(combine="union")` |
+| union (default) | max_k S_k | `matched.statistic(combine="union")` |
 | weighted union | max_k [ln w_k + S_k \|S_k\| / 2] | `combine="weighted"`, `matched.template_term` |
 | SED Bayes | ln Σ_k exp(ln w_k + ln BF_k), ln BF_k = ln β_k + ln Φ(S_k − β_k) − ln φ(S_k − β_k), exponential flux prior | `combine="bayes"`, `matched.log_bayes_factor`, `matched.flux_scales` |
-| G, the significance | Φ⁻¹ of the statistic's distribution on Gaussian noise (Monte Carlo body, union-bound tail), or G = Φ⁻¹(Φ(S_max)^K_eff) | `matched.null_table` (null "mc"), `significance.gaussianize` (null "keff") |
+| G, the significance | Φ⁻¹ of the statistic's distribution on Gaussian noise (Monte Carlo body, union-bound tail), or G = Φ⁻¹(Φ(S_max)^K_eff) | `matched.null_table`, `significance.gaussianize` |
 | K_eff | the number of independent unit normals with the same median maximum | `matched.effective_templates_vectors`, `significance.effective_templates` |
 | stack filter (earlier default) | D_k = Σ_b t_b sci_b / rms_b² / √(Σ_b t_b² / rms_b²) on PSF-matched bands, smoothed, max over k, Gaussianized; F the flux stack | `stack.matched_stack`, `stack.flux_stack`, `detimage.smoothed_max` |
 | chi-mean (benchmark) | C = (√Σ_b z_b² − μ_n) / σ_n, positive (max(z_b, 0)) or sign-blind, smoothed first; or Φ⁻¹ of its exact null | `chimean.chi_mean`, `chimean.chi2_significance` |
@@ -37,14 +39,14 @@ Every statistic below is built from z, each band's matched-filter S/N (Noise). C
 
 | statistic | definition | code |
 |---|---|---|
-| det_snr, det_template, det_peak | S/N and template of the winning term at the segment's peak in G | `catalog.detection_columns` |
-| det_flag | bit k if at least minarea pixels have S_k at or above the union's threshold | `catalog.template_flags`, `significance.flag_threshold` |
-| det_contrast | G at the peak minus the 16th percentile of an annulus | `catalog.annulus_contrast` |
+| det_peak, det_snr, det_template | peak of G in the segment (σ); matched-filter S/N and index of the best template there | `catalog.detection_columns` |
+| det_flag | bit k if at least minarea pixels of the segment have S_k at or above the union's threshold | `catalog.template_flags`, `significance.flag_threshold` |
+| det_contrast | peak of G minus the 16th percentile of G in a 10–20 px annulus | `catalog.annulus_contrast` |
 | p_astro | 1 − N_neg / N_data per det_snr, from the negated data (isotonic fit); the catalog threshold at p_astro 0.8 | `purity.pastro`, `purity.threshold_for_pastro` |
 | faint false fraction | N_neg / N_data with t ≤ det_snr < 2t | `purity.faint_false_fraction`, `purity.threshold_for_purity` |
 | equal false count | the lowest threshold with at most n negated detections | `purity.threshold_for_count`, `noisecheck.threshold_for_false` |
 
-**Validation** (`onecat noise-check`, `onecat.noiseqa`)
+**Validation (onecat noise-check, onecat.noiseqa)**
 
 | statistic | definition | code |
 |---|---|---|

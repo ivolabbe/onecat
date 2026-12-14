@@ -12,6 +12,8 @@ Status: draft 1 (2026-12-10). Implements `REQUIREMENTS.md` (references F*, P*, D
   maximum over k, `G` the unit-normal significance of `S_max`. Thresholds on `G` are in σ; single-template thresholds
   are on `S_k`.
 - Not a copy of aperpy (N1a): algorithms are reimplemented and checked against aperpy's numbers in tests.
+- Every statistic is built from z, each band's matched-filter S/N; the statistics onecat implements, with their
+  definitions and code, are listed in `method.md`, "Statistics in onecat" (and in the README and the manual).
 
 ## Package layout
 
