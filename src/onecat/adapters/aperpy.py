@@ -112,7 +112,8 @@ def band_kernels(acfg: ModuleType, bands: list[str], re_arcsec: float) -> list:
 
 def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg: DetectConfig = DetectConfig(),
           cat_cfg: CatalogConfig | None = CatalogConfig(), seg_cfg: SegmentConfig = SegmentConfig(),
-          kernels: str = "gauss", re_arcsec: float = 0.07, kernel_fwhm: float | None = None) -> Path:
+          kernels: str = "gauss", re_arcsec: float = 0.07, kernel_fwhm: float | None = None,
+          regions: str | None = "auto") -> Path:
     """Build and write the detection products of an aperpy detection group; returns the path of G.
 
     Args:
@@ -124,6 +125,9 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
         re_arcsec: half-light radius of the exponential source of the "psf" kernels.
         kernel_fwhm: FWHM (px) of the Gaussian kernel, in place of the config's DETECTION_PARAMS kernelfwhm (the
             command line's --kernel-fwhm). None: the config's value, or cfg.kernel_fwhm if the config has none.
+        regions: exact filter, noise overlap_regions: the overlap region map of every band. "auto" (default): built
+            once from each mosaic's exposure table (<root>_wcs.csv next to the mosaic; needs regionmap) into
+            <catalog dir>/regions/; a GeoJSON pattern with {band}; None: every band one region.
     """
     acfg = load_config(config_dir)
     cfg, seg_cfg = detection_params(acfg, cfg, seg_cfg)
@@ -145,7 +149,12 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
     if missing:
         raise FileNotFoundError(f"{what} not found: {missing}")
     kern = band_kernels(acfg, bands, re_arcsec) if exact and kernels == "psf" else None
-    b = Bands.from_fits(files).remove_bad_pixels()                  # every build leaves out the same pixels
+    if exact:                                                       # with region maps; bad native pixels removed
+        from onecat.noisemaps import load_bands
+
+        b, _ = load_bands(files, {k: k for k in files}, regions, out.parent)
+    else:
+        b = Bands.from_fits(files).remove_bad_pixels()              # every build leaves out the same pixels
     bank = covered_bank(default_bank(bands), b.coverage(), cfg.min_coverage)
     header = WCS(fits.getheader(files[bands[0]][0])).to_header()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -161,3 +170,4 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
         det = make_catalog(b, bank, cfg, seg_cfg, cat_cfg, path=out, header=header, kernels=kern).det
     log.info("wrote %s (%s filter, threshold %.3f sigma)", out, det.filter, det.thresh_sigma)
     return out
+

@@ -1,15 +1,13 @@
-# aperpy config for MINERVA-UDS n3.0 with onecat detection (onecat examples/uds; aperpy branch feat/onecat-detection).
-# Derived from aperpy's config/config_example.py (the MINERVA-UDS config); lines changed for onecat are marked "# onecat:".
-# Inputs (OzStar): the n3.0 v1.2 mosaics and PSFs under UDS_ROOT, linked into WORKING_DIR by prep_uds.sh.
-# Detection: method 'onecat' on the 24 native ACS + NIRCam bands (exact filter); kernel FWHM and SEP settings from
-# DETECTION_PARAMS, threshold from the negated data (p_astro = 0.8). Totals: ABC-Kron.
+# MINERVA-UDS n3.0 with onecat detection, aperpy photometry (catalog 1: aperpy's Kron rule).
+# aperpy's config/config_example.py at ff13c26 (the MINERVA-UDS config of the v1.3 successor) with the lines changed for
+# onecat marked "# onecat:". config_abckron.py imports this and changes the Kron image and the totals.
 import os, glob
 from typing import OrderedDict
 import astropy.units as u
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 import numpy as np
-APERPY = os.environ.get('APERPY', os.path.expanduser('~/code/aperpy/'))   # onecat: clone of aperpy branch feat/onecat-detection
+APERPY = os.environ.get('APERPY', os.path.expanduser('~/code/aperpy-connector/'))   # onecat: branch feat/onecat-connector
 OVERWRITE = False
 
 ### GENERAL
@@ -19,7 +17,7 @@ KERNELS['f444w'] = 'regularization'
 DETECTION_PARAMS = dict(
     thresh =  1.2,
     minarea = 3,
-    kernelfwhm = 4.0,   # onecat: FWHM (px) of onecat's Gaussian kernel (MINERVA release filter: 3.5)
+    kernelfwhm = 4.0,   # onecat: FWHM (px) of onecat's Gaussian kernel (aperpy's SEP filter: 3.5)
     deblend_nthresh = 64,
     deblend_cont = 0.00001,
     clean_param = 1.0,
@@ -54,9 +52,9 @@ PROJECT = 'MINERVA-UDS'
 SURVEY = PROJECT.split('-')[0]
 FIELD = PROJECT.split('-')[1]
 REDUCTION = 'grizli'
-VERSION = 'onecat-v01'   # onecat
-XCAT_VERSION = 'n3.0_v1.2'   # onecat: the released catalog
-UDS_ROOT = os.environ.get('UDS_ROOT', '/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0')   # onecat: mosaics/, psfs/, release/
+VERSION = os.environ.get('UDS_VERSION', 'onecat-v01')   # onecat
+XCAT_VERSION = 'n3.0_v1.3'
+UDS_ROOT = os.environ.get('UDS_ROOT', '/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0')   # onecat: inputs
 DRIVE = os.environ.get('UDS_RUNS', '/fred/oz030/ilabbe/minerva/')   # onecat: run directories
 WORKING_DIR = f'{DRIVE}{FIELD}/{VERSION}'
 DIR_IMAGES = os.path.join(WORKING_DIR, 'external/')
@@ -69,7 +67,7 @@ IS_COMPRESSED = True # outputs files as .gz
 
 USE_EXPTIME = True # use exposure time maps to get median exposure time for each source
 
-BORROW_HEADER_FILE = glob.glob(DIR_IMAGES+'uds_f444w_sci_bkgsub.fits*')[0]   # onecat
+BORROW_HEADER_FILE = glob.glob(DIR_IMAGES+'*f444w*sci.fits*')[0]
 
 PATH_SW_ENERGY = os.path.join(APERPY, 'config/Encircled_Energy_SW_ETCv2.txt')
 PATH_LW_ENERGY = os.path.join(APERPY, 'config/Encircled_Energy_LW_ETCv2.txt')
@@ -80,11 +78,11 @@ PATH_UVIS_ENERGY = os.path.join(APERPY, 'config/Encircled_Energy_UVIS_ETCv2.txt'
 # NIRISS can now be run alongside NIRCam; NIRISS filters have suffix N, e.g. F158MN
 PATH_NIRISS_ENERGY = os.path.join(APERPY, 'config/Encircled_Energy_NIRISS_ETCv2.txt')
 
-SKYEXT = '_bkgsub'   # onecat: ..._drc_sci_bkgsub.fits.gz
+SKYEXT = ''
 BLOCK_WHT_REPLACE = ('sci', 'wht')
-WHT_REPLACE = ('sci_bkgsub', 'wht')   # onecat: uds_<band>_sci_bkgsub -> uds_<band>_wht (prep_uds.sh)
+WHT_REPLACE = ('sci', 'wht')
 DIRWHT_REPLACE = (DIR_OUTPUT, DIR_IMAGES)
-DIR_SFD = '~/sfddata-master'
+DIR_SFD = os.environ.get('UDS_SFD', f'{UDS_ROOT}/sfddata-master')   # onecat
 ZSPEC = os.environ.get('UDS_ZSPEC', f'{UDS_ROOT}/release/uds_zspec.fits')   # onecat: photo-z comparison only
 ZCOL= 'z'
 ZRA = 'ra'
@@ -130,6 +128,7 @@ DETECTION_GROUPS['ACS+WEBB']['method'] = 'onecat'   # onecat
 # or 'onecat' (pip install onecat): SED-matched detection over a template bank, threshold from the negated data;
 # onecat runs SEP with DETECTION_PARAMS (its threshold replaces thresh) and source_extract.py reads its segmentation
 DETECTION_GROUPS['ACS+WEBB']['n_regions'] = 3
+DETECTION_GROUPS['ACS+WEBB']['positive_only'] = True
 
 
 USE_COMBINED_KRON_IMAGE = True   # uses a REF_BAND PSF-matched NE image for kron radius/flux + flux radius
@@ -147,9 +146,10 @@ KRON_BADKRON_RULE = 'subaper'
 KRON_OVERLAP_FRAC = None
 
 ### ABC-KRON TOTAL-FLUX CORRECTION (optional; src/abckron_totcor.py, https://github.com/ivolabbe/abckron)
-USE_ABCKRON = True   # onecat      # after make_supercatalog.py, write <SUPER catalog>_ABCKRON.fits with tot_cor_abc
-ABCKRON_APPLY = 'rescale'   # 'none': only add tot_cor_abc; 'rescale': f_X, e_X <- f_X, e_X / tot_cor * tot_cor_abc
+USE_ABCKRON = False      # after make_supercatalog.py, write <SUPER catalog>_ABCKRON.fits with tot_cor_abc
+ABCKRON_APPLY = 'none'   # 'none': only add tot_cor_abc; 'rescale': f_X, e_X <- f_X, e_X / tot_cor * tot_cor_abc
 ABCKRON_MODEL = None     # calibrated ABC-Kron model (JSON); None: calibrate the field first (cached)
+ABCKRON_OVERRIDES = {}   # ABC-Kron config keys to change, by section, e.g. {'pipeline': {'n_inject_R': 24000}}
 
 DETECTION_NICKNAMES = []
 for nickname in DETECTION_GROUPS:
@@ -162,13 +162,13 @@ for nickname in DETECTION_GROUPS:
 DETECTION_IMAGES = OrderedDict()
 for group in DETECTION_GROUPS:
     for filt in DETECTION_GROUPS[group]['filters']:
-        path = glob.glob(f'{DIR_IMAGES}uds_{filt}_sci{SKYEXT}.fits*')[0]   # onecat: names from prep_uds.sh
+        path = glob.glob(f'{DIR_IMAGES}*{filt}*sci.fits*')[0]
         DETECTION_IMAGES[filt] = path
 
 ID_FLOOR = 1000000 # value to add to all IDs
 # zero if you want to leave them untouched, will not work with XCAT below
 ### CROSSMATCH to old ID versions
-XCAT_FILENAMES_MAIN = None   # onecat: no ID matching to an earlier catalog (set a dict to match v1.2 IDs)
+XCAT_FILENAMES_MAIN = None   # onecat: keep onecat's IDs and order (id_v1p3 is added by XCAT_FILENAME below)
 XCAT_NAME_MAIN = 'id' # column to include, name to use
 XCAT_RAD_MAIN = 0.08
 
@@ -243,7 +243,7 @@ for filt in FILTERS:
     PSF_DICT['beta'][filt] = 0.59
 
 ### PHOTOZ
-TRANSLATE_FNAME = f'/Users/secutler/Documents/{SURVEY}/{FIELD.lower()}/{VERSION}/{SURVEY.lower()}_{FIELD.lower()}_{VERSION[:4]}.translate'
+TRANSLATE_FNAME = os.environ.get('UDS_TRANSLATE', '')   # onecat: EAzY only (not run)
 ITERATE_ZP = True
 # bright-source bspline residual iteration in eazy_photoz.py (reference filter is MATCH_BAND)
 # EXPERTS ONLY
@@ -312,7 +312,7 @@ GAIA_XMATCH_RADIUS = 0.6*u.arcsec
 
 # EXTERNAL STARS (useful for high proper motion stars)
 EXTERNALSTARS_USE = False
-FN_EXTERNALSTARS = f'/Users/secutler/Documents/{SURVEY}/{FIELD.lower()}/{FIELD.lower()}_3dhst_stars.fits'
+FN_EXTERNALSTARS = ''   # onecat: EXTERNALSTARS_USE is False
 EXTERNALSTARS_XMATCH_RADIUS = 1*u.arcsec
 
 
@@ -400,9 +400,9 @@ BADOBJECT_USE = False
 PATH_BADOBJECT = None
 
 ### CROSSMATCH (otherwise set to None)
-XCAT_FILENAME = None
-XCAT_NAME = 'id', 'DR1' # column to include, name to use
-XCAT_RAD = 0.08
+XCAT_FILENAME = f'{UDS_ROOT}/release_v1.3/{PROJECT}_{XCAT_VERSION}_ACS+WEBB_Kf444w_SUPER_CATALOG.fits'   # onecat
+XCAT_NAME = 'id', 'v1p3' # column to include, name to use   # onecat: id_v1p3, match_radius_v1p3
+XCAT_RAD = 0.1   # onecat
 
 ### CROSSMATCH (otherwise set to None)
 XCAT2_FILENAME = None

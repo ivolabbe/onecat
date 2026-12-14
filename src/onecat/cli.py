@@ -45,6 +45,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="use the older rule instead: largest negated/data fraction in the faintest x2 of det_snr")
     a.add_argument("--aper-diam", type=float, default=CatalogConfig.aper_diam_pix, help="aperture diameter (px)")
     a.add_argument("--image-only", action="store_true", help="write G only, at --thresh (no purity threshold, no catalog)")
+    a.add_argument("--regions", help="overlap region maps (exact filter): auto (from each mosaic's <root>_wcs.csv, needs "
+                                     "regionmap; default), a GeoJSON pattern with {band}, or none (one region per band)")
     st = sub.add_parser("strategy", parents=[common],
                         help="detection-strategy test of a section, from a TOML file (onecat.strategy)")
     st.add_argument("config", help="TOML file (examples/detection_strategies/configs)")
@@ -96,7 +98,8 @@ def main(argv: list[str] | None = None) -> int:
               None if args.image_only else (
                   CatalogConfig(p_astro=args.p_astro, aper_diam_pix=args.aper_diam) if args.max_false is None
                   else CatalogConfig(rule="faint_fraction", max_false=args.max_false, aper_diam_pix=args.aper_diam)),
-              kernels=args.kernels, re_arcsec=args.re_arcsec, kernel_fwhm=args.kernel_fwhm)
+              kernels=args.kernels, re_arcsec=args.re_arcsec, kernel_fwhm=args.kernel_fwhm,
+              regions={"none": None, None: "auto"}.get(args.regions, args.regions))
     if args.cmd == "strategy":
         from onecat.strategy import StrategyConfig, run
 

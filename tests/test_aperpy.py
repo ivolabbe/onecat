@@ -109,3 +109,4 @@ def test_cli(tmp_path):
                          text=True)
     assert run.returncode == 0, run.stderr
     assert (tmp_path / "catalogs" / "ALL_onecat" / "ALL_onecat_meta.json").exists()
+

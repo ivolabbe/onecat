@@ -234,9 +234,10 @@ class NoiseMapsConfig:
 
 def wcs_table(sci: str | Path) -> Path:
     """The grizli exposure table of a science mosaic: <root>_wcs.csv for <root>_drc_sci[...].fits[.gz]."""
-    name = Path(sci).name
+    path = Path(sci).resolve()                       # a run directory links the mosaics under other names
+    name = path.name
     root = name.split("_drc_sci")[0] if "_drc_sci" in name else name.split("_drz_sci")[0]
-    return Path(sci).with_name(f"{root}_wcs.csv")
+    return path.with_name(f"{root}_wcs.csv")
 
 
 def region_geojson(band: str, sci: str | Path, regions: str | None, key: str, out: Path) -> Path | None:
@@ -275,8 +276,14 @@ def load_bands(files: Mapping[str, tuple[str, str]], keys: Mapping[str, str], re
         header = wcs[y0:y0 + h, x0:x0 + w].to_header()
     else:
         ny, nx = fits.getdata(next(iter(files.values()))[0], memmap=True).shape
-        maps = {b: rasterize_regions(g, WCS(fits.getheader(files[b][0])), 0, 0, nx, ny).regions
-                for b, g in geos.items()}
+        maps = {}
+        for b, g in geos.items():                     # whole mosaics: rasterized once to disk, memory-mapped
+            npy = out / "regions" / f"{b}_regions_{ny}x{nx}.npy"
+            if not npy.exists() or npy.stat().st_mtime < g.stat().st_mtime:
+                npy.parent.mkdir(parents=True, exist_ok=True)
+                np.save(npy, rasterize_regions(g, WCS(fits.getheader(files[b][0])), 0, 0, nx, ny).regions)
+                log.info("%s: region map rasterized onto %d x %d px: %s", b, nx, ny, npy)
+            maps[b] = np.load(npy, mmap_mode="r")
         bands = Bands.from_fits(files, regions=maps or None)
         header = wcs.to_header()
     return bands.remove_bad_pixels(), header
