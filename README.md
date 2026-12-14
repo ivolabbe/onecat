@@ -41,6 +41,14 @@ With aperpy, set `DETECTION_GROUPS[<group>]['method'] = 'onecat'` and run aperpy
 `onecat.adapters.aperpy.build` (or run `onecat aperpy <config dir> <nickname>`), and `source_extract.py` runs SEP on
 the onecat image (no filter, threshold from the header) and adds the `det_*` columns.
 
+Only the noise model, as images for another package (sky-subtracted science, weights or rms at the pixel and the
+kernel scale per exposure region; `examples/noise_maps`):
+
+```bash
+onecat noise-maps <config.toml>                      # onecat config
+onecat noise-maps <aperpy config dir> <nickname>     # an aperpy detection group
+```
+
 Purity and threshold:
 
 ```python
@@ -68,13 +76,14 @@ chi.write("uds_chi_pos.fits")                                           # and ud
 ```
 
 The default is the exact filter: per-band matched filters on the native bands (Lang & Hogg 2026), every band with its
-own kernel, no PSF matching. The noise is the weight-map rms times the empty-sky factor times κ of the pixel
-correlations, all derived by `DetectionImage.build`. `combine` is `union` (default), `weighted` (a threshold per
+own kernel, no PSF matching. The noise is the weight-map rms times one factor per exposure region, measured on the
+matched-filter S/N of each band's kernel by `DetectionImage.build`; remove bad native pixels first
+(`bands.remove_bad_pixels()`). `combine` is `union` (default), `weighted` (a threshold per
 template from `Template.prior`) or `bayes` (mixture over the bank with an exponential flux prior); G comes from the
 statistic's distribution on Gaussian noise. `oc.STACK` is the stack filter on PSF-matched bands.
 
 ```python
-cfg = oc.DetectConfig(combine="bayes")                       # filter="exact", null="mc", noise="rms_corr"
+cfg = oc.DetectConfig(combine="bayes")                       # filter="exact", null="mc", noise="regions"
 kern = oc.source_kernels(psfs, re_pix=1.75)                  # PSF_b x exponential source; default: one 4 px Gaussian
 print([oc.effective_fwhm(k) for k in kern])                  # closest Gaussian FWHM (px) and overlap per band
 det = oc.DetectionImage.build(bands, bank, cfg, kernels=kern)                  # optional corr= (band_correlation)

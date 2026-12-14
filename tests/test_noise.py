@@ -2,7 +2,8 @@
 import numpy as np
 import pytest
 
-from onecat import noise_factors, region_noise_factors, region_rms, rescaled_rms, white_noise
+from onecat import aperpy_factors, region_noise_factors, region_rms, rescaled_rms, white_noise
+from onecat.noise import nearest_measured
 
 
 def three_region_mock(seed: int = 1):
@@ -19,27 +20,26 @@ def three_region_mock(seed: int = 1):
     return sci, w
 
 
-def test_factors_recover_the_true_pixel_noise_per_region():
+def test_factors_recover_the_true_pixel_noise_per_weight_class():
     sci, w = three_region_mock()
-    nf = noise_factors(sci, w, 3)
+    nf = aperpy_factors(sci, w, 3)
     assert len(nf.factors) == 3
-    assert np.allclose(nf.factors, [1.3, 1.5, 1.2], rtol=0.015)
+    assert nf.factors[0] == pytest.approx(1.3, rel=0.015)
+    assert np.allclose(nf.factors[1:], [1.5, 1.2], rtol=0.035)     # mean free: 1.5-2.8% high, as aperpy
 
 
-def test_first_region_equals_aperpy():
-    """aperpy (max_matched.noise_region_factors, same mock): factors 1.29836, 1.52211, 1.23325. Its fit leaves the
-    Gaussian mean free in regions 2 and 3, which biases them high by 1.5-2.8% against the truth (1.5, 1.2); onecat
-    fixes the mean at zero everywhere, so only region 1 is identical."""
+def test_aperpy_factors_equal_aperpys_own():
+    """aperpy (max_matched.noise_region_factors, same mock): factors 1.29836, 1.52211, 1.23325; its fit fixes the
+    Gaussian mean at zero in the lowest-weight class and leaves it free in the others, and so does aperpy_factors."""
     sci, w = three_region_mock()
-    nf = noise_factors(sci, w, 3)
-    assert nf.factors[0] == pytest.approx(1.29836, rel=1e-4)
-    assert np.allclose(nf.factors[1:], [1.52211, 1.23325], rtol=0.03)
+    nf = aperpy_factors(sci, w, 3)
+    assert np.allclose(nf.factors, [1.29836, 1.52211, 1.23325], rtol=2e-3)
 
 
 def test_rescaled_rms_is_inf_without_data():
     sci, w = three_region_mock()
     w[:10] = 0.0
-    nf = noise_factors(sci, w, 3)
+    nf = aperpy_factors(sci, w, 3)
     r = rescaled_rms(w, nf)
     assert r.dtype == np.float32 and np.all(np.isinf(r[:10])) and np.all(np.isfinite(r[10:]))
     z = sci[10:] / r[10:]
@@ -82,7 +82,7 @@ def test_region_factors_recover_the_noise_of_each_exposure_region():
     rn = region_noise_factors(sci, wht, regions, min_pixels=20000, edge=0)
     assert rn.measured.tolist() == [True, True, True, True, False]
     assert np.allclose(rn.factors[:4], true[:4], rtol=0.03)
-    assert rn.factors[4] == rn.fallback                           # too small: the factor of all blank pixels
+    assert rn.factors[4] == rn.factors[0]                         # too small: the factor of its nearest region
 
 
 def test_region_factors_at_a_kernel_scale_include_the_pixel_correlations():
@@ -114,12 +114,35 @@ def test_region_offsets_measure_the_background_of_each_region(caplog):
     assert "background steps between exposure regions" in caplog.text and "2: 0.3" in caplog.text
 
 
+def test_nearest_measured_gives_a_small_region_the_region_it_mostly_borders():
+    regions = np.full((60, 100), -1, np.int64)
+    regions[:, :45] = 0
+    regions[:, 52:] = 1
+    regions[:, 45:48] = 2                                          # a sliver next to region 0, 5 px from region 1
+    regions[:5, 60:70] = 3                                         # an island in region 1
+    near = nearest_measured(regions, np.array([True, True, False, False, False]))
+    assert near.tolist() == [0, 1, 0, 1, -1]                       # region 4 has no pixels
+
+
+def test_a_region_too_small_for_its_level_takes_the_sky_of_its_nearest_region():
+    """A pedestal of 0.3 sigma on region 0 and on the 30 x 30 px region 4 inside it: every measured region's sky is its
+    own level, and region 4, with too few pixels for its own, takes the sky of region 0."""
+    sci, wht, regions, true = exposure_region_mock()
+    sci = sci + np.where(np.isin(regions, [0, 4]), 0.3 * true[0] / 2.0, 0.0).astype(np.float32)
+    rn = region_noise_factors(sci, wht, regions, min_pixels=20000, edge=0)
+    assert not rn.measured[4] and rn.neighbor.tolist() == [0, 1, 2, 3, 0]
+    sky = rn.sky()
+    assert sky[4] == sky[0]
+    assert sky[0] == pytest.approx(0.15, abs=0.01)                 # science units: 0.3 sigma of region 0
+    assert np.allclose(sky[1:4], 0.0, atol=0.01)
+
+
 def test_region_rms_applies_the_factor_of_each_pixel():
     sci, wht, regions, _ = exposure_region_mock()
     rn = region_noise_factors(sci, wht, regions, min_pixels=20000, edge=0)
     rms = region_rms(wht, regions, rn)
     assert rms[300, 100] == pytest.approx(rn.factors[1] / 2.0)
-    assert rms[20, 20] == pytest.approx(rn.fallback / 2.0)
+    assert rms[20, 20] == pytest.approx(rn.factors[0] / 2.0)     # region 4: the factor of region 0 around it
     wht0 = wht.copy()
     wht0[0, 0] = 0
     assert np.isinf(region_rms(wht0, regions, rn)[0, 0])

@@ -1,10 +1,13 @@
-"""Per-band noise: weight-map rms rescaled to the measured pixel noise, per weight region; clipped white noise.
+"""Per-band noise: the weight-map rms rescaled to the measured noise, per exposure region (detection) or per weight
+class (aperpy's, for comparison); the one blank-sky function (blank_sky, lower_half_sigma), the native bad-pixel cut,
+the matched-filter S/N; pixel autocorrelation and colored noise for simulations; clipped white noise.
 
-The weight map of a drizzled mosaic gets the relative noise right but not its scale, and the scale differs between
-regions of different depth. The weights are split into regions (multi-Otsu), and in each region the factor that
-turns 1 / sqrt(weight) into the measured pixel noise is fitted to the negative half of the histogram of the
-noise-normalized science pixels (sources are positive, so the negative half is noise). Same procedure as aperpy's
-scaled chi-mean; the fit here fixes the mean at zero in every region (aperpy: in the first).
+The weight map of a drizzled mosaic gets the relative noise right but not its scale, and the scale differs between the
+sets of exposures that cover a pixel. Detection's noise "regions" (onecat.detimage._region_noise) measures one factor
+per exposure region on the matched-filter S/N of the band's kernel on blank sky (region_noise_factors), with no
+absolute scale of the weights. aperpy_factors and aperpy_region_factors reproduce aperpy's renormalization (Gaussian
+fit to the negative half of the pixel histogram, per weight class or per exposure region, at the pixel scale) for the
+noise check.
 """
 from __future__ import annotations
 
@@ -20,52 +23,185 @@ from onecat.logs import check
 
 log = logging.getLogger(__name__)
 
+LOWER = 0.15865     # 15.87th percentile: median minus it is the sigma of a Gaussian (lower_half_sigma)
+CLIP_LOW = 5.0      # blank_sky: pixels below median - CLIP_LOW x width are junk
+CLIP_HIGH = 3.5     # blank_sky: pixels above median + CLIP_HIGH x width are sources
+CLIP_GROW = 3       # blank_sky: px by which both clips grow
+BAD_PIXEL_SIGMA = 5.0   # bad_pixel_cut: native pixels below median - this x width are bad
+BAD_PIXEL_MAX = 0.01    # bad_pixel_cut: a larger bad fraction is unexpected (warning)
+REGION_MIN_PIXELS = 40000   # blank pixels a region needs for its own noise factor: its sampling error is then ~2.5%
+ACF_SIZE = 2048     # px: central part of the image on which the pixel autocorrelation is measured
+
 OFFSET_LIMIT = 0.1   # background step between regions (detection sigma) above which region_noise_factors warns
 
 
 @dataclass(frozen=True)
 class NoiseFactors:
-    """Weight-region thresholds (n_regions - 1 values) and one factor per region.
+    """Noise factors of one band: weight-class thresholds (n_classes - 1 values) and one factor per class, or one
+    factor per exposure region.
 
     With region_factors, the factor of a pixel is that of its exposure region (the band's region map, `Bands.regions`):
-    region_factors[r] for region r, and factors[0] for pixels outside every region; thresholds are then empty.
+    region_factors[r] for region r, and factors[0] for pixels outside every region; thresholds are then empty. With
+    region_sky, region_sky[r] (the sky of region r, RegionNoise.sky) is subtracted from the science pixels of region r
+    in every detection build (background_map).
     """
 
     thresholds: np.ndarray
     factors: np.ndarray
     region_factors: np.ndarray | None = None
+    region_sky: np.ndarray | None = None   # sky subtracted per exposure region before detection (science units)
 
 
-def noise_factors(sci: np.ndarray, wht: np.ndarray, n_regions: int = 3) -> NoiseFactors:
-    """Factors that rescale 1 / sqrt(wht) to the measured pixel noise, per weight region.
+def lower_half_sigma(values: np.ndarray) -> tuple[float, float]:
+    """(median, sigma) of values from their lower half only: sigma = median - 15.87th percentile. Faint sources add
+    to the upper half only. On a mock of correlated noise it scatters 8% less than the MAD of the lower half
+    ((median - 25th percentile) / 0.6745) and is biased 0.3 points less by faint sources."""
+    v = np.asarray(values)
+    if v.size < 100:
+        raise ValueError(f"only {v.size} values: too few for a width")
+    q, med = np.percentile(v, [100 * LOWER, 50.0])
+    return float(med), float(med - q)
+
+
+@dataclass(frozen=True)
+class BlankSky:
+    """The blank sky of an image (blank_sky).
+
+    Attributes:
+        mask: True on blank sky (valid pixels outside both grown clips).
+        median, width: median and lower-half sigma (lower_half_sigma) of the image on the blank sky.
+        n_pass: passes after pass 0.
+        converged: the width changed by less than the tolerance in the last pass.
+    """
+
+    mask: np.ndarray
+    median: float
+    width: float
+    n_pass: int
+    converged: bool
+
+
+def blank_sky(image: np.ndarray, valid: np.ndarray, low: float = CLIP_LOW, high: float = CLIP_HIGH,
+              grow: int = CLIP_GROW, max_pass: int = 10, tol: float = 1e-3) -> BlankSky:
+    """Blank sky of an image whose noise level is not known.
+
+    Pass 0 takes the median and the lower-half width (lower_half_sigma) of all valid pixels, without any mask. Every next
+    pass leaves out the pixels above median + high x width (sources) and below median - low x width (junk), both grown
+    by `grow` px, and measures the median and width again on the valid pixels that remain, until the width changes by
+    less than `tol` (relative). No absolute level enters: a constant factor in the image changes the width by that
+    factor and leaves the mask the same.
+
+    On a mock of correlated noise at the 4 px kernel scale (onecat.noisemock) the width is within 0.2% of the truth on
+    pure noise and with 1% of junk pixels; faint sources below the clip widen it by 1.6% (sources above 1 sigma on 5%
+    of the pixels) to 3.2% (11%). A one-sided clip at 3 sigma grown 5 px biased pure noise by -1.0%.
 
     Args:
-        sci: background-subtracted science image.
-        wht: inverse-variance weight image (0 without data).
-        n_regions: number of weight regions; fewer if the weights take too few distinct values.
+        image: The image (e.g. a smoothed S/N); its values outside `valid` are not used.
+        valid: Pixels that may be measured (data, away from the edges).
+        low, high: Clips below and above the median, in units of the width.
+        grow: Pixels by which both clips grow (scipy binary_dilation, cross-shaped steps).
+        max_pass: Passes after pass 0.
+        tol: Relative change of the width at which the passes stop.
+    """
+    from scipy import ndimage
+
+    valid = np.asarray(valid, bool)
+    if valid.sum() < 1000:
+        raise ValueError(f"only {int(valid.sum())} valid pixels: too few for the blank sky")
+    med, width = lower_half_sigma(image[valid])
+    if not width > 0:
+        raise ValueError(f"width {width} of the valid pixels: the image is constant there")
+    mask, converged, n_pass = valid, False, 0
+    for n_pass in range(1, max_pass + 1):
+        out = (image > med + high * width) | (image < med - low * width)
+        if grow:
+            out = ndimage.binary_dilation(out, iterations=grow)
+        mask = valid & ~out
+        if mask.sum() < 1000:
+            raise ValueError(f"pass {n_pass}: only {int(mask.sum())} blank pixels left")
+        med_new, width_new = lower_half_sigma(image[mask])
+        converged = abs(width_new / width - 1) < tol
+        med, width = med_new, width_new
+        if converged:
+            break
+    check(log, converged, "blank sky: the width still changed by more than %.1g after %d passes", tol, n_pass)
+    return BlankSky(mask=mask, median=med, width=width, n_pass=n_pass, converged=converged)
+
+
+def bad_pixel_cut(sci: np.ndarray, wht: np.ndarray, sigma: float = BAD_PIXEL_SIGMA) -> float:
+    """Native S/N sci sqrt(wht) below which a pixel is bad: its median - sigma x its lower-half width (lower_half_sigma) over
+    all pixels with data, without a mask.
+
+    Measured on native pixels, before any smoothing, where a bad pixel is still a single pixel; smoothed, it would
+    spread into a dip of the kernel's size with shallow wings that no clip removes. No real source is that negative in
+    one pixel. `Bands.remove_bad_pixels` gives these pixels weight 0 in every build.
+    """
+    good = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
+    if good.sum() < 1000:
+        raise ValueError(f"only {int(good.sum())} pixels with data: too few for the bad-pixel cut")
+    med, width = lower_half_sigma(sci[good] * np.sqrt(wht[good]))
+    cut = med - sigma * width
+    frac = float(np.mean(sci[good] * np.sqrt(wht[good]) < cut))
+    check(log, frac <= BAD_PIXEL_MAX, "%.2f%% of the pixels with data are below the bad-pixel cut (%.1f sigma; "
+          "expected below %.0f%%: isolated bad pixels); check the science and weight images", 100 * frac, sigma,
+          100 * BAD_PIXEL_MAX)
+    return cut
+
+
+def aperpy_factors(sci: np.ndarray, wht: np.ndarray, n_classes: int = 2) -> NoiseFactors:
+    """aperpy's pixel-noise factors per weight class (build_detection.scaled_chi_mean, MINERVA branch): for comparison.
+
+    The weights split into n_classes by multi-Otsu (aperpy's driver default: 2); in each class a Gaussian is fitted
+    to the histogram bins below +0.05 std of sci sqrt(wht) (normalized to the deepest pixel; std from a 3 sigma
+    clip), with the mean fixed at 0 in the lowest-weight class and free in the others, as aperpy. The factors turn
+    1 / sqrt(wht) into the noise of single pixels: drizzled pixels correlate, so at a detection kernel the noise is
+    kappa (about 1.8 on NIRCam LW at 40 mas) times larger. On UDS 2k they match aperpy's own code to 1%.
 
     Returns:
-        NoiseFactors with the region thresholds (on the weights) and the factors, lowest weights first.
+        NoiseFactors with the class thresholds (on the weights) and the factors, lowest weights first.
     """
     good = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
     if good.sum() < 1000:
         raise ValueError(f"only {good.sum()} pixels with data: too few to measure the noise")
     w = wht[good]
     thresholds = np.array([])
-    for n in range(n_regions, 1, -1):
+    for n in range(n_classes, 1, -1):
         try:
             thresholds = threshold_multiotsu(w, n)
             break
         except ValueError:
             continue
-    region = np.digitize(w, thresholds)
+    cls = np.digitize(w, thresholds)
     rms = 1.0 / np.sqrt(w)
     ref = rms.min()
     x = sci[good] * ref / rms                            # noise-normalized to the deepest pixel
-    factors = []
-    for r in range(len(thresholds) + 1):
-        factors.append(_negative_half_sigma(x[region == r]) / ref)
+    factors = [_negative_half_sigma(x[cls == c], fix_mean=c == 0) / ref for c in range(len(thresholds) + 1)]
     return NoiseFactors(thresholds=np.asarray(thresholds, float), factors=np.array(factors))
+
+
+def aperpy_region_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray,
+                          min_pixels: int = REGION_MIN_PIXELS) -> NoiseFactors:
+    """aperpy's estimator per exposure region instead of per weight class, for comparison: in every region the
+    Gaussian fit to the negative half of the histogram of sci sqrt(wht) on all its pixels (mean free, as aperpy's
+    classes after the first), at the pixel scale (no correlations). Regions with fewer than min_pixels pixels take
+    the factor of all pixels.
+
+    Returns:
+        NoiseFactors with region_factors (and the factor of all pixels as factors[0]).
+    """
+    good = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
+    if good.sum() < 1000:
+        raise ValueError(f"only {good.sum()} pixels with data: too few to measure the noise")
+    x = sci * np.sqrt(np.where(good, wht, 0.0))
+    regions = np.asarray(regions)
+    n_reg = int(regions.max()) + 1 if (regions >= 0).any() else 0
+    fallback = _negative_half_sigma(x[good], fix_mean=False)
+    factors = np.full(n_reg, fallback)
+    lab = np.where(good, regions, -1)
+    counts = np.bincount(lab[lab >= 0].ravel(), minlength=n_reg)
+    for r in np.nonzero(counts >= min_pixels)[0]:
+        factors[r] = _negative_half_sigma(x[lab == r], fix_mean=False)
+    return NoiseFactors(thresholds=np.array([]), factors=np.array([fallback]), region_factors=factors)
 
 
 def rescaled_rms(wht: np.ndarray, nf: NoiseFactors, regions: np.ndarray | None = None) -> np.ndarray:
@@ -90,87 +226,147 @@ class RegionNoise:
     """Noise factor per exposure region (`region_noise_factors`).
 
     Attributes:
-        factors: (R,) factor that turns the weight-map rms into the measured noise in each region; regions with too
-            few blank pixels hold `fallback`.
+        factors: (R,) factor that turns the weight-map rms into the measured noise in each region; a region with too
+            few blank pixels takes the factor of its nearest measured region (`neighbor`), `fallback` without one.
         n_blank: (R,) blank pixels measured per region.
-        measured: (R,) True where the region had enough blank pixels for its own factor.
+        measured: (R,) True where the region had enough blank pixels for its own factor and level.
         fallback: The factor measured over all blank pixels together.
+        neighbor: (R,) region whose factor and level each region takes: the region itself where measured, else the
+            measured region nearest to most of its pixels (nearest_measured; -1: no pixels or none measured).
         offsets: (R,) background offset of each region: median of z on blank sky over the region's factor, in units
-            of the region's noise at the kernel scale (NaN where not measured). Diagnostic only, nothing subtracts it.
+            of the region's noise at the kernel scale (NaN where not measured).
         offset_all: The same over all blank pixels together.
+        levels: (R,) background level of each region in science units: the median on blank sky of the kernel's
+            flux estimate K * (sci wht) / (K * wht) (matched_flux; NaN where not measured).
+        level_all: The same over all blank pixels together.
     """
 
     factors: np.ndarray
     n_blank: np.ndarray
     measured: np.ndarray
     fallback: float
+    neighbor: np.ndarray
     offsets: np.ndarray | None = None
     offset_all: float = float("nan")
+    levels: np.ndarray | None = None
+    level_all: float = float("nan")
+
+    def sky(self) -> np.ndarray:
+        """(R,) sky of every region in science units, subtracted before detection: the region's level on blank sky
+        (`levels`), the level of its nearest measured region (`neighbor`) where it has too few blank pixels, and the
+        level of all blank pixels where no region is measured. After the subtraction the median of every region's
+        blank sky is 0, so a sky that every band shares does not add up in the detection image."""
+        n = len(self.levels)
+        lev = np.where(self.neighbor >= 0, self.levels[np.clip(self.neighbor, 0, max(n - 1, 0))], np.nan)
+        return np.where(np.isfinite(lev), lev, self.level_all)
+
+
+def nearest_measured(regions: np.ndarray, measured: np.ndarray) -> np.ndarray:
+    """For every region, the measured region nearest to most of its pixels.
+
+    Every pixel of a region that is not measured takes the label of the nearest pixel of a measured region (Euclidean
+    distance transform); the region takes the label most of its pixels took. A sliver between two exposure sets so
+    goes to the set it mostly borders.
+
+    Args:
+        regions: Region map, values 0 .. R - 1 (negative: no region).
+        measured: (R,) True for regions with their own measurement.
+
+    Returns:
+        (R,) int: the region itself where measured, its nearest measured region where not, -1 for regions without
+        pixels or when no region is measured.
+    """
+    from scipy import ndimage
+
+    n_reg = len(measured)
+    near = np.where(measured, np.arange(n_reg), -1)
+    if not measured.any() or measured.all():
+        return near
+    lab = np.asarray(regions)
+    inside = lab >= 0
+    in_measured = inside & measured[np.clip(lab, 0, n_reg - 1)]
+    idx = ndimage.distance_transform_edt(~in_measured, return_distances=False, return_indices=True)
+    todo = inside & ~in_measured
+    src = lab[idx[0][todo], idx[1][todo]].astype(np.int64)
+    key, count = np.unique(lab[todo].astype(np.int64) * n_reg + src, return_counts=True)
+    reg, nb = key // n_reg, key % n_reg
+    order = np.lexsort((-count, reg))                          # per region, its most frequent neighbor first
+    first = np.r_[True, reg[order][1:] != reg[order][:-1]]
+    near[reg[order][first]] = nb[order][first]
+    return near
 
 
 def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, mask: np.ndarray | None = None,
-                         kernel: np.ndarray | None = None, min_pixels: int = 20000, edge: int = 20) -> RegionNoise:
+                         kernel: np.ndarray | None = None, min_pixels: int = REGION_MIN_PIXELS, edge: int = 20,
+                         footprint: np.ndarray | None = None) -> RegionNoise:
     """Factors that rescale 1 / sqrt(wht) to the measured noise, one per region of an exposure region map.
 
     The noise of a drizzled mosaic follows the sets of exposures that cover it (their read noise, 1/f residuals and
     calibration differ), not the weight: on UDS F250M the noise relative to the weight map steps by +-15% between
-    regions of the same weight. In every region the factor is the lower-half sigma (median minus 15.87th percentile:
-    faint sources only add to the upper half, and a background offset does not enter) of z = sci sqrt(wht) on blank
-    sky. With a kernel, z is first filtered with kernel / ||kernel||, and the factor includes the pixel correlations
-    at the scale of that kernel (white noise with a correct weight map gives 1 at any kernel).
+    regions of the same weight. In every region the factor is the lower-half sigma (lower_half_sigma: faint sources only add
+    to the upper half, and a background offset does not enter) of z on blank sky. Without a kernel z = sci sqrt(wht),
+    the pixel noise. With a kernel z is the band's matched-filter S/N for rms = 1 / sqrt(wht),
+    z = K * (sci wht) / sqrt(K^2 * wht) (onecat.matched: N / sqrt(W)), the S/N that detection thresholds; the factor
+    then includes the pixel correlations at the scale of that kernel (white noise with a correct weight map gives 1 at
+    any kernel, also next to pixels without data).
 
     Args:
         sci: Science image.
         wht: Inverse-variance weight image (0 without data).
         regions: Region map, values 0 .. R - 1 (negative: no region), e.g. from `onecat.background.footprint_regions`
-            or a rasterized mophongo PSF region map.
+            or a rasterized regionmap exposure region map.
         mask: True on sources (the grown segmentation map); these pixels are not measured.
         kernel: Detection kernel at whose scale the noise is measured; None: the pixel noise.
-        min_pixels: Blank pixels a region needs for its own factor; smaller regions take the factor of all blank pixels.
+        min_pixels: Blank pixels a region needs for its own factor and level; smaller regions take those of their
+            nearest measured region.
         edge: Pixels closer than this to the edge of the data are not measured (the filtered image mixes in zeros
             there).
+        footprint: Pixels with data (default wht > 0); the edge is the border of the footprint with its holes
+            filled (footprint_inner): pixels without weight inside it are no edge, matched_snr normalizes around them.
 
     Returns:
-        RegionNoise with one factor and one background offset per region.
+        RegionNoise with one factor, one background offset and one sky level per region.
     """
-    from scipy import ndimage
-    from scipy.signal import fftconvolve
 
     cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
-    z = np.where(cov, sci, 0).astype(np.float32) * np.sqrt(np.where(cov, wht, 0)).astype(np.float32)
-    if kernel is not None:
-        k = np.asarray(kernel, np.float64)
-        z = (fftconvolve(z, k, mode="same") / np.sqrt((k ** 2).sum())).astype(np.float32)
+    z = matched_snr(sci, wht, kernel)
+    flux = matched_flux(sci, wht, kernel)
     regions = np.asarray(regions)
     blank = cov & (regions >= 0)
     if edge > 0:
-        blank &= ndimage.distance_transform_edt(cov) > edge
+        blank &= footprint_inner(cov if footprint is None else np.asarray(footprint, bool), edge)
     if mask is not None:
         blank &= ~np.asarray(mask, bool)
     n_reg = int(regions.max()) + 1 if (regions >= 0).any() else 0
-    lab, v = regions[blank].astype(np.int64), z[blank]
+    lab, v, fl = regions[blank].astype(np.int64), z[blank], flux[blank]
     if len(v) < 1000:
         raise ValueError(f"only {len(v)} blank pixels: too few to measure the noise")
     order = np.lexsort((v, lab))
     lab_s, v_s = lab[order], v[order]
+    fl_s = fl[np.lexsort((fl, lab))]                            # the same regions, each sorted by flux
     start = np.searchsorted(lab_s, np.arange(n_reg))
     stop = np.searchsorted(lab_s, np.arange(n_reg), side="right")
     n_blank = stop - start
-    v_all = np.sort(v)
-    fallback = _lower_half_sigma(v_all)
-    offset_all = float(v_all[len(v_all) // 2]) / fallback
+    med_all, fallback = lower_half_sigma(v)
+    offset_all = med_all / fallback
     factors = np.full(n_reg, fallback)
     offsets = np.full(n_reg, np.nan)
+    levels = np.full(n_reg, np.nan)
+    level_all = float(np.median(fl))
     measured = n_blank >= min_pixels
     for r in np.nonzero(measured)[0]:
-        s = v_s[start[r]:stop[r]]
-        factors[r] = _lower_half_sigma(s)
-        offsets[r] = float(s[len(s) // 2]) / factors[r]
+        med, factors[r] = _lower_half_sorted(v_s[start[r]:stop[r]])
+        offsets[r] = med / factors[r]
+        f = fl_s[start[r]:stop[r]]
+        levels[r] = float(f[len(f) // 2])
+    neighbor = nearest_measured(regions, measured)
+    fill = ~measured & (neighbor >= 0)
+    factors[fill] = factors[neighbor[fill]]
     log.debug("region noise factors: %d of %d regions measured, %d blank pixels, factor of all blank pixels %.4f, "
               "offset of all blank pixels %+.4f sigma", int(measured.sum()), n_reg, len(v), fallback, offset_all)
     for r in range(n_reg):
         log.debug("  region %d: %d blank pixels, factor %.4f, offset %+.4f sigma%s", r, int(n_blank[r]), factors[r],
-                  offsets[r], "" if measured[r] else " (too few pixels: factor of all blank pixels)")
+                  offsets[r], "" if measured[r] else f" (too few pixels: factor and level of region {neighbor[r]})")
     # The absolute offset depends on the source mask (UDS 4k F356W: -0.07 to +0.05 sigma between masks at 3 and 5
     # sigma), so only the steps between regions are checked.
     bad = np.nonzero(measured & (np.abs(offsets - offset_all) > OFFSET_LIMIT))[0]
@@ -179,8 +375,8 @@ def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, 
           "a step of 0.1 sigma changes the false-detection rate at 5 sigma by a factor 1.7; check the background "
           "subtraction", OFFSET_LIMIT, offset_all, {int(r): round(float(offsets[r]), 3) for r in bad})
     check(log, n_blank[~measured].sum() <= 0.1 * len(v),
-          "%.1f%% of the blank pixels lie in regions with fewer than %d blank pixels, which take the factor of all "
-          "blank pixels (expected below 10%%: regions are at least 100 arcsec^2)", 100 * n_blank[~measured].sum() / len(v),
+          "%.1f%% of the blank pixels lie in regions with fewer than %d blank pixels, which take the factor and level "
+          "of their nearest measured region (expected below 10%%: regions are at least 100 arcsec^2)", 100 * n_blank[~measured].sum() / len(v),
           min_pixels)
     if measured.any():
         rel = factors[measured] / np.median(factors[measured])
@@ -189,7 +385,7 @@ def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, 
               "between exposure sets are below 40%% on UDS); regions %s", rel.min(), rel.max(),
               np.nonzero(measured)[0][(rel <= 1 / 1.5) | (rel >= 1.5)].tolist())
     return RegionNoise(factors=factors, n_blank=n_blank, measured=measured, fallback=fallback, offsets=offsets,
-                       offset_all=offset_all)
+                       offset_all=offset_all, levels=levels, level_all=level_all, neighbor=neighbor)
 
 
 def region_rms(wht: np.ndarray, regions: np.ndarray, rn: RegionNoise) -> np.ndarray:
@@ -287,18 +483,84 @@ def colored_noise(rng: np.random.Generator, rmss: list[np.ndarray], kernels: lis
     return out
 
 
-def _lower_half_sigma(x_sorted: np.ndarray) -> float:
-    """Median minus the 15.87th percentile of sorted values: the sigma of a Gaussian, from its lower half only."""
+def footprint_inner(footprint: np.ndarray, edge: int) -> np.ndarray:
+    """Pixels of the footprint farther than `edge` px from its outer border: holes inside it (bad pixels, small gaps)
+    are filled first, so they remove no area around them."""
+    from scipy import ndimage
+
+    filled = ndimage.binary_fill_holes(footprint)
+    return np.asarray(footprint, bool) & (ndimage.distance_transform_edt(filled) > edge)
+
+
+def matched_snr(sci: np.ndarray, wht: np.ndarray, kernel: np.ndarray | None = None) -> np.ndarray:
+    """S/N of one band for rms = 1 / sqrt(wht): without a kernel sci sqrt(wht); with one the matched filter
+    K * (sci wht) / sqrt(K^2 * wht) (onecat.matched.band_maps: N / sqrt(W)); 0 without data (float32)."""
+    cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
+    w = np.where(cov, wht, 0.0).astype(np.float32)
+    if kernel is None:
+        return (np.where(cov, sci, 0.0) * np.sqrt(w)).astype(np.float32)
+    from onecat.matched import correlate
+
+    k = np.asarray(kernel, np.float64)
+    n = correlate((np.where(cov, sci, 0.0) * w).astype(np.float32), k)
+    var = np.maximum(correlate(w, np.square(k)), 0.0)
+    return np.where(var > 0, n / np.sqrt(np.where(var > 0, var, 1.0)), 0.0).astype(np.float32)
+
+
+def matched_flux(sci: np.ndarray, wht: np.ndarray, kernel: np.ndarray | None = None) -> np.ndarray:
+    """The kernel's flux estimate at every pixel for rms = 1 / sqrt(wht), K * (sci wht) / (K * wht): the
+    inverse-variance weighted local mean of the science pixels (a background level in science units); without a
+    kernel the science pixels; 0 without data (float32)."""
+    cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
+    w = np.where(cov, wht, 0.0).astype(np.float32)
+    if kernel is None:
+        return np.where(cov, sci, 0.0).astype(np.float32)
+    from onecat.matched import correlate
+
+    k = np.asarray(kernel, np.float64)
+    n = correlate((np.where(cov, sci, 0.0) * w).astype(np.float32), k)
+    d = correlate(w, k)
+    return np.where(d > 0, n / np.where(d > 0, d, 1.0), 0.0).astype(np.float32)
+
+
+def background_map(nf: NoiseFactors, regions: np.ndarray | None, shape: tuple[int, int]) -> np.ndarray | None:
+    """The sky of nf.region_sky on the pixels of `regions` (the band's region map; 0 outside every region: rasterized
+    exposure region maps cover the footprint), to subtract from the science pixels; None without a sky (float32)."""
+    if nf.region_sky is None:
+        return None
+    off = np.asarray(nf.region_sky, np.float32)
+    if regions is None and len(off) == 1:                      # a band without a region map: one sky
+        return np.full(shape, off[0], np.float32)
+    if regions is None or np.shape(regions) != tuple(shape):
+        raise ValueError("a sky per exposure region needs the band's region map on the same pixels")
+    inside = (regions >= 0) & (regions < len(off))
+    return np.where(inside, off[np.where(inside, regions, 0)], 0.0).astype(np.float32)
+
+
+def background_corrected(sci: np.ndarray, nf: NoiseFactors, regions: np.ndarray | None) -> np.ndarray:
+    """sci minus the sky of nf (background_map); sci itself without region_sky."""
+    bg = background_map(nf, regions, np.shape(sci))
+    return sci if bg is None else (sci - bg).astype(np.float32)
+
+
+def _lower_half_sorted(x_sorted: np.ndarray) -> tuple[float, float]:
+    """lower_half_sigma of sorted values, without sorting again."""
     n = len(x_sorted)
-    return float(x_sorted[int(0.5 * n)] - x_sorted[int(0.15865 * n)])
+    med = float(x_sorted[n // 2])
+    return med, med - float(x_sorted[int(LOWER * n)])
 
 
-def _negative_half_sigma(x: np.ndarray) -> float:
-    """Width of a zero-mean Gaussian fitted to the negative half of the histogram of x (200 bins over +-6 sigma)."""
+def _negative_half_sigma(x: np.ndarray, fix_mean: bool = True) -> float:
+    """Width of a Gaussian fitted to the histogram bins below +0.05 std of x (200 bins over +-6 std, std from a
+    3 sigma clip), its mean fixed at 0 or free (aperpy's build_detection)."""
     _, _, std = sigma_clipped_stats(x, sigma=3.0)
     hist, edges = np.histogram(x, bins=200, range=(-6 * std, 6 * std))
     centers = 0.5 * (edges[1:] + edges[:-1])
     sel = centers < 0.05 * std
-    gauss = lambda c, a, s: a * np.exp(-0.5 * (c / s) ** 2)
-    (_, s), _ = curve_fit(gauss, centers[sel], hist[sel], p0=(0.9 * hist.max(), std))
+    if fix_mean:
+        gauss = lambda c, a, s: a * np.exp(-0.5 * (c / s) ** 2)
+        (_, s), _ = curve_fit(gauss, centers[sel], hist[sel], p0=(0.9 * hist.max(), std))
+    else:
+        gauss = lambda c, a, m, s: a * np.exp(-0.5 * ((c - m) / s) ** 2)
+        (_, _, s), _ = curve_fit(gauss, centers[sel], hist[sel], p0=(0.9 * hist.max(), 0.0, std))
     return float(abs(s))

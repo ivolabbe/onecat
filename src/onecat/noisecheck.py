@@ -1,32 +1,40 @@
-"""Noise and background checks per exposure region: is the detection noise right everywhere in a section?
+"""Noise and background checks per exposure region and per tile: is the detection noise right everywhere in a section?
 
-A calibrated noise model gives a smoothed S/N of width 1 and offset 0 on blank sky in every exposure region. Four
-models:
+A calibrated noise model gives a smoothed S/N of width 1 and offset 0 on blank sky everywhere. Four models:
 
-    weight       rms = 1 / sqrt(wht)
-    weight_corr  rms = kappa / sqrt(wht), kappa the pixel-correlation factor at the kernel scale (autocorrelation of
-                 the blank sky, noise.correlation_factor)
-    aperpy       rms = 1 / sqrt(wht) x the factor of the pixel's weight class (multi-Otsu classes of the weights,
-                 Gaussian fit to the negative half per class: noise.noise_factors, aperpy's renormalization of the
-                 chi-mean image; no kappa)
-    regions      rms = 1 / sqrt(wht) x the factor of the pixel's exposure region at the kernel scale
-                 (noise.region_noise_factors; the factor contains kappa)
+    weight          rms = 1 / sqrt(wht)
+    aperpy          rms = 1 / sqrt(wht) x the factor of the pixel's weight class (noise.aperpy_factors: aperpy's
+                    renormalization of the chi-mean image, 2 multi-Otsu classes, Gaussian fit to the negative half of
+                    the pixel histogram; pixel scale, no correlations)
+    aperpy_regions  rms = 1 / sqrt(wht) x aperpy's factor per exposure region (noise.aperpy_region_factors; pixel
+                    scale)
+    regions         rms = 1 / sqrt(wht) x the factor of the pixel's exposure region at the kernel scale
+                    (noise.region_noise_factors on the matched-filter S/N), the science pixels as they are
+    regions_sky     regions with the sky of every exposure region subtracted (DetectConfig.subtract_sky; onecat's
+                    detection default; detection check only)
 
-band_noise: per band and model, z = K * (sci / rms) / ||K|| (K the detection Gaussian); per exposure region and per
-tile, its width (median minus 15.87th percentile: the sigma of the lower half, which faint sources do not reach) and
-its offset (median over width) on blank sky. Models are fitted on half A of a checkerboard and scored on half B.
+band_noise: per band and model, z = the matched-filter S/N of the detection Gaussian K for that rms (noise.matched_snr),
+its width (noise.lower_half_sigma: median - 15.87th percentile, which faint sources barely reach) and offset (median
+over width) per exposure region and per tile, on blank sky. Models are fitted on half A of a checkerboard and scored on
+half B. detection_noise: the same for G of the detection image (DetectionImage.build) with the model as its noise, per
+joint exposure region and per tile, and connected groups above thresholds in the negated G (false detections) and in G.
+Models are compared at equal false detections too: per model, the threshold on G with as many false groups as the
+reference model (regions) has at the first threshold, and the detections there (threshold_for_false). A calibrated
+noise only moves the threshold; at equal false detections what counts is the order of the pixels in G (the relative
+weights of bands and regions) and the shape of the false tail.
 
-Blank sky: outside {z > mask_sigma} grown by 5 px, default 3 sigma (MASK_SIGMA here). The mask trades two biases.
-It removes positive noise peaks only: on pure noise at the 4 px kernel scale 3 sigma biases the offset by -0.024 sigma
-and the width by -0.6% (5 sigma: below 0.002 sigma and 0.2%). A looser mask keeps faint sources: on the UDS 4k
-section G with noise 'weight' has offset -0.070 and width 1.130 at 3 sigma, +0.106 and 1.203 at 5 sigma.
+noise_stats gives several estimators of the offset (median, clipped mean, mode) and of the width (p16, MAD, clipped
+std, upper half), and the negative tails against a Gaussian's, so that a bias or an outlier excess does not hide behind
+one estimator.
 
-detection_noise: G of the detection image (DetectionImage.build) with the model as its noise; width and offset of G
-per joint exposure region (one label per combination of the bands' regions); connected groups above thresholds in
-the negated G (false detections) and in G.
+Blank sky: noise.blank_sky, the same as detection's noise "regions": no mask in pass 0, then clips below -5 and above
+mask_sigma (default 3.5) times the width around the median, grown 3 px, repeated until the width settles. No absolute
+level enters, so the mask is at the same significance for every model. On a mock of correlated noise
+(onecat.noisemock) it biases the width by 0.2% on pure noise; faint sources below the clip widen it by 2-3%. run
+removes the bad native pixels (Bands.remove_bad_pixels) before every model.
 
-run: both checks on the section of a NoiseCheckConfig (TOML); writes noise_check.json, regions.ecsv and the figures
-band_width.png, band_offset.png and detection.png. CLI: onecat noise-check <config.toml>.
+run: both checks on the section of a NoiseCheckConfig (TOML); writes noise_check.json, regions.ecsv, stats.md and the
+figures band_width.png, band_offset.png, maps.png and detection.png. CLI: onecat noise-check <config.toml>.
 """
 from __future__ import annotations
 
@@ -43,9 +51,14 @@ from onecat.bands import Bands
 from onecat.config import DetectConfig
 from onecat.logs import check, check_range
 from onecat.noise import (
-    correlation_factor,
-    noise_factors,
-    pixel_autocorrelation,
+    CLIP_GROW,
+    CLIP_HIGH,
+    aperpy_factors,
+    aperpy_region_factors,
+    blank_sky,
+    footprint_inner,
+    lower_half_sigma,
+    matched_snr,
     region_noise_factors,
     region_rms,
     rescaled_rms,
@@ -53,29 +66,26 @@ from onecat.noise import (
 
 log = logging.getLogger(__name__)
 
-MODELS = {"weight": "1/sqrt(wht)", "weight_corr": "1/sqrt(wht) x kappa", "aperpy": "aperpy weight classes",
-          "regions": "1/sqrt(wht) x kappa x exposure region"}
-LOWER = 0.15865                    # the 15.87th percentile: median - this quantile = sigma of a Gaussian
+MODELS = {"weight": "1/sqrt(wht)", "aperpy": "aperpy: weight classes, pixel scale",
+          "aperpy_regions": "aperpy per exposure region, pixel scale",
+          "regions": "onecat: exposure regions, kernel scale, no sky subtracted",
+          "regions_sky": "onecat: exposure regions, kernel scale, sky subtracted"}
+DETECTION_ONLY = {"regions_sky"}          # models of the detection check only (band z is the same as "regions")
 HIST_BINS = np.linspace(-6.0, 8.0, 141)
-MASK_SIGMA = 3.0                   # blank sky of the scores (module docstring: the trade-off)
-
-
-def lower_half(values_sorted: np.ndarray) -> tuple[float, float]:
-    """(median, width) of sorted values; width = median - 15.87th percentile, the sigma of a Gaussian from its lower
-    half only."""
-    n = len(values_sorted)
-    med = float(values_sorted[n // 2])
-    return med, med - float(values_sorted[int(LOWER * n)])
+MASK_SIGMA = CLIP_HIGH             # blank sky: upper clip of noise.blank_sky (module docstring)
+EDGE = 20                          # px nearer the edge of the data are not measured
+TAILS = (3.0, 4.0, 5.0)            # negative tails of noise_stats, in units of the width
+CLIPPED_STD = 0.98658              # std of a unit Gaussian truncated at +-3
 
 
 @dataclass(frozen=True)
 class RegionStats:
-    """Median and width of an image on blank sky, per region (region_stats).
+    """Median and width of an image on blank sky, per region or tile (region_stats).
 
     Attributes:
         ids: (R,) labels of the regions with enough blank pixels.
         n: (R,) blank pixels per region.
-        median, width: (R,) median and lower-half sigma per region.
+        median, width: (R,) median and lower-half sigma (noise.lower_half_sigma) per region.
     """
 
     ids: np.ndarray
@@ -122,10 +132,47 @@ def region_stats(values: np.ndarray, labels: np.ndarray, blank: np.ndarray, min_
     lab, v = lab[order], v[order]
     ids, start, n = np.unique(lab, return_index=True, return_counts=True)
     keep = n >= min_pixels
-    stats = [lower_half(v[s:s + k]) for s, k in zip(start[keep], n[keep], strict=True)]
+    stats = [lower_half_sigma(v[s:s + k]) for s, k in zip(start[keep], n[keep], strict=True)]
     med = np.array([s[0] for s in stats], float)
     wid = np.array([s[1] for s in stats], float)
     return RegionStats(ids=ids[keep], n=n[keep], median=med, width=wid)
+
+
+def noise_stats(image: np.ndarray, valid: np.ndarray, high: float = MASK_SIGMA) -> dict:
+    """Offset and width of an image's noise by several estimators, and its negative tails.
+
+    Blank sky as noise.blank_sky (clips at -5 and +high, grown 3 px). Widths (image units): p16 (median - 15.87th
+    percentile, noise.lower_half_sigma), mad ((median - 25th percentile) / 0.6745), clipped_std (std within the
+    median +-3 x p16, over its value for a Gaussian) and upper (84.13th percentile - median: faint sources widen it).
+    Offsets (units of p16): median, clipped_mean, and mode (vertex of a parabola fitted to the log histogram within
+    0.5 x p16 of its peak). Tails: on the valid pixels outside the sources (the upper clip grown, no lower clip), the
+    fraction below median - k x p16 for k in TAILS, and its ratio to a Gaussian's.
+    """
+    from scipy import ndimage
+    from scipy.special import ndtr
+
+    bs = blank_sky(image, valid, high=high)
+    v = image[bs.mask]
+    med, w = bs.median, bs.width
+    q25, q84 = np.percentile(v, [25.0, 84.135])
+    near = np.abs(v - med) < 3 * w
+    h, e = np.histogram(v, bins=np.linspace(med - 3 * w, med + 3 * w, 121))
+    c = 0.5 * (e[1:] + e[:-1])
+    peak = c[np.argmax(ndimage.uniform_filter1d(h.astype(float), 5))]
+    fit = (np.abs(c - peak) < 0.5 * w) & (h > 0)
+    a, b, _ = np.polyfit(c[fit], np.log(h[fit]), 2)
+    mode = -b / (2 * a) if a < 0 else peak
+    free = valid & ~ndimage.binary_dilation(image > med + high * w, iterations=CLIP_GROW)
+    vf = image[free]
+    out = {"blank_fraction": float(bs.mask.sum() / valid.sum()),
+           "width_p16": w, "width_mad": (med - q25) / 0.6744897501960817,
+           "width_clipped_std": float(v[near].std()) / CLIPPED_STD, "width_upper": float(q84 - med),
+           "offset_median": med / w, "offset_clipped_mean": float(v[near].mean()) / w, "offset_mode": float(mode) / w}
+    for k in TAILS:
+        f = float(np.mean(vf < med - k * w))
+        out[f"below_{k:g}"] = f
+        out[f"below_{k:g}_vs_gauss"] = f / float(ndtr(-k))
+    return out
 
 
 def joint_regions(maps: Sequence[np.ndarray]) -> np.ndarray:
@@ -157,58 +204,41 @@ def checkerboard(shape: tuple[int, int], cell: int = 64) -> np.ndarray:
 
 
 def smoothed_snr(sci: np.ndarray, rms: np.ndarray, kernel: np.ndarray) -> np.ndarray:
-    """z = K * (sci / rms) / ||K||: unit width for white noise of that rms (0 where rms is not finite; float32)."""
-    from scipy.signal import fftconvolve
-
+    """The matched-filter S/N of `kernel` for that rms, K * (sci / rms^2) / sqrt(K^2 * (1 / rms^2)) (noise.matched_snr):
+    unit width for white noise of that rms (0 where rms is not finite; float32)."""
     ok = np.isfinite(rms) & (rms > 0)
-    z = np.where(ok, sci / np.where(ok, rms, 1.0), 0.0).astype(np.float32)
-    k = np.asarray(kernel, np.float64)
-    return (fftconvolve(z, k, mode="same") / np.sqrt((k ** 2).sum())).astype(np.float32)
+    return matched_snr(sci, np.where(ok, 1.0 / np.where(ok, rms, 1.0) ** 2, 0.0), kernel)
 
 
-def blank_sky(z: np.ndarray, cov: np.ndarray, sigma: float, grow: int = 5, edge: int = 20,
-              unit: float | None = None) -> np.ndarray:
-    """Pixels of `cov` more than `edge` px inside it, outside {z > sigma x unit} grown by `grow` px. unit: the noise
-    of z; None: its lower-half width inside the coverage."""
-    from scipy import ndimage
-
-    inner = cov & (ndimage.distance_transform_edt(cov) > edge)
-    if unit is None:
-        unit = lower_half(np.sort(z[inner][::7]))[1]
-    return inner & ~ndimage.binary_dilation(z > sigma * unit, iterations=grow)
-
-
-def weight_kappa(sci: np.ndarray, wht: np.ndarray, kernel: np.ndarray, blank: np.ndarray, size: int = 2048) -> float:
-    """kappa of the weight-normalized noise sci sqrt(wht) at the scale of `kernel`, from its autocorrelation on the
-    blank pixels of the central size x size px."""
-    z = np.where(blank, sci * np.sqrt(np.where(blank, wht, 0.0)), 0.0)
-    return correlation_factor(kernel, pixel_autocorrelation(z, blank, size=size))
+def inner_coverage(cov: np.ndarray, edge: int = EDGE) -> np.ndarray:
+    """Pixels of cov farther than `edge` px from its outer border (noise.footprint_inner: holes do not count)."""
+    return footprint_inner(cov, edge)
 
 
 def model_rms(model: str, sci: np.ndarray, wht: np.ndarray, kernel: np.ndarray, blank: np.ndarray,
               use: np.ndarray | None = None, regions: np.ndarray | None = None,
-              min_pixels: int = 5000) -> tuple[np.ndarray, dict]:
-    """Per-pixel rms of a noise model (MODELS), fitted on the pixels in `use` (default all): kappa and the region
-    factors on its blank pixels, aperpy's classes on all its pixels (as aperpy). Returns (rms, fitted parameters)."""
+              min_pixels: int = 40000) -> tuple[np.ndarray, dict]:
+    """Per-pixel rms of a noise model (MODELS), fitted on the pixels in `use` (default all): the region factors on
+    its blank pixels, aperpy's factors on all its pixels (as aperpy). Without a region map the band is one region.
+    Returns (rms, fitted parameters)."""
     use = np.ones(wht.shape, bool) if use is None else use
     good = (wht > 0) & np.isfinite(wht)
+    labels = np.where(good, 0, -1) if regions is None else regions
     base = np.where(good, 1.0 / np.sqrt(np.where(good, wht, 1.0)), np.inf).astype(np.float32)
     if model == "weight":
         return base, {}
-    if model == "weight_corr":
-        k = weight_kappa(sci, wht, kernel, blank & use)
-        return base * np.float32(k), {"kappa": round(k, 4)}
     if model == "aperpy":
-        nf = noise_factors(sci, np.where(use, wht, 0.0), 3)
+        nf = aperpy_factors(sci, np.where(use, wht, 0.0))
         return rescaled_rms(wht, nf), {"thresholds": np.round(nf.thresholds, 2).tolist(),
                                        "factors": np.round(nf.factors, 4).tolist()}
+    if model == "aperpy_regions":
+        nf = aperpy_region_factors(sci, np.where(use, wht, 0.0), labels, min_pixels)
+        return rescaled_rms(wht, nf, labels), {"factor_median": round(float(np.median(nf.region_factors)), 4)}
     if model == "regions":
-        if regions is None:
-            raise ValueError("model 'regions' needs an exposure region map")
-        rn = region_noise_factors(sci, wht, regions, mask=~(blank & use), kernel=kernel, min_pixels=min_pixels, edge=0)
+        rn = region_noise_factors(sci, wht, labels, mask=~(blank & use), kernel=kernel, min_pixels=min_pixels, edge=0)
         m = rn.factors[rn.measured]
-        return region_rms(wht, regions, rn), {"regions_fitted": int(rn.measured.sum()),
-                                              "factor_median": round(float(np.median(m)), 4) if len(m) else None}
+        return region_rms(wht, labels, rn), {"regions_fitted": int(rn.measured.sum()),
+                                             "factor_median": round(float(np.median(m)), 4) if len(m) else None}
     raise ValueError(f"unknown noise model {model!r}: one of {list(MODELS)}")
 
 
@@ -218,7 +248,8 @@ class BandNoise:
 
     Attributes:
         stats: {model: RegionStats of z per exposure region on half B}.
-        tiles: RegionStats of z per tile for `tile_model` (None without tiles).
+        tiles: {model: RegionStats of z per tile on half B} (empty without tiles).
+        summary: {model: noise_stats of z on half B}.
         params: {model: fitted parameters}.
         blank_fraction: blank share of the covered pixels.
         stat: statistical error of one region's (and one tile's) width (percent) and offset (sigma): half_errors of
@@ -226,8 +257,8 @@ class BandNoise:
     """
 
     stats: dict[str, RegionStats]
-    tiles: RegionStats | None
-    tile_model: str
+    tiles: dict[str, RegionStats]
+    summary: dict[str, dict]
     params: dict[str, dict]
     blank_fraction: float
     stat: dict[str, dict] = field(default_factory=dict)
@@ -251,39 +282,45 @@ def half_errors(z: np.ndarray, labels: np.ndarray, blank: np.ndarray, half_b: np
 
 def band_noise(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray | None, kernel: np.ndarray,
                models: Sequence[str] = tuple(MODELS), mask_sigma: float = MASK_SIGMA, cell: int = 64,
-               min_pixels: int = 5000, tile: int = 256, name: str = "band") -> BandNoise:
-    """Width and offset of z per exposure region (and per tile) for each noise model; fits on half A of a cell px
-    checkerboard, scores on half B. Blank sky: z of the weight map above mask_sigma times its width, grown 5 px.
-    Without a region map the whole band is one region and the model 'regions' is skipped."""
+               min_pixels: int = 5000, tile: int = 128, name: str = "band",
+               fit_min_pixels: int = 40000) -> BandNoise:
+    """Width and offset of z per exposure region and per tile, and noise_stats, for each noise model; fits on half A
+    of a cell px checkerboard (regions with at least fit_min_pixels / 2 pixels there: the regions detection fits with
+    fit_min_pixels on all pixels), scores on half B (regions and tiles with at least min_pixels blank pixels). Blank sky: noise.blank_sky of z for the weight map, upper clip
+    mask_sigma. Without a region map the whole band is one region (warning)."""
     cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
     sci = np.where(cov, sci, 0.0).astype(np.float32)
     base = np.where(cov, 1.0 / np.sqrt(np.where(cov, wht, 1.0)), np.inf)
     z_weight = smoothed_snr(sci, base, kernel)
-    blank = blank_sky(z_weight, cov, mask_sigma)
+    inner = inner_coverage(cov)
+    blank = blank_sky(z_weight, inner, high=mask_sigma).mask
     half_b = checkerboard(sci.shape, cell)
+    check(log, regions is not None, "%s: no exposure region map: the band is one region", name)
     labels = np.where(cov, 0, -1) if regions is None else regions
+    tiles_lab = tile_labels(sci.shape, tile) if tile else None
+    tile_min = min(min_pixels, tile * tile // 8) if tile else 0
     stat = {"regions": half_errors(z_weight, labels, blank, half_b, min_pixels)}
     if tile:
-        stat["tiles"] = half_errors(z_weight, tile_labels(sci.shape, tile), blank, half_b, min(min_pixels, tile * tile // 8))
+        stat["tiles"] = half_errors(z_weight, tiles_lab, blank, half_b, tile_min)
     del z_weight
     log.debug("%s: statistical error of one region %s, of one tile %s", name, stat["regions"], stat.get("tiles"))
-    stats, params, tiles = {}, {}, None
-    todo = [m for m in models if m != "regions" or regions is not None]
-    check(log, todo == list(models), "%s: no exposure region map, model 'regions' skipped", name)
-    for m in todo:
-        rms, params[m] = model_rms(m, sci, wht, kernel, blank, use=~half_b, regions=regions, min_pixels=min_pixels)
+    stats, tiles, summary, params = {}, {}, {}, {}
+    for m in (m for m in models if m not in DETECTION_ONLY):
+        rms, params[m] = model_rms(m, sci, wht, kernel, blank, use=~half_b, regions=regions,
+                                   min_pixels=fit_min_pixels // 2)
         z = smoothed_snr(sci, rms, kernel)
         stats[m] = region_stats(z, labels, blank & half_b, min_pixels)
+        if tile:
+            tiles[m] = region_stats(z, tiles_lab, blank & half_b, tile_min)
+        summary[m] = noise_stats(z, inner & half_b, mask_sigma)
         s = stats[m].summary()
-        log.info("%s %-11s: %d regions, width median %.3f, rms %.2f%%; offset %+.3f sigma, scatter %.3f %s", name, m,
+        log.info("%s %-14s: %d regions, width median %.3f, rms %.2f%%; offset %+.3f sigma, scatter %.3f %s", name, m,
                  s["regions"], s.get("width_median", np.nan), s.get("width_rms_pct", np.nan),
                  s.get("offset_mean", np.nan), s.get("offset_rms", np.nan), params[m] or "")
-        if tile and m == todo[-1]:
-            tiles = region_stats(z, tile_labels(sci.shape, tile), blank & half_b, min(min_pixels, tile * tile // 8))
     if "regions" in stats and len(stats["regions"].ids):
         check_range(log, f"{name}: median width of z with the region model", float(np.median(stats["regions"].width)),
                     0.95, 1.05, why="its factors are fitted on the other half of the same regions")
-    return BandNoise(stats=stats, tiles=tiles, tile_model=todo[-1], params=params,
+    return BandNoise(stats=stats, tiles=tiles, summary=summary, params=params,
                      blank_fraction=float(blank[cov].mean()), stat=stat)
 
 
@@ -294,33 +331,65 @@ class DetectionNoise:
     Attributes:
         model: the noise model.
         stats: RegionStats of G per joint exposure region.
-        width_all, offset_all: of G on all blank pixels.
+        tiles: RegionStats of G per tile (None without tiles).
+        noise: noise_stats of G.
         false, data: {threshold: groups of at least min_area px} in the negated G and in G.
-        kappa: per band (weight_corr: weight_kappa; others: the detection image's, None without).
         positions: (N, 2) row, column of the false groups at the first threshold.
+        equal_false: {"target", "threshold", "false", "data", "data_range"}: the threshold with at most `target` false
+            groups and the detections there; data_range: the detections at target + sqrt(target) and target -
+            sqrt(target) false groups (empty without a target).
         preview, step: G sampled every step px, for figures.
         hist_blank, hist_negated: counts of G on blank sky and of the negated G, on HIST_BINS.
     """
 
     model: str
     stats: RegionStats
-    width_all: float
-    offset_all: float
+    tiles: RegionStats | None
+    noise: dict
     false: dict[float, int]
     data: dict[float, int]
-    kappa: list[float] | None
     positions: np.ndarray
     preview: np.ndarray
     step: int
     hist_blank: np.ndarray
     hist_negated: np.ndarray
+    equal_false: dict = field(default_factory=dict)
 
     def summary(self) -> dict:
-        return {"g_width_all": round(self.width_all, 4), "g_offset_all": round(self.offset_all, 4),
+        return {"g": {k: round(float(v), 6 if k.startswith("below") else 4) for k, v in self.noise.items()},
                 **{"g_" + k: v for k, v in self.stats.summary().items()},
+                **({} if self.tiles is None else {"g_tiles_" + k: v for k, v in self.tiles.summary().items()}),
                 "false_groups": {f"{t:g}": n for t, n in self.false.items()},
                 "data_groups": {f"{t:g}": n for t, n in self.data.items()},
-                "kappa": None if self.kappa is None else [round(float(k), 3) for k in self.kappa]}
+                "equal_false": self.equal_false}
+
+
+def threshold_for_false(neg: np.ndarray, valid: np.ndarray, target: int, min_area: int = 5, lo: float = 2.0,
+                        hi: float = 40.0, iters: int = 30) -> float:
+    """The lowest threshold on G (to 1e-8 of the bracket) with at most `target` connected groups of at least min_area
+    px of valid pixels in the negated G, by bisection (the count falls with the threshold)."""
+    if _groups((neg > hi) & valid, min_area)[0] > target:
+        raise ValueError(f"more than {target} false groups even above {hi}")
+    for _ in range(iters):
+        mid = 0.5 * (lo + hi)
+        if _groups((neg > mid) & valid, min_area)[0] > target:
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
+def _equal_false(g: np.ndarray, neg: np.ndarray, valid: np.ndarray, target: int, min_area: int) -> dict:
+    """threshold_for_false at target and target +- sqrt(target), and the detections in G there."""
+    out = {"target": int(target)}
+    data = []
+    for n in (target + np.sqrt(target), target, max(target - np.sqrt(target), 0)):
+        t = threshold_for_false(neg, valid, round(float(n)), min_area)
+        data.append(_groups((g > t) & valid, min_area)[0])
+        if n == target:
+            out.update(threshold=round(t, 4), false=_groups((neg > t) & valid, min_area)[0], data=data[-1])
+    out["data_range"] = [data[0], data[2]]
+    return out
 
 
 def _groups(mask: np.ndarray, min_area: int) -> tuple[int, np.ndarray]:
@@ -335,67 +404,66 @@ def _groups(mask: np.ndarray, min_area: int) -> tuple[int, np.ndarray]:
     return len(keep), pos
 
 
-def model_bands(bands: Bands, model: str, kernel: np.ndarray, mask_sigma: float = MASK_SIGMA) -> tuple[Bands, str, list | None]:
-    """The bands and the DetectConfig noise of a model: weight_corr and aperpy as weights rescaled by kappa^2 or the
-    class factor^2 with noise 'weight'; regions as the bands with their region maps."""
-    if model == "regions":
-        return bands, "regions", None
-    scis, whts, kappas = {}, {}, []
+def model_bands(bands: Bands, model: str, min_pixels: int = 40000) -> tuple[Bands, str]:
+    """The bands and the DetectConfig noise of a model: aperpy and aperpy_regions as weights rescaled by their
+    factors^2 with noise 'weight'; regions as the bands with their region maps."""
+    if model in ("regions", "regions_sky"):
+        return bands, "regions"
+    scis, whts = {}, {}
     for i, b in enumerate(bands.names):
         sci, wht = bands.read_band(i)
         scis[b] = sci
         if model == "weight":
             whts[b] = wht
-        elif model == "weight_corr":
-            cov = wht > 0
-            base = np.where(cov, 1.0 / np.sqrt(np.where(cov, wht, 1.0)), np.inf)
-            k = weight_kappa(sci, wht, kernel, blank_sky(smoothed_snr(sci, base, kernel), cov, mask_sigma))
-            kappas.append(k)
-            whts[b] = (wht / k ** 2).astype(np.float32)
-        elif model == "aperpy":
-            rms = rescaled_rms(wht, noise_factors(sci, wht, 3))
-            whts[b] = np.where(np.isfinite(rms), 1.0 / np.where(np.isfinite(rms), rms, 1.0) ** 2, 0.0).astype(np.float32)
-        else:
-            raise ValueError(f"unknown noise model {model!r}: one of {list(MODELS)}")
-    return Bands.from_arrays(scis, whts=whts), "weight", kappas or None
+            continue
+        rms, _ = model_rms(model, sci, wht, np.ones((1, 1)), np.ones(wht.shape, bool), regions=bands.region_window(i),
+                           min_pixels=min_pixels)
+        whts[b] = np.where(np.isfinite(rms), 1.0 / np.where(np.isfinite(rms), rms, 1.0) ** 2, 0.0).astype(np.float32)
+    return Bands.from_arrays(scis, whts=whts), "weight"
 
 
 def detection_noise(bands: Bands, bank: Sequence, cfg: DetectConfig, model: str, joint: np.ndarray,
                     thresholds: Sequence[float] = (4.0, 5.0), min_area: int = 5, mask_sigma: float = MASK_SIGMA,
-                    edge: int = 20, min_pixels: int = 5000, preview: int = 1024) -> DetectionNoise:
-    """G with a noise model: width and offset per joint exposure region on blank sky (G <= mask_sigma grown 5 px,
-    edge px inside the common coverage), groups of the negated G and of G above each threshold."""
-    from scipy import ndimage
-
+                    edge: int = EDGE, min_pixels: int = 5000, tile: int = 128, preview: int = 1024,
+                    equal_false: int | None = None) -> DetectionNoise:
+    """G with a noise model: width and offset per joint exposure region and per tile on blank sky (noise.blank_sky of
+    G, upper clip mask_sigma, edge px inside the common coverage), noise_stats of G, groups of the negated G and of G
+    above each threshold, and with `equal_false` the threshold with that many false groups and the detections there
+    (default: the false groups at the first threshold)."""
     from onecat.detimage import DetectionImage
-    from onecat.significance import gaussian_kernel
 
-    kernel = gaussian_kernel(cfg.kernel_fwhm)
-    bnd, noise, kappas = model_bands(bands, model, kernel, mask_sigma)
-    dcfg = replace(cfg, noise=noise)
+    if model not in MODELS:
+        raise ValueError(f"unknown noise model {model!r}: one of {list(MODELS)}")
+    bnd, noise = model_bands(bands, model, cfg.region_min_pixels)
+    dcfg = replace(cfg, noise=noise, subtract_sky=model == "regions_sky")
     det = DetectionImage.build(bnd, bank, dcfg)
     neg = DetectionImage.build(bnd, bank, dcfg, negate=True, like=det)
     cov = np.all([bands.read_band(i)[1] > 0 for i in range(len(bands.names))], axis=0)
-    blank = blank_sky(det.g, cov, mask_sigma, edge=edge, unit=1.0) & (joint >= 0)
-    stats = region_stats(det.g, joint, blank, min_pixels)
-    med, wid = lower_half(np.sort(det.g[blank]))
+    inner = inner_coverage(cov, edge)
+    bs = blank_sky(det.g, inner, high=mask_sigma)
+    stats = region_stats(det.g, joint, bs.mask & (joint >= 0), min_pixels)
+    tiles = region_stats(det.g, tile_labels(det.g.shape, tile), bs.mask, min(min_pixels, tile * tile // 8)) \
+        if tile else None
     false, data, positions = {}, {}, np.zeros((0, 2))
     for j, t in enumerate(thresholds):
         false[float(t)], pos = _groups((neg.g > t) & cov, min_area)
         data[float(t)], _ = _groups((det.g > t) & cov, min_area)
         if j == 0:
             positions = pos
-    inner = cov & (ndimage.distance_transform_edt(cov) > edge)
     step = max(1, max(det.g.shape) // preview)
-    out = DetectionNoise(model=model, stats=stats, width_all=wid, offset_all=med / wid, false=false, data=data,
-                         kappa=kappas if kappas is not None else (None if det.kappa is None else list(det.kappa)),
-                         positions=positions, preview=det.g[::step, ::step].copy(), step=step,
-                         hist_blank=np.histogram(det.g[blank], HIST_BINS)[0],
-                         hist_negated=np.histogram(neg.g[inner], HIST_BINS)[0])
-    s = out.summary()
-    log.info("detection %-11s: G width %.3f, offset %+.3f; per joint region width rms %.2f%%, offset scatter %.3f; "
-             "false groups %s, data groups %s", model, s["g_width_all"], s["g_offset_all"], s.get("g_width_rms_pct", np.nan),
-             s.get("g_offset_rms", np.nan), s["false_groups"], s["data_groups"])
+    target = false[float(thresholds[0])] if equal_false is None else equal_false
+    eq = _equal_false(det.g, neg.g, cov, target, min_area) if target > 0 else {}
+    out = DetectionNoise(model=model, stats=stats, tiles=tiles, noise=noise_stats(det.g, inner, mask_sigma),
+                         false=false, data=data, positions=positions, preview=det.g[::step, ::step].copy(), step=step,
+                         hist_blank=np.histogram(det.g[bs.mask], HIST_BINS)[0],
+                         hist_negated=np.histogram(neg.g[inner], HIST_BINS)[0], equal_false=eq)
+    s, g = out.summary(), out.noise
+    log.info("detection %-14s: G width %.3f (mad %.3f, clipped std %.3f), offset %+.3f (clipped mean %+.3f, mode "
+             "%+.3f); per joint region width rms %.2f%%, offset scatter %.3f; tiles width rms %.2f%%, offset scatter "
+             "%.3f; below -5: %.1f x Gaussian; false groups %s, data groups %s; equal false %s", model, g["width_p16"],
+             g["width_mad"], g["width_clipped_std"], g["offset_median"], g["offset_clipped_mean"], g["offset_mode"],
+             s.get("g_width_rms_pct", np.nan), s.get("g_offset_rms", np.nan), s.get("g_tiles_width_rms_pct", np.nan),
+             s.get("g_tiles_offset_rms", np.nan), g["below_5_vs_gauss"], s["false_groups"], s["data_groups"], eq)
     return out
 
 
@@ -414,15 +482,15 @@ def _cmap():
 
 
 def band_figure(results: Mapping[str, BandNoise], regions: Mapping[str, np.ndarray], path: str | Path,
-                quantity: str = "width", title: str = "", tile: int = 256) -> Path:
-    """Maps per band (rows) and model (columns, then the tiles of the last model): width / median - 1 (%) or offset
-    (sigma), per exposure region on half B; gray: too few blank pixels."""
+                quantity: str = "width", title: str = "") -> Path:
+    """Maps per band (rows) and model (columns): width / median - 1 (%) or offset (sigma), per exposure region on
+    half B; gray: too few blank pixels."""
     plt = _plt()
     cmap = _cmap()
     lim, scale, unit = (20.0, 100.0, "z width / model median - 1 (%)") if quantity == "width" else \
         (0.15, 1.0, "z offset, median / width (sigma)")
     names = list(results)
-    ncol = max((len(r.stats) if quantity == "width" else 1) + (r.tiles is not None) for r in results.values())
+    ncol = max(1, max(len(r.stats) for r in results.values()))
     fig, axes = plt.subplots(len(names), ncol, figsize=(3.3 * ncol, 3.4 * len(names)), squeeze=False,
                              constrained_layout=True)
     im = None
@@ -430,17 +498,13 @@ def band_figure(results: Mapping[str, BandNoise], regions: Mapping[str, np.ndarr
         r = results[b]
         lab = regions[b]
         step = max(1, max(lab.shape) // 1024)
-        shown = r.stats if quantity == "width" else {r.tile_model: r.stats[r.tile_model]}   # offsets: model-independent
-        panels = [(m, s, lab, r.stat.get("regions", {})) for m, s in shown.items()]
-        if r.tiles is not None:
-            panels.append((f"{r.tile_model}, {tile} px tiles", r.tiles, tile_labels(lab.shape, tile),
-                           r.stat.get("tiles", {})))
+        err = r.stat.get("regions", {})
         for ax in row:
             ax.set_axis_off()
-        for ax, (m, s, labels, err) in zip(row, panels, strict=False):
+        for ax, (m, s) in zip(row, r.stats.items(), strict=False):
             ax.set_axis_on()
             vals = s.width / np.median(s.width) - 1 if quantity == "width" else s.offset
-            im = ax.imshow(scale * s.paint(labels[::step, ::step], vals), origin="lower", cmap=cmap, vmin=-lim,
+            im = ax.imshow(scale * s.paint(lab[::step, ::step], vals), origin="lower", cmap=cmap, vmin=-lim,
                            vmax=lim, interpolation="nearest")
             sm = s.summary()
             t = (f"rms {sm['width_rms_pct']}% (stat. {err.get('width_pct')}%), median {sm['width_median']:.3f}"
@@ -459,6 +523,49 @@ def band_figure(results: Mapping[str, BandNoise], regions: Mapping[str, np.ndarr
     return path
 
 
+def maps_figure(det: Mapping[str, DetectionNoise], bands: Mapping[str, BandNoise], shape: tuple[int, int], tile: int,
+                path: str | Path, title: str = "") -> Path:
+    """Tile maps, one row per model: the width of G and of z per band relative to their median (%), and their offset
+    (median / width, sigma); the titles give the median width, which is 1 for a calibrated model."""
+    plt = _plt()
+    cmap = _cmap()
+    models = list(det)
+    ncol = 2 * (1 + len(bands))
+    fig, axes = plt.subplots(len(models), ncol, figsize=(2.6 * ncol, 2.9 * len(models)), squeeze=False,
+                             constrained_layout=True)
+    lab = tile_labels(shape, tile)[::tile, ::tile]
+    im_w = im_o = None
+    for row, m in zip(axes, models, strict=True):
+        panels = [("G", det[m].tiles)] + [(b.upper(), bn.tiles.get(m)) for b, bn in bands.items()]
+        for k, (name, s) in enumerate(panels):
+            aw, ao = row[2 * k], row[2 * k + 1]
+            for ax in (aw, ao):
+                ax.set_xticks([])
+                ax.set_yticks([])
+            if s is None or not len(s.ids):
+                aw.set_axis_off()
+                ao.set_axis_off()
+                continue
+            sm = s.summary()
+            im_w = aw.imshow(100 * s.paint(lab, s.width / np.median(s.width) - 1), origin="lower", cmap=cmap,
+                             vmin=-15, vmax=15, interpolation="nearest")
+            im_o = ao.imshow(s.paint(lab, s.offset), origin="lower", cmap=cmap, vmin=-0.3, vmax=0.3,
+                             interpolation="nearest")
+            aw.set_title(f"{MODELS.get(m, m) if k == 0 else ''}\n{name} width: median {sm['width_median']:.3f}, "
+                         f"rms {sm['width_rms_pct']}%", fontsize=7.5, loc="left")
+            ao.set_title(f"{name} offset: mean {sm['offset_mean']:+.3f}, rms {sm['offset_rms']:.3f}", fontsize=7.5)
+    if im_w is not None:
+        fig.colorbar(im_w, ax=axes[:, 0::2], shrink=0.6, label=f"width per {tile} px tile / median - 1 (%)",
+                     location="left")
+        fig.colorbar(im_o, ax=axes[:, 1::2], shrink=0.6, label="offset per tile, median / width (sigma)",
+                     location="right")
+    fig.suptitle(title, fontsize=10)
+    path = Path(path)
+    fig.savefig(path, dpi=90)
+    plt.close(fig)
+    return path
+
+
 def detection_figure(results: Mapping[str, DetectionNoise], joint: np.ndarray, path: str | Path,
                      title: str = "", min_area: int = 5) -> Path:
     """One column per model: G width and G offset per joint region, G with the false groups, G histograms."""
@@ -467,19 +574,21 @@ def detection_figure(results: Mapping[str, DetectionNoise], joint: np.ndarray, p
     fig, axes = plt.subplots(4, len(results), figsize=(4 * len(results), 16.5), squeeze=False, constrained_layout=True)
     centers = 0.5 * (HIST_BINS[1:] + HIST_BINS[:-1])
     gauss = np.exp(-0.5 * centers ** 2) / np.sqrt(2 * np.pi)
+    im0 = im1 = None
     for j, (m, d) in enumerate(results.items()):
-        s = d.summary()
+        s, g = d.summary(), d.noise
         lab = joint[::d.step, ::d.step]
-        ax = axes[0, j]
-        im0 = ax.imshow(100 * d.stats.paint(lab, d.stats.width / np.median(d.stats.width) - 1), origin="lower",
-                        cmap=cmap, vmin=-15, vmax=15, interpolation="nearest")
-        ax.set_title(f"{MODELS.get(m, m)}\nG width per joint region: rms {s['g_width_rms_pct']}%, median "
-                     f"{s['g_width_median']:.3f}", fontsize=9)
-        ax = axes[1, j]
-        im1 = ax.imshow(d.stats.paint(lab, d.stats.offset), origin="lower", cmap=cmap, vmin=-0.15, vmax=0.15,
-                        interpolation="nearest")
-        ax.set_title(f"G offset per joint region: mean {s['g_offset_mean']:+.3f},\nscatter {s['g_offset_rms']:.3f}, "
-                     f"range {s['g_offset_range'][0]:+.3f} to {s['g_offset_range'][1]:+.3f}", fontsize=9)
+        if s.get("g_regions"):
+            ax = axes[0, j]
+            im0 = ax.imshow(100 * d.stats.paint(lab, d.stats.width / np.median(d.stats.width) - 1), origin="lower",
+                            cmap=cmap, vmin=-15, vmax=15, interpolation="nearest")
+            ax.set_title(f"{MODELS.get(m, m)}\nG width per joint region: rms {s['g_width_rms_pct']}%, median "
+                         f"{s['g_width_median']:.3f}", fontsize=9)
+            ax = axes[1, j]
+            im1 = ax.imshow(d.stats.paint(lab, d.stats.offset), origin="lower", cmap=cmap, vmin=-0.15, vmax=0.15,
+                            interpolation="nearest")
+            ax.set_title(f"G offset per joint region: mean {s['g_offset_mean']:+.3f},\nscatter {s['g_offset_rms']:.3f}, "
+                         f"range {s['g_offset_range'][0]:+.3f} to {s['g_offset_range'][1]:+.3f}", fontsize=9)
         ax = axes[2, j]
         ax.imshow(np.clip(d.preview, -3, 8), origin="lower", cmap="gray_r", vmin=-3, vmax=8, interpolation="nearest")
         t0 = next(iter(d.false))
@@ -487,9 +596,11 @@ def detection_figure(results: Mapping[str, DetectionNoise], joint: np.ndarray, p
             ax.scatter(d.positions[:, 1] / d.step, d.positions[:, 0] / d.step, s=22, facecolors="none",
                        edgecolors="#d62728", lw=0.8, label=f"negated G > {t0:g}")
             ax.legend(loc="upper right", fontsize=8, framealpha=0.8)
-        f, n = s["false_groups"], s["data_groups"]
+        f, n, eq = s["false_groups"], s["data_groups"], d.equal_false
         ax.set_title(f"G and the false groups (negated G, >= {min_area} px)\n" +
-                     ", ".join(f"> {t}: {f[t]} (data {n[t]})" for t in f), fontsize=9)
+                     ", ".join(f"> {t}: {f[t]} (data {n[t]})" for t in f) +
+                     (f"\n{eq['target']} false at G > {eq['threshold']:.2f}: data {eq['data']} "
+                      f"({eq['data_range'][0]}-{eq['data_range'][1]})" if eq else ""), fontsize=9)
         ax = axes[3, j]
         for h, lbl, col in ((d.hist_blank, "data, blank sky", "#1f77b4"), (d.hist_negated, "negated, all", "#d62728")):
             ax.step(centers, np.maximum(h / max(h.sum(), 1) / np.diff(HIST_BINS), 1e-9), where="mid", color=col,
@@ -501,18 +612,54 @@ def detection_figure(results: Mapping[str, DetectionNoise], joint: np.ndarray, p
         ax.set_xlabel("G (sigma)")
         ax.set_ylabel("density")
         ax.legend(fontsize=8, frameon=False)
-        ax.set_title(f"G histograms; blank-sky width {s['g_width_all']:.3f}, offset {s['g_offset_all']:+.3f}",
+        ax.set_title(f"G histograms; blank-sky width {g['width_p16']:.3f}, offset {g['offset_median']:+.3f}",
                      fontsize=9)
     for ax in axes[:3].ravel():
         ax.set_xticks([])
         ax.set_yticks([])
-    fig.colorbar(im0, ax=axes[0], shrink=0.8, label="G width / median - 1 (%)")
-    fig.colorbar(im1, ax=axes[1], shrink=0.8, label="G offset (sigma)")
+    if im0 is not None:
+        fig.colorbar(im0, ax=axes[0], shrink=0.8, label="G width / median - 1 (%)")
+        fig.colorbar(im1, ax=axes[1], shrink=0.8, label="G offset (sigma)")
     fig.suptitle(title, fontsize=11)
     path = Path(path)
     fig.savefig(path, dpi=90)
     plt.close(fig)
     return path
+
+
+def stats_table(det: Mapping[str, DetectionNoise], bands: Mapping[str, BandNoise]) -> str:
+    """Markdown tables of noise_stats per model: G, then every band."""
+    keys = [("width_p16", "width p16", ".3f"), ("width_mad", "width MAD", ".3f"),
+            ("width_clipped_std", "width clipped std", ".3f"), ("width_upper", "width upper", ".3f"),
+            ("offset_median", "offset median", "+.3f"), ("offset_clipped_mean", "offset clipped mean", "+.3f"),
+            ("offset_mode", "offset mode", "+.3f")] + \
+        [(f"below_{k:g}_vs_gauss", f"below -{k:g} / Gaussian", ".2f") for k in TAILS]
+    out = []
+    blocks = [("G", {m: d.noise for m, d in det.items()}, True)] + \
+        [(b, bn.summary, False) for b, bn in bands.items()]
+    for name, rows, is_g in blocks:
+        extra = ["tiles width rms (%)", "tiles offset rms", "false > 4", "false > 5", "threshold at equal false",
+                 "detections at equal false (range)"] if is_g else \
+            ["regions width rms (%)", "regions offset rms", "tiles width rms (%)", "tiles offset rms"]
+        out.append(f"\n### {name.upper()}\n")
+        out.append("| model | " + " | ".join(k[1] for k in keys) + " | " + " | ".join(extra) + " |")
+        out.append("|---" * (1 + len(keys) + len(extra)) + "|")
+        for m, st in rows.items():
+            cells = [format(st[k], f) for k, _, f in keys]
+            if is_g:
+                s = det[m].summary()
+                eq = s["equal_false"]
+                cells += [str(s.get("g_tiles_width_rms_pct")), str(s.get("g_tiles_offset_rms")),
+                          str(s["false_groups"].get("4")), str(s["false_groups"].get("5")),
+                          f"{eq['threshold']:.2f} ({eq['target']} false)" if eq else "",
+                          f"{eq['data']} ({eq['data_range'][0]}-{eq['data_range'][1]})" if eq else ""]
+            else:
+                r, t = bands[name].stats[m].summary(), (bands[name].tiles[m].summary() if m in bands[name].tiles
+                                                        else {})
+                cells += [str(r.get("width_rms_pct")), str(r.get("offset_rms")), str(t.get("width_rms_pct")),
+                          str(t.get("offset_rms"))]
+            out.append(f"| {MODELS.get(m, m)} | " + " | ".join(cells) + " |")
+    return "\n".join(out) + "\n"
 
 
 @dataclass(frozen=True)
@@ -522,12 +669,14 @@ class NoiseCheckConfig:
     Attributes:
         name, out, cache: run name, output directory, section cache (onecat.section.cut_section; a cache that holds
             <band>_sci.npy, <band>_wht.npy and <band>_regions.npy needs no mosaics).
-        sci, wht, regions: file patterns with {key} and {band}, as in the strategy configs (regions: mophongo PSF
-            region maps, GeoJSON; optional).
+        sci, wht, regions: file patterns with {key} and {band}, as in the strategy configs (regions: regionmap
+            exposure region maps, GeoJSON; optional).
         bands: {band: file-name key}. region: (x0, y0, width, height) in mosaic pixels, zero-based.
-        models: noise models (MODELS). thresholds, min_area: false groups. mask_sigma: blank sky for the scores.
-        min_pixels: blank pixels a region needs. cell: checkerboard cell (px). tile: tile size (px; 0: none).
+        models: noise models (MODELS). thresholds, min_area: false groups. mask_sigma: upper clip of the blank sky.
+        min_pixels: blank pixels a region needs to be scored (fits: detect.region_min_pixels, as detection).
+        cell: checkerboard cell (px). tile: tile size of the maps (px; 0: none).
         detect: DetectConfig of the detection images (its noise is set per model).
+        mock: with it (the TOML table [mock]) the run is a mock check (run_mock) learned from the section.
     """
 
     name: str
@@ -544,9 +693,10 @@ class NoiseCheckConfig:
     mask_sigma: float = MASK_SIGMA
     min_pixels: int = 5000
     cell: int = 64
-    tile: int = 256
+    tile: int = 128
     detect: DetectConfig = field(default_factory=DetectConfig)
     source: Path | None = None
+    mock: MockConfig | None = None
 
     @classmethod
     def load(cls, path: str | Path) -> NoiseCheckConfig:
@@ -554,6 +704,7 @@ class NoiseCheckConfig:
         d = tomllib.loads(path.read_text())
         rel = lambda p: (path.parent / p).resolve() if not Path(p).is_absolute() else Path(p)
         data, chk = d["data"], d.get("check", {})
+        mock = MockConfig(**d["mock"]) if "mock" in d else None
         unknown = set(chk) - {"models", "thresholds", "min_area", "mask_sigma", "min_pixels", "cell", "tile"}
         if unknown:
             raise ValueError(f"[check]: unknown keys {sorted(unknown)}")
@@ -561,16 +712,241 @@ class NoiseCheckConfig:
                   wht=str(rel(data["wht"])), regions=str(rel(data["regions"])) if "regions" in data else None,
                   bands={b.lower(): k for b, k in data["bands"].items()},
                   region=tuple(int(v) for v in data["region"]),
-                  detect=DetectConfig(**d.get("detect", {})), source=path,
+                  detect=DetectConfig(**d.get("detect", {})), source=path, mock=mock,
                   **{k: v for k, v in chk.items()})
         if set(cfg.models) - set(MODELS):
             raise ValueError(f"[check] models: unknown {sorted(set(cfg.models) - set(MODELS))}; known {list(MODELS)}")
         return cfg
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Mock check: the noise models on a survey mock learned from the section, scored against the true sources.
+# ---------------------------------------------------------------------------------------------------------------------
+@dataclass
+class MockConfig:
+    """The [mock] table of a noise-check config.
+
+    Attributes:
+        bands: Band names of the mock; with more names than data bands the data bands' noise repeats (default the
+            data bands).
+        seed: Random seed.
+        sky: Add the data's sky per exposure region (else blank-sky median 0 in every region).
+        source_density: Sources per px^2 (noisemock.SOURCE_DENSITY: 14000 per 2048^2).
+        real_snr: Noiseless S/N over the bands (SurveyMock.source_snr) of the sources that count as recovered when
+            their pixel lies in a group of G above the threshold.
+        false_snr: A group whose peak has a noiseless S/N over the bands (SurveyMock.snr_map) below this is false: the
+            noise made it.
+        target: False groups of the equal-false comparison (default: those of the first model at the first threshold).
+    """
+
+    bands: list[str] | None = None
+    seed: int = 1
+    sky: bool = True
+    source_density: float = 14000 / 2048**2
+    real_snr: float = 2.0
+    false_snr: float = 1.0
+    target: int | None = None
+
+
+@dataclass
+class TruthCheck:
+    """One noise model on the mock, scored against the true sources (truth_check).
+
+    Attributes:
+        model: Noise model.
+        noise: noise_stats of G on the mock.
+        groups, false, estimated, recovered: per threshold, groups of G (at least min_area px), groups whose peak
+            has a noiseless S/N below false_snr, groups of the negated G (the model's own estimate of the false
+            groups), real sources inside a group.
+        equal_false: threshold with `target` false groups, the groups and real sources recovered there, and the
+            recovered sources at target -+ sqrt(target) false groups.
+    """
+
+    model: str
+    noise: dict
+    groups: dict[float, int]
+    false: dict[float, int]
+    estimated: dict[float, int]
+    recovered: dict[float, int]
+    equal_false: dict
+
+    def summary(self) -> dict:
+        return {"model": self.model, "noise": {k: round(float(v), 4) for k, v in self.noise.items()},
+                "groups": self.groups, "false": self.false, "estimated": self.estimated, "recovered": self.recovered,
+                "equal_false": self.equal_false}
+
+
+def truth_counts(g: np.ndarray, valid: np.ndarray, t: float, min_area: int, snr0: np.ndarray, false_snr: float,
+                 iy: np.ndarray, ix: np.ndarray) -> tuple[int, int, int]:
+    """(groups, false groups, real sources recovered) of G > t inside `valid`: groups of at least min_area px; a
+    group is false when the noiseless S/N snr0 at its peak in G is below false_snr; a real source (iy, ix) is
+    recovered when its pixel lies in a group."""
+    from scipy import ndimage
+
+    lab, n = ndimage.label((g > t) & valid)
+    keep = np.bincount(lab.ravel(), minlength=n + 1) >= min_area
+    keep[0] = False
+    ids = np.nonzero(keep)[0]
+    peaks = np.array(ndimage.maximum_position(g, lab, ids), int).reshape(-1, 2)
+    false = int(np.sum(snr0[peaks[:, 0], peaks[:, 1]] < false_snr)) if len(ids) else 0
+    return len(ids), false, int(keep[lab[iy, ix]].sum())
+
+
+def threshold_for_truth(g: np.ndarray, valid: np.ndarray, target: int, min_area: int, snr0: np.ndarray,
+                        false_snr: float, iy: np.ndarray, ix: np.ndarray, lo: float = 2.0, hi: float = 15.0) -> float:
+    """The threshold on G with `target` false groups (truth_counts; bisection, the false count falls with t)."""
+    for _ in range(30):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if truth_counts(g, valid, mid, min_area, snr0, false_snr, iy, ix)[1] > target else (lo, mid)
+    return hi
+
+
+def truth_check(mock, bank: Sequence, cfg: DetectConfig, model: str, kernel: np.ndarray,
+                thresholds: Sequence[float] = (4.0, 5.0), min_area: int = 5, real_snr: float = 2.0,
+                false_snr: float = 1.0, target: int | None = None, edge: int = EDGE,
+                snr0: np.ndarray | None = None) -> TruthCheck:
+    """A noise model on a survey mock (noisemock.survey_mock): G and the negated G as in detection_noise, its
+    false groups (noiseless S/N below false_snr at their peak) against the model's own estimate from the negated G,
+    and the real sources (noiseless S/N >= real_snr) recovered at an equal number of false groups. snr0: the mock's
+    snr_map, if already made."""
+    from onecat.detimage import DetectionImage
+
+    if model not in MODELS:
+        raise ValueError(f"unknown noise model {model!r}: one of {list(MODELS)}")
+    bands = mock.bands().remove_bad_pixels()
+    bnd, noise = model_bands(bands, model, cfg.region_min_pixels)
+    dcfg = replace(cfg, noise=noise, subtract_sky=model == "regions_sky")
+    det = DetectionImage.build(bnd, bank, dcfg)
+    neg = DetectionImage.build(bnd, bank, dcfg, negate=True, like=det)
+    cov = np.all([bands.read_band(i)[1] > 0 for i in range(len(bands.names))], axis=0)
+    valid = inner_coverage(cov, edge)
+    snr0 = mock.snr_map(kernel) if snr0 is None else snr0
+    real = mock.source_snr(kernel, snr0) >= real_snr
+    iy, ix = mock.truth["y"][real].astype(int), mock.truth["x"][real].astype(int)
+
+    def counts(t: float) -> tuple[int, int, int]:
+        return truth_counts(det.g, valid, t, min_area, snr0, false_snr, iy, ix)
+
+    def find(n: int) -> float:
+        return threshold_for_truth(det.g, valid, n, min_area, snr0, false_snr, iy, ix)
+
+    groups, false, est, rec = {}, {}, {}, {}
+    for t in thresholds:
+        groups[float(t)], false[float(t)], rec[float(t)] = counts(t)
+        est[float(t)], _ = _groups((neg.g > t) & valid, min_area)
+    target = false[float(thresholds[0])] if target is None else target
+    eq = {}
+    if target > 0:
+        t_eq = find(target)
+        n_g, n_f, n_r = counts(t_eq)
+        span = [find(max(0, round(target + d * np.sqrt(target)))) for d in (-1, 1)]
+        eq = {"target": int(target), "threshold": round(t_eq, 3), "groups": n_g, "false": n_f, "recovered": n_r,
+              "recovered_range": [counts(t)[2] for t in span],
+              "estimated": _groups((neg.g > t_eq) & valid, min_area)[0]}
+    out = TruthCheck(model=model, noise=noise_stats(det.g, valid, MASK_SIGMA), groups=groups, false=false,
+                     estimated=est, recovered=rec, equal_false=eq)
+    log.info("mock %-14s: G width %.3f, median %+.3f; false groups %s (negated G estimate %s), real sources "
+             "recovered %s of %d; equal false %s", model, out.noise["width_p16"], out.noise["offset_median"], false,
+             est, rec, int(real.sum()), eq)
+    return out
+
+
+def truth_table(res: Mapping[str, TruthCheck], thresholds: Sequence[float], n_real: int) -> str:
+    """Markdown table of the mock check."""
+    head = ["model", "G width p16", "G median"]
+    for t in thresholds:
+        head += [f"false > {t:g} (true / negated G)", f"recovered > {t:g}"]
+    head += ["threshold at equal false", "recovered at equal false (range)", "negated G at that threshold"]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for m, r in res.items():
+        row = [MODELS[m], f"{r.noise['width_p16']:.3f}", f"{r.noise['offset_median']:+.3f}"]
+        for t in thresholds:
+            row += [f"{r.false[float(t)]} / {r.estimated[float(t)]}", f"{r.recovered[float(t)]}"]
+        e = r.equal_false
+        row += [f"{e['threshold']:.2f} ({e['false']} false)" if e else "",
+                f"{e['recovered']} ({e['recovered_range'][0]}-{e['recovered_range'][1]})" if e else "",
+                f"{e['estimated']}" if e else ""]
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines) + f"\n\nreal sources (noiseless S/N over the bands above the limit): {n_real}\n"
+
+
+def run_mock(cfg: NoiseCheckConfig) -> dict:
+    """The mock check of cfg: learn the noise of every band of the section (noisemock.learn_band_noise), make a
+    survey mock (noisemock.survey_mock) and score every noise model on it (truth_check); writes mock.json and
+    mock.md into cfg.out and returns the content of mock.json."""
+    from onecat.logs import step
+    from onecat.noisemock import learn_band_noise, survey_mock
+    from onecat.section import cut_section
+    from onecat.significance import gaussian_kernel
+    from onecat.strategy import code_version
+    from onecat.templates import default_bank
+
+    mc = cfg.mock
+    out = Path(cfg.out)
+    out.mkdir(parents=True, exist_ok=True)
+    files = {b: (cfg.sci.format(key=k, band=b), cfg.wht.format(key=k, band=b)) for b, k in cfg.bands.items()}
+    region_files = None if cfg.regions is None else \
+        {b: Path(cfg.regions.format(key=k, band=b)) for b, k in cfg.bands.items()}
+    with step(log, "section"):
+        data = cut_section(files, cfg.region, cfg.cache, region_files)
+    kernel = gaussian_kernel(cfg.detect.kernel_fwhm)
+    kernel = kernel / kernel.sum()
+    models = []
+    for i, b in enumerate(data.names):
+        sci, wht = data.read_band(i)
+        reg = data.region_window(i)
+        check(log, reg is not None, "%s: no exposure region map; the mock band has one region", b)
+        with step(log, f"{b}: learn the noise"):
+            models.append(learn_band_noise(b, sci, wht, np.where(wht > 0, 0, -1) if reg is None else reg, kernel,
+                                           cfg.detect.region_min_pixels))
+        mm = models[-1]
+        log.info("%s: kappa %.3f (corr_sigma %.3f px), bad pixels %.4f%%, kernel factors %.3f-%.3f, sky rms %.3g",
+                 b, mm.kappa, mm.corr_sigma, 100 * mm.bad_fraction, mm.kernel_factors.min(), mm.kernel_factors.max(),
+                 float(np.std(mm.sky)))
+    with step(log, "survey mock"):
+        mock = survey_mock(models, kernel, names=mc.bands, sky=mc.sky, seed=mc.seed, source_density=mc.source_density)
+    snr0 = mock.snr_map(kernel)
+    n_real = int((mock.source_snr(kernel, snr0) >= mc.real_snr).sum())
+    bank = default_bank(mock.names)
+    order = [m for m in ("regions_sky", "regions") if m in cfg.models][:1] + cfg.models
+    order = list(dict.fromkeys(order))
+    target, res = mc.target, {}
+    for m in order:
+        with step(log, f"mock detection with noise {m}"):
+            res[m] = truth_check(mock, bank, cfg.detect, m, kernel, cfg.thresholds, cfg.min_area, mc.real_snr,
+                                 mc.false_snr, target, snr0=snr0)
+        if target is None:
+            target = res[m].equal_false.get("target")
+    res = {m: res[m] for m in cfg.models}
+    x0, y0, w, h = cfg.region
+    learned = {mm.name: {"kappa": round(mm.kappa, 4), "corr_sigma": round(mm.corr_sigma, 4),
+                         "bad_fraction": mm.bad_fraction, "kernel_factors": [round(float(v), 4) for v in mm.kernel_factors],
+                         "sky": [float(v) for v in mm.sky]} for mm in models}
+    doc = {"name": cfg.name, "code_version": code_version(), "config": str(cfg.source), "region": list(cfg.region),
+           "data_bands": list(data.names), "mock_bands": mock.names, "seed": mc.seed, "sky": mc.sky,
+           "source_density": mc.source_density, "sources": len(mock.truth["x"]), "real_snr": mc.real_snr,
+           "false_snr": mc.false_snr,
+           "real_sources": n_real, "zero": mock.zero, "learned": learned,
+           "models": {m: r.summary() for m, r in res.items()}}
+    (out / "mock.json").write_text(json.dumps(doc, indent=1, default=float))
+    (out / "mock.md").write_text(
+        f"# Mock check: {cfg.name}\n\nNoise learned from the section {w} x {h} px at ({x0}, {y0}) "
+        f"({', '.join(b.upper() for b in data.names)}); mock bands {', '.join(b.upper() for b in mock.names)}; "
+        f"{len(mock.truth['x'])} sources, flat f_nu; sky per exposure region {'as in the data' if mc.sky else 'zero'}; "
+        f"seed {mc.seed}. False: groups of G (>= {cfg.min_area} px) whose peak has a noiseless S/N over the bands "
+        f"below {mc.false_snr:g}; recovered: sources of noiseless S/N >= {mc.real_snr:g} inside a group; negated G: "
+        f"the model's own estimate of the false groups.\n\n"
+        + truth_table(res, cfg.thresholds, n_real))
+    log.info("wrote %s: mock.json, mock.md", out)
+    return doc
+
+
 def run(cfg: NoiseCheckConfig) -> dict:
-    """Both checks on the section of cfg; writes noise_check.json, regions.ecsv, band_width.png, band_offset.png and
-    detection.png into cfg.out and returns the content of noise_check.json."""
+    """Both checks on the section of cfg; writes noise_check.json, regions.ecsv, stats.md, band_width.png,
+    band_offset.png, maps.png and detection.png into cfg.out and returns the content of noise_check.json. With
+    cfg.mock the run is the mock check (run_mock)."""
+    if cfg.mock is not None:
+        return run_mock(cfg)
     from astropy.table import Table
 
     from onecat.logs import step
@@ -585,58 +961,73 @@ def run(cfg: NoiseCheckConfig) -> dict:
     region_files = None if cfg.regions is None else \
         {b: Path(cfg.regions.format(key=k, band=b)) for b, k in cfg.bands.items()}
     with step(log, "section"):
-        bands = cut_section(files, cfg.region, cfg.cache, region_files)
+        bands = cut_section(files, cfg.region, cfg.cache, region_files).remove_bad_pixels()
     kernel = gaussian_kernel(cfg.detect.kernel_fwhm)
     x0, y0, w, h = cfg.region
     res = {"name": cfg.name, "code_version": code_version(), "config": str(cfg.source), "region": list(cfg.region),
            "bands": list(bands.names), "models": cfg.models, "kernel_fwhm": cfg.detect.kernel_fwhm,
-           "mask_sigma": cfg.mask_sigma, "min_pixels": cfg.min_pixels, "cell": cfg.cell, "band_noise": {},
-           "detection_noise": {}}
+           "mask_sigma": cfg.mask_sigma, "min_pixels": cfg.min_pixels, "fit_min_pixels": cfg.detect.region_min_pixels,
+           "cell": cfg.cell, "tile": cfg.tile, "bad_pixels": {b: len(v) for b, v in (bands.bad or {}).items()},
+           "band_noise": {}, "detection_noise": {}}
     rows = []
     band_res, maps = {}, {}
     for i, b in enumerate(bands.names):
         sci, wht = bands.read_band(i)
         reg = bands.region_window(i)
         with step(log, f"{b}: noise per exposure region"):
-            bn = band_noise(sci, wht, reg, kernel, cfg.models, cfg.mask_sigma, cfg.cell, cfg.min_pixels, cfg.tile, b)
+            bn = band_noise(sci, wht, reg, kernel, cfg.models, cfg.mask_sigma, cfg.cell, cfg.min_pixels, cfg.tile, b,
+                            fit_min_pixels=cfg.detect.region_min_pixels)
         band_res[b] = bn
         maps[b] = reg if reg is not None else np.where(wht > 0, 0, -1)
         res["band_noise"][b] = {"blank_fraction": round(bn.blank_fraction, 3), "stat": bn.stat,
-                                **{m: s.summary() | {"fitted": bn.params[m]} for m, s in bn.stats.items()},
-                                **({f"tiles_{cfg.tile}px": bn.tiles.summary()} if bn.tiles is not None else {})}
+                                **{m: s.summary() | {"fitted": bn.params[m],
+                                                     "tiles": bn.tiles[m].summary() if m in bn.tiles else None,
+                                                     "noise": {k: round(float(v), 6) for k, v in bn.summary[m].items()}}
+                                   for m, s in bn.stats.items()}}
         for m, s in bn.stats.items():
             rows += [("band", b, m, int(r), int(n), float(md), float(wd)) for r, n, md, wd in
                      zip(s.ids, s.n, s.median, s.width, strict=True)]
     where = f"section {w} x {h} px at ({x0}, {y0}); Gaussian FWHM {cfg.detect.kernel_fwhm:g} px"
-    sub = (f"half B of a {cfg.cell} px checkerboard (fits on half A); blank sky outside z > {cfg.mask_sigma:g} grown 5 px; "
-           f"gray: fewer than {cfg.min_pixels} blank pixels; stat.: error of one region or tile")
-    band_figure(band_res, maps, out / "band_width.png", "width", f"Noise width per exposure region; {where}\n{sub}",
-                cfg.tile)
+    sub = (f"half B of a {cfg.cell} px checkerboard (fits on half A); blank sky: clips at -5 and +{cfg.mask_sigma:g} "
+           f"grown 3 px; gray: fewer than {cfg.min_pixels} blank pixels; stat.: error of one region")
+    band_figure(band_res, maps, out / "band_width.png", "width", f"Noise width per exposure region; {where}\n{sub}")
     band_figure(band_res, maps, out / "band_offset.png", "offset",
-                f"Background offset per exposure region\n{where}\n{sub}", cfg.tile)
-    del band_res
+                f"Background offset per exposure region\n{where}\n{sub}")
     lacking = [b for i, b in enumerate(bands.names) if bands.region_window(i, 0, 1) is None]
     check(log, not lacking, "no exposure region map for %s: they count as one region in the joint map", lacking)
     joint = joint_regions([maps[b] for b in bands.names])
     bank = default_bank(bands.names)
     det_res = {}
-    for m in cfg.models:
-        if m == "regions" and len(lacking) == len(bands.names):
-            continue
+    ref = next((m for m in ("regions_sky", "regions") if m in cfg.models), cfg.models[0])   # sets the false count
+    target = None
+    for m in [ref] + [m for m in cfg.models if m != ref]:
         with step(log, f"detection with noise {m}"):
             det_res[m] = detection_noise(bands, bank, cfg.detect, m, joint, cfg.thresholds, cfg.min_area,
-                                         cfg.mask_sigma, min_pixels=cfg.min_pixels)
-        res["detection_noise"][m] = det_res[m].summary()
-        s = det_res[m].stats
+                                         cfg.mask_sigma, min_pixels=cfg.min_pixels, tile=cfg.tile, equal_false=target)
+        if target is None:
+            target = det_res[m].false[float(cfg.thresholds[0])]
+    det_res = {m: det_res[m] for m in cfg.models}
+    for m, d in det_res.items():
+        res["detection_noise"][m] = d.summary()
+        s = d.stats
         rows += [("detection", "+".join(bands.names), m, int(r), int(n), float(md), float(wd)) for r, n, md, wd in
                  zip(s.ids, s.n, s.median, s.width, strict=True)]
+    names = ", ".join(b.upper() for b in bands.names)
     detection_figure(det_res, joint, out / "detection.png",
-                     f"Detection with {len(det_res)} noise models; {where}; bands {', '.join(b.upper() for b in bands.names)}",
-                     cfg.min_area)
+                     f"Detection with {len(det_res)} noise models; {where}; bands {names}", cfg.min_area)
+    if cfg.tile:
+        maps_figure(det_res, band_res, bands.shape, cfg.tile, out / "maps.png",
+                    f"Width and offset per {cfg.tile} px tile: G and z per band ({names}), one row per noise model; "
+                    f"{where}\nbands: half B (fits on half A); blank sky: clips at -5 and +{cfg.mask_sigma:g} grown "
+                    f"3 px")
+    (out / "stats.md").write_text(f"# Noise statistics: {cfg.name}\n\n{where}; widths in units of the model's noise "
+                                  f"(1: calibrated), offsets in units of the p16 width; tails on source-free pixels "
+                                  f"over a Gaussian's.\n" + stats_table(det_res, band_res))
     t = Table(rows=rows, names=("check", "band", "model", "region", "n_blank", "median", "width"))
     t["offset"] = t["median"] / t["width"]
     t.meta.update({"name": cfg.name, "code_version": res["code_version"], "region": list(cfg.region)})
     t.write(out / "regions.ecsv", overwrite=True)
     (out / "noise_check.json").write_text(json.dumps(res, indent=1))
-    log.info("wrote %s: noise_check.json, regions.ecsv, band_width.png, band_offset.png, detection.png", out)
+    log.info("wrote %s: noise_check.json, regions.ecsv, stats.md, band_width.png, band_offset.png, maps.png, "
+             "detection.png", out)
     return res

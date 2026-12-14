@@ -4,7 +4,7 @@
 # subtraction) and the region maps (mophongo, 100 arcsec^2 merge, rasterized onto the section). The mosaic and region
 # map paths are OzStar's: absent here, so cut_section reads the cache.
 name = "uds_4k_local"
-out = "/Users/ivo/data/minerva/kron_injections/detection_strategies/v01/background/v01/noise_check_4096"
+out = "/Users/ivo/data/minerva/kron_injections/detection_strategies/v01/background/v01/noise_check_4096_v3"
 cache = "/Users/ivo/data/minerva/kron_injections/detection_strategies/v01/background/v01/sections_c14000_4096"
 
 [data]
@@ -19,14 +19,13 @@ f356w = "f356w-clear"
 f444w = "f444w-clear"
 
 [check]
-models = ["weight", "weight_corr", "aperpy", "regions"]
+models = ["weight", "aperpy", "aperpy_regions", "regions", "regions_sky"]
 thresholds = [4.0, 5.0]                 # G thresholds of the false-group counts
 min_area = 5                            # px of a group
-mask_sigma = 3.0                        # blank sky: outside z (or G) > 3 grown 5 px (noisecheck docstring: 3 vs 5)
-min_pixels = 5000                       # blank pixels a region needs (half B of the checkerboard for the band check)
+mask_sigma = 3.5                        # blank sky: noise.blank_sky upper clip (clips -5, +3.5, grown 3 px)
+min_pixels = 5000                       # blank pixels a region needs to be scored (half B of the checkerboard)
 cell = 64                               # checkerboard cell, px
-tile = 256                              # tile maps of the last model, px
+tile = 128                              # tile maps of every model, px
 
 [detect]                                # onecat.DetectConfig; the noise is set per model
-kernel_fwhm = 4.0
-region_min_pixels = 5000
+kernel_fwhm = 4.0                       # region_min_pixels: the default 40000, as detection

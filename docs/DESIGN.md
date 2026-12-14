@@ -20,7 +20,9 @@ src/onecat/
   __init__.py        public API
   config.py          DetectConfig (kernel, threshold, strips), SegmentConfig (SEP settings, MINERVA v1.4)
   bands.py           band edges; Bands: science and weights from arrays or memory-mapped FITS, read in strips/windows
-  noise.py           weight-region noise factors, rescaled rms (F1); clipped white noise (P5)
+  noise.py           noise factors per exposure region, rescaled rms (F1); blank_sky, lower_half_sigma,
+                     bad_pixel_cut, matched_snr; clipped white noise (P5)
+  noisemock.py       drizzle-like correlated noise with faint sources and bad pixels, known truth (tests)
   templates.py       Template; line, flat and shape templates; default_bank, covered_bank (F4); data/shape_templates.json
   stack.py           matched stack D and flux stack F (F2)
   significance.py    kernel, smoothing, K_eff, gaussianize and its inverse, flag threshold (F3, F5, F6)
@@ -41,8 +43,9 @@ src/onecat/
                      data/population_mix.json
   totals.py          total-magnitude image for ABC-Kron
   io.py              write_detection / read_detection (F13)
-  noisecheck.py      noise width and background offset per exposure region for four noise models, per band and
-                     in G (onecat noise-check <config.toml>; examples/noise_check)
+  noisecheck.py      noise width, background offset and tails per exposure region and tile for four noise models
+                     (weight, aperpy, aperpy per region, onecat regions), per band and in G (onecat noise-check
+                     <config.toml>; examples/noise_check)
   adapters/aperpy.py aperpy drop-in (A1)
   cli.py             `onecat aperpy`, `strategy`, `noise-check`, `region-map`
 scripts/             make_shape_templates.py (band values of the shapes), make_population_mix.py (population mix
@@ -80,7 +83,8 @@ Bands (arrays or FITS) ──noise.py──> rms per band
 class DetectConfig:
     kernel_fwhm: float = 4.0          # px; one Gaussian for every band (exact) or template (stack)
     thresh_sigma: float = 4.0         # catalog threshold on G, in sigma (~ the MINERVA release threshold on UDS)
-    n_regions: int = 3                # weight regions for the noise factors
+    noise: str = "regions"            # one factor per exposure region at the kernel scale; "weight": 1/sqrt(wht)
+    region_min_pixels: int = 40000    # blank pixels a region needs for its own factor
     strip_rows: int = 1024
     grid_pixels: float = 1e6          # size of the global sampling grid for sigma_k and K_eff
     use_snr: float = 5.0
@@ -144,10 +148,10 @@ t = oc.threshold_for_purity(table, max_false=0.1)
   and Bayesian combinations and a G scale from the null distribution. `onecat.STACK` keeps the stack filter on
   PSF-matched bands. Band correlations (`corr=`) are off by default: their cause and stability are under study
   (studies/detection/sim/noise_diag).
-- **Noise of the exact filter is derived in the library** (`noise="rms_corr"`, 2026-12-13): weight-map rms × empty-sky
-  factor per weight region × κ of the pixel correlations for the band's kernel. No noise step lives in a driver
-  script.
-- **No critical step in a driver script** (2026-12-13): noise (empty-sky factors, pixel autocorrelation, κ), PSF
+- **Noise of the exact filter is derived in the library** (2026-12-13): no noise step lives in a driver script. The
+  first version (weight-map rms × empty-sky factor per weight region × κ, `noise="rms_corr"`) was replaced the same day
+  by the noise per exposure region at the kernel scale (below).
+- **No critical step in a driver script** (2026-12-13): noise (region factors, pixel noise and autocorrelation), PSF
   matching (`onecat.psfmatch`), the section cache (`onecat.section`), correlated mock noise, thresholds and the
   detection-strategy test (`onecat.strategy`) are library code with tests. A run is one TOML file in
   `examples/detection_strategies/configs`; the run directory records the onecat commit. The script of v01–v23
@@ -166,16 +170,53 @@ t = oc.threshold_for_purity(table, max_false=0.1)
 
 - **Detection noise per exposure region (default since 2026-12-13).** The noise of a drizzled mosaic follows the
   set of exposures that covers a pixel (program, detector, ACS chip), not its weight: UDS F250M steps by up to 40%
-  between regions of the same weight. `DetectConfig.noise = "regions"` measures one factor per region of the band's
-  exposure region map at the scale of its detection kernel, on the blank sky of a first pass (G > 5 grown by 5 px).
-  The region maps are mophongo PSF region maps (GeoJSON, one feature per exposure set, slivers below 100 arcsec^2
-  merged), rasterized onto the section by `background.rasterize_regions`: `cut_section(..., regions=...)`, the
-  strategy config's `data.regions` pattern, or `Bands(regions=...)`. Bands without a map take the weight-region
-  factors times kappa, with a warning. Evidence: `onecat noise-check` (`noisecheck.py`; before 2026-12-13 the study
-  scripts noise_models_maps.py and pipeline_noise_check.py, in git history); on a 4k UDS section 86 false
-  detections above 4 sigma against 256 for the weight regions. `region_noise_factors` also logs the background
-  offset of every region (diagnostic, not subtracted) and warns on steps between regions above 0.1 sigma (the absolute
-  offset depends on the source mask by about 0.1 sigma).
+  between regions of the same weight. `DetectConfig.noise = "regions"` (`detimage._region_noise`) measures one factor
+  per region of the band's exposure region map at the scale of its detection kernel. The region maps are regionmap
+  exposure region maps (GeoJSON, one feature per exposure set, slivers below 100 arcsec^2 merged), rasterized onto the section
+  by `background.rasterize_regions`: `cut_section(..., regions=...)`, the strategy config's `data.regions` pattern, or
+  `Bands(regions=...)`. A band without a map is one region (warning). `region_noise_factors` also logs the background
+  offset of every region and warns on steps between regions above 0.1 sigma.
+- **Sky per exposure region, subtracted for detection (default since 2026-12-15).** A sky that the bands share adds
+  up in G (ten bands at +0.03 sigma: +0.07 sigma), and the negated image then undercounts the false detections.
+  `DetectConfig.subtract_sky` subtracts in every detection build the sky of each exposure region (`RegionNoise.sky`:
+  the median of the kernel's flux estimate on blank sky); the photometry and the QA stamps take the science pixels as
+  they are. A region with fewer than `region_min_pixels` blank pixels takes the factor and sky of its nearest measured
+  region (`noise.nearest_measured`), not the band's. Estimator: the median; lower-half fits were 1.4-4x more biased by
+  faint sources on the noise mock. `detimage._check_center` warns when G's median on blank sky exceeds 0.02 sigma.
+  Region maps come from the regionmap package (factored out of mophongo, 2026-12-13; `onecat region-map`,
+  `pip install onecat[regions]`).
+- **Noise maps as a product (2026-12-15).** `onecat noise-maps` (`onecat.noisemaps`) runs the noise measurement alone
+  (`detimage.measure_region_noise`, the same as detection's, plus the pixel-scale factors on the same blank sky) and
+  writes per band the sky-subtracted science, weights or rms at the pixel and the kernel scale, and the region table,
+  for other packages. Input: an onecat TOML config or an aperpy config and detection nickname (the bands and native
+  images of `onecat aperpy`); region maps from a pattern or built from each mosaic's `<root>_wcs.csv`.
+- **Scale-free noise, one blank-sky function (2026-12-13, revised the same day).** No absolute scale of the weights
+  enters: per band, the matched-filter S/N of its kernel for rms = 1/sqrt(wht) (`noise.matched_snr`, the S/N that
+  detection thresholds) gives one band factor from its blank sky; a first G with those factors gives the source mask;
+  the region factors are measured on it, with at least 40 000 blank pixels per region (else the band's factor;
+  sampling error about 2.5%). Blank sky is `noise.blank_sky` everywhere (detection and `onecat noise-check`): no mask
+  in pass 0, then clips at -5 and +3.5 times the lower-half width (`noise.lower_half_sigma`, median - 15.87th
+  percentile; on the mock it scatters 8% less than the MAD of the lower half and is biased 0.3 points less by faint
+  sources) around the median, grown 3 px, repeated until the width settles. It replaces a fixed
+  threshold (G > 5 grown 5 px) on a first G built with pixel-scale factors (kappa missing: that G was 1.7x wide, the
+  mask about 2.9 sigma). On a mock of drizzle-like noise (`onecat.noisemock`, kappa 1.8) the width is within 0.2% of
+  the truth on pure noise and with junk; faint sources below the clip widen it by 2-4% (the median sits above the
+  noise zero). Kappa and the autocorrelation are no longer part of detection: `noise = "rms_corr"` (weight-class
+  factors x kappa) is removed, and so are `DetectionImage.kappa`/`rho` and `DetectConfig.n_regions`. The strategy
+  simulations take the pixel noise and its correlations from `DetectionImage.pixel_noise` (pixel factor = region
+  factor / kappa, so colored mock noise has the measured noise at the kernel scale).
+- **Bad native pixels are positions on the data (2026-12-13).** `Bands.remove_bad_pixels()`: per band, native S/N
+  below its median - 5 times its lower-half width, measured before any smoothing (smoothed, a bad pixel spreads into a
+  kernel-sized dip with wings no clip removes, and in the negated image into a false peak). The positions are stored
+  on the Bands and read as weight 0, so data, negated, injection-window (`Bands.window`), PSF-matched and chi-mean
+  builds leave out the same pixels; simulations built from new arrays get no cut. A threshold carried in the noise
+  factors was tried and dropped: re-applied to mock noise drawn at the kernel-scale rms it cut real noise at -2.7 sigma.
+  Edges are measured from the footprint with its holes filled (`noise.footprint_inner`), so a removed pixel removes no
+  area around it.
+- **Evidence (2048^2 float32):** UDS 2k section (F250M, F356W, F444W): false detections above 4 sigma on the negated
+  G 14 (before: 26; aperpy's weight-class factors, kappa missing, in the same detection: 9503); detections above 4
+  sigma 1154 (before 1222: the factors are 3-4% higher, the old mask pulled them low). Mock with 0.3% bad pixels: false
+  above 4 sigma 3 (before 11297, from the bad pixels; aperpy 19561); band factor 3% above the truth (before 17%).
 
 ## Logging
 

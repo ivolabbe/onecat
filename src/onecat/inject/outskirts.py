@@ -59,13 +59,14 @@ def induced_detections(bands: Bands, det: DetectionImage, psf: np.ndarray | Sequ
         ix, iy = round(x), round(y)
         r0, c0 = max(0, iy - h), max(0, ix - h)
         r1, c1 = min(bands.shape[0], iy + h), min(bands.shape[1], ix + h)
-        scis, whts = bands.read_window(r0, r1, c0, c1)
+        scis, whts = bands.read_window(r0, r1, c0, c1)                  # bad pixels (Bands.bad) read as weight 0
+        regs = {b: bands.region_window(i, r0, r1, c0, c1) for i, b in enumerate(bands.names) if b in bands.regions}
         stamps = render_bands(psfs, (r1 - r0, c1 - c0), x - c0, y - r0, float(src["re_pix"]), float(src["n"]),
                               float(src["q"]), float(src["theta"]))
-        base = segment(DetectionImage.build(Bands(bands.names, scis, whts), det.bank, like=det).g, det.thresh_sigma,
-                       seg_cfg).segmap
+        base = segment(DetectionImage.build(Bands(bands.names, scis, whts, regions=regs), det.bank, like=det).g,
+                       det.thresh_sigma, seg_cfg).segmap
         win = Bands(bands.names, [s + (float(src[f"flux_{b}"]) * st).astype(np.float32)
-                                  for s, b, st in zip(scis, bands.names, stamps, strict=True)], whts)
+                                  for s, b, st in zip(scis, bands.names, stamps, strict=True)], whts, regions=regs)
         img = DetectionImage.build(win, det.bank, like=det)
         seg = segment(img.g, det.thresh_sigma, seg_cfg)
         own_found = False

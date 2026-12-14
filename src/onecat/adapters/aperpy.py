@@ -145,7 +145,7 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
     if missing:
         raise FileNotFoundError(f"{what} not found: {missing}")
     kern = band_kernels(acfg, bands, re_arcsec) if exact and kernels == "psf" else None
-    b = Bands.from_fits(files)
+    b = Bands.from_fits(files).remove_bad_pixels()                  # every build leaves out the same pixels
     bank = covered_bank(default_bank(bands), b.coverage(), cfg.min_coverage)
     header = WCS(fits.getheader(files[bands[0]][0])).to_header()
     out.parent.mkdir(parents=True, exist_ok=True)

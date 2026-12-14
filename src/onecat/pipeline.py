@@ -115,8 +115,8 @@ def aperture_photometry(bands: Bands, noise: list[NoiseFactors], x: np.ndarray, 
     out = Table()
     x, y = np.asarray(x, float), np.asarray(y, float)
     for i, b in enumerate(bands.names):
-        sci, wht = bands.read_band(i)
-        rms = rescaled_rms(wht, noise[i], bands.region_window(i))
+        sci, wht = bands.read_band(i)                                   # the sky subtraction is for detection only
+        rms = rescaled_rms(wht, noise[i], bands.region_window(i))      # bad pixels (Bands.bad): inf, masked
         bad = ~np.isfinite(rms)
         f, e, _ = sep.sum_circle(np.ascontiguousarray(sci, np.float64), x, y, diam_pix / 2,
                                  err=np.ascontiguousarray(np.where(bad, 0.0, rms), np.float64), mask=bad, subpix=5)
@@ -148,8 +148,6 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
                     NTEMPL=len(det.bank), TEMPLS=",".join(det.names))
     if np.isfinite(det.k_eff):                                   # the "mc" null of the exact filter has no K_eff
         cat.meta["KEFF"] = round(det.k_eff, 4)
-    if det.kappa is not None:
-        cat.meta["KAPPA"] = ",".join(f"{k:.3f}" for k in det.kappa)
     log.info("catalog: %d sources at %.3f sigma on G (det_snr %.3f); faint false fraction at the threshold %.3f",
              len(cat), det.thresh_sigma, det.thresh_flag, pur.meta["faint_false_fraction"])
     if path is not None:

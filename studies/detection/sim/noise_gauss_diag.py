@@ -10,7 +10,7 @@ UDS section (4096^2 at (11584, 13952), 24 bands, v15 bank), for five noise model
              blank sky (within +-ACF_R px), in closed form (no simulated noise)
   empirical  rms_m = c_b s_b / sqrt(wht), s_b the robust (lower-half) sigma of K * (PSF-matched S/N) / ||K|| on blank sky
   v15        everything measured on the data (v11-v15): rms_m from the noise factors fitted on each PSF-matched band
-             (onecat noise_factors, negative half per weight region), sigma_k the robust sigma of each smoothed template
+             (onecat aperpy_factors, negative half per weight region), sigma_k the robust sigma of each smoothed template
              on the data, K_eff from the median of the negated maximum
 
 sigma_k = ||K|| and K_eff from the template correlations at each model's depths, as onecat does (v15: measured). Blank sky: the v18

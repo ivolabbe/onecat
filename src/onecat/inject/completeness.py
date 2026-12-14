@@ -103,16 +103,19 @@ def completeness(bands: Bands, det: DetectionImage | ChiMeanImage | Mapping[str,
         ix, iy = round(x), round(y)
         r0, c0 = max(0, iy - h), max(0, ix - h)
         r1, c1 = min(bands.shape[0], iy + h), min(bands.shape[1], ix + h)
-        scis, whts = bands.read_window(r0, r1, c0, c1)
+        scis, whts = bands.read_window(r0, r1, c0, c1)                  # bad pixels (Bands.bad) read as weight 0
+        regs = [bands.region_window(i, r0, r1, c0, c1) for i in range(len(bands.names))]
         stamps = render_bands(psfs, (r1 - r0, c1 - c0), x - c0, y - r0, cfg.re_pix, cfg.sersic_n)
         for m in mags:
             flux = 10 ** (-0.4 * (m - cfg.zeropoint))
             win_scis = [s + (flux * f * st).astype(np.float32) for s, f, st in zip(scis, sed, stamps, strict=True)]
             for name, d0 in stacks.items():
                 if isinstance(d0, ChiMeanImage):
-                    img, image, own = None, d0.window(win_scis, whts), d0.thresh
+                    img, image, own = None, d0.window(win_scis, whts, regs), d0.thresh
                 else:
-                    img = DetectionImage.build(Bands(bands.names, win_scis, whts), d0.bank, like=d0)
+                    win = Bands(bands.names, win_scis, whts,
+                                regions={b: r for b, r in zip(bands.names, regs, strict=True) if r is not None})
+                    img = DetectionImage.build(win, d0.bank, like=d0)
                     image, own = img.g, d0.thresh_sigma
                 for rule, t in (thresholds or {}).get(name, {"": own}).items():
                     seg = segment(image, t, seg_cfg)

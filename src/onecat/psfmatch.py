@@ -6,7 +6,7 @@ convolution changes the noise, so the weights of the matched bands are set for t
 
     rms_m,b = rms_b x |K * k_b * c_b| / |K|
 
-rms_b is the pixel rms of the native band (weight map times its empty-sky factors) and c_b the coloring kernel of
+rms_b is the pixel rms of the native band (weight map times its pixel factors, DetectionImage.pixel_noise) and c_b the coloring kernel of
 its pixel correlations (noise.coloring_kernel; a delta for white pixels). An image of the matched band smoothed with
 K then has the noise the stack filter assumes, |K| / sqrt(weight).
 """
@@ -18,7 +18,7 @@ from collections.abc import Sequence
 import numpy as np
 
 from onecat.bands import Bands
-from onecat.noise import NoiseFactors, coloring_kernel, rescaled_rms
+from onecat.noise import NoiseFactors, background_corrected, coloring_kernel, rescaled_rms
 from onecat.significance import gaussian_kernel
 
 log = logging.getLogger(__name__)
@@ -68,8 +68,8 @@ def matched_bands(bands: Bands, kernels: Sequence[np.ndarray], noise: Sequence[N
     Args:
         bands: the native bands.
         kernels: one matching kernel per band (matching_kernels).
-        noise: the pixel-noise factors of the native bands (noise.noise_factors; without kappa).
-        rho: pixel autocorrelation per band (DetectionImage.rho), or None for independent pixels.
+        noise: the pixel-noise factors of the native bands (DetectionImage.pixel_noise).
+        rho: pixel autocorrelation per band (DetectionImage.pixel_noise), or None for independent pixels.
         kernel_fwhm: FWHM (px) of the Gaussian detection kernel the weights are set for.
 
     Returns:
@@ -81,6 +81,7 @@ def matched_bands(bands: Bands, kernels: Sequence[np.ndarray], noise: Sequence[N
     scis, whts, factors = {}, {}, []
     for i, name in enumerate(bands.names):
         sci, wht = bands.read_band(i)
+        sci = background_corrected(sci, noise[i], bands.region_window(i))
         good = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
         f = matched_noise_factor(det_kernel, kernels[i], None if rho is None else rho[i])
         rms = rescaled_rms(wht, noise[i], bands.region_window(i)) * f

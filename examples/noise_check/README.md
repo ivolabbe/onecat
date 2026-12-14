@@ -2,14 +2,15 @@
 
 Is the detection noise right everywhere in a section? `onecat noise-check` measures, on blank sky, the width and the
 background offset of the smoothed S/N of every band, and of the detection significance G, per exposure region, for
-four noise models:
+five noise models:
 
-| model | rms |
-|---|---|
-| `weight` | 1/sqrt(wht) |
-| `weight_corr` | kappa/sqrt(wht), kappa the pixel-correlation factor at the kernel scale |
-| `aperpy` | 1/sqrt(wht) x aperpy's weight-class factor (no kappa) |
-| `regions` | 1/sqrt(wht) x the factor of the exposure region at the kernel scale (onecat's default) |
+| model | rms | sky |
+|---|---|---|
+| `weight` | 1/sqrt(wht) | as it is |
+| `aperpy` | 1/sqrt(wht) x aperpy's weight-class factor (pixel scale) | as it is |
+| `aperpy_regions` | 1/sqrt(wht) x aperpy's factor per exposure region (pixel scale) | as it is |
+| `regions` | 1/sqrt(wht) x the factor of the exposure region at the kernel scale | as it is |
+| `regions_sky` | as `regions` | sky of every exposure region subtracted (onecat's default; detection only) |
 
 A calibrated model gives width 1 and offset 0 in every region.
 
@@ -23,11 +24,10 @@ The config names the section (`[data]`, as in the strategy configs: mosaics, wei
 region), the cache of its cuts and the output directory. A cache that holds `<band>_sci.npy`, `<band>_wht.npy` and
 `<band>_regions.npy` needs no mosaics.
 
-Region maps (mophongo PSF region maps, GeoJSON) come from the exposures' WCS, in mophongo's environment:
+Region maps (regionmap exposure region maps, GeoJSON) come from the exposures' WCS (`pip install onecat[regions]`):
 
 ```bash
-PYTHONPATH=<onecat>/src <mophongo python> -m onecat.cli region-map <root>_wcs.csv <band>_regions.geojson \
-    [--section <mosaic.fits> X0 Y0 W H] [--area-min 100]
+onecat region-map <root>_wcs.csv <band>_regions.geojson [--section <mosaic.fits> X0 Y0 W H] [--area-min 100]
 ```
 
 ## Output (in `out`)
@@ -40,6 +40,31 @@ PYTHONPATH=<onecat>/src <mophongo python> -m onecat.cli region-map <root>_wcs.cs
 | `detection.png` | per model: G width and offset per joint region, G with the false groups, G histograms |
 | `onecat.log` | the log at DEBUG (always written; the screen shows INFO, `-v` DEBUG) |
 
-Band check: models fitted on half A of a 64 px checkerboard, scored on half B. Blank sky: outside z (or G) > 3 grown
-5 px (`mask_sigma`). At 3 sigma pure noise biases the offset by -0.024 sigma and the width by -0.6%; at 5 sigma faint
-sources stay in (UDS 4k, G with noise `weight`: offset +0.106 instead of -0.070, width 1.203 instead of 1.130).
+Band check: models fitted on half A of a 64 px checkerboard, scored on half B. Bad native pixels are removed first
+(`Bands.remove_bad_pixels`). Blank sky: `noise.blank_sky`, the same as detection's: no mask in pass 0, then clips at
+-5 and +`mask_sigma` (3.5) times the lower-half width around the median, grown 3 px, repeated until the width settles.
+No absolute level enters, so the mask is at the same significance for every model. On a mock of drizzle-like noise
+(`onecat.noisemock`) the width is within 0.2% of the truth on pure noise; faint sources below the clip widen it by
+2-4%.
+
+## Mock check
+
+A config with a `[mock]` table runs the mock check instead (`noisecheck.run_mock`): the noise of every band of the
+section is learned per exposure region (`noisemock.learn_band_noise`: pixel and kernel-scale factors, sky, pixel
+correlation, bad-pixel fraction), redrawn with one set of sources of known position (`noisemock.survey_mock`, flat
+f_nu; the blank-sky median of each band set to zero as by a mosaic's background subtraction, then the data's sky per
+region added), and every noise model is scored against the sources.
+
+```bash
+onecat noise-check examples/noise_check/configs/uds_2k_mock.toml       # the three data bands
+onecat noise-check examples/noise_check/configs/uds_2k_mock10.toml     # ten mock bands, the data bands' noise repeated
+```
+
+`[mock]`: `bands` (mock band names; default the data bands), `seed`, `sky` (the data's sky per region, or zero),
+`source_density`, `real_snr` (noiseless S/N over the bands of a real source, default 2), `target` (false groups of
+the equal-false comparison; default those of `regions_sky` at the first threshold).
+
+| file | content |
+|---|---|
+| `mock.md` | per model: G width and median, false groups (no real source in them) against the negated-G estimate, real sources recovered, both per threshold and at an equal number of false groups |
+| `mock.json` | the same, the learned noise per band (kappa, corr_sigma, bad-pixel fraction, factors and sky per region), the zero subtracted per band, code version and config |

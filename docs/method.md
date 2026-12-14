@@ -2,9 +2,38 @@
 
 ## Noise
 
-Each band's rms is 1/√w from its weight map w, times a factor per weight region. The regions come from a multi-Otsu
-split of the weights (3 by default). In each region, the factor is the width of a zero-mean Gaussian fitted to the
-negative half of the histogram of the science pixels normalized by 1/√w. Sources are positive, so that half is noise.
+Each band's rms is 1/√w from its weight map w, times one factor per exposure region measured at the scale of the
+band's detection kernel (`DetectConfig.noise="regions"`, the default; `detimage._region_noise`). No absolute scale of
+the weights enters.
+
+1. Bad native pixels: S/N sci·√w below its median − 5 × its lower-half width, on native pixels before any smoothing
+   (`Bands.remove_bad_pixels`). They read as weight 0 in every build: data, negated data, injection windows, PSF
+   matching.
+2. Per band, the matched-filter S/N of its kernel for rms = 1/√w, z = K * (sci w) / √(K² * w) (`noise.matched_snr`, the
+   S/N that detection thresholds). Its blank-sky width is one factor for the band. Blank sky (`noise.blank_sky`): no
+   mask at first, then clips at −5 and +3.5 times the width around the median, grown 3 px, repeated until the width
+   settles.
+3. A first G with those factors; its blank sky masks every source of the union, also those faint in one band.
+4. Per exposure region (regionmap exposure region map of the band; a band without a map is one region), the
+   lower-half width of z on that blank sky (median − 15.87th percentile, `noise.lower_half_sigma`), and the sky: the
+   median of the kernel's flux estimate K * (sci w) / (K * w) on that blank sky (`RegionNoise.sky`). A region with fewer
+   than 40 000 blank pixels (sampling error of a factor about 2.5%) takes the factor and sky of its nearest measured
+   region (`noise.nearest_measured`: the measured region nearest to most of its pixels).
+5. Every detection build subtracts the sky of each region from the science pixels (`DetectConfig.subtract_sky`, the
+   default; data, negated data, injection windows, PSF matching). A sky that the bands share adds up in G: ten bands
+   of white noise with +0.03σ each at the kernel scale give G +0.07σ, and the negated image, which counts the false
+   detections, then misses part of those of the data. With the subtraction G is at +0.01σ. The photometry takes the
+   science pixels as they are. A G median on blank sky beyond ±0.02σ warns.
+
+The median is the sky estimator. On the 2048² noise mock with faint sources (11% of the pixels above 1σ) it sits
++0.10σ above the noise zero; a Gaussian fitted to the lower half of the histogram sits higher (+0.14 to +0.42σ by fit
+range), because faint sources shift the whole distribution, not only its upper half. The zero of a mosaic is set by
+its background subtraction in the same way.
+
+The factor contains the pixel correlations at the kernel scale: drizzled pixels correlate, so the noise of single
+pixels is lower (UDS LW at 40 mas: 0.55–0.58 × 1/√w) than at the 4 px kernel (0.98–1.06 × 1/√w). On a mock of
+drizzle-like noise (`onecat.noisemock`) the width is within 0.2% of the truth on pure noise and with bad pixels; faint
+sources below the clip widen it by 1.6–3.2%. `noise="weight"` takes 1/√w as it is.
 
 ## Matched stack of one template
 
@@ -133,28 +162,19 @@ combined detection maps (analytic; measured on injected sources within 1%). Lang
 
 ![Coadd-then-detect against detection maps](img/lang_fig1_coadd.png)
 
-### Noise of the exact filter: rms × corr
+### Pixel noise and correlations (simulations)
 
-rms_b in the formulas above is (`DetectConfig.noise="rms_corr"`, the default; `DetectionImage._corrected_noise`):
+The strategy simulations draw mock noise and PSF-match bands, which needs the noise of single pixels and its
+correlations. `DetectionImage.pixel_noise` measures ρ_b(d), the autocorrelation of sci_b / rms_b on the blank sky of G
+at lags up to 6 px (`noise.pixel_autocorrelation`), and κ_b for the band's kernel (`noise.correlation_factor`), with A_K
+the autocorrelation of K_b:
 
-    rms_b = (1 / √w_b) × f_b(region) × κ_b
+    κ_b² = Σ_d A_K(d) ρ_b(d) / A_K(0)
 
-1. f_b: the empty-sky factor of each weight region of band b ("Noise" above), from the unsmoothed pixels.
-2. A first detection pass with those factors (union) marks the sources: its segments at 3 σ, grown by 5 px. The rest
-   of the central 2048 × 2048 px is blank sky.
-3. ρ_b(d): the autocorrelation of sci_b / rms_b on the blank sky at lags d up to 6 px (`noise.pixel_autocorrelation`).
-   Drizzling correlates neighboring pixels, so the noise of a smoothed image is larger than independent pixels give.
-4. κ_b: that excess for the band's kernel (`noise.correlation_factor`), with A_K the autocorrelation of K_b:
-
-       κ_b² = Σ_d A_K(d) ρ_b(d) / A_K(0)
-
-κ_b is stored in `DetectionImage.kappa` and is part of the stored noise factors, so `like=` builds (negated data,
-injections) and the aperture errors use the same rms. On white noise f and κ are 1 within 3% (test). On the 512 px
-UDS cutout (`examples/end_to_end/data`, 10 bands): f = 0.62–0.82, κ = 1.36–1.48 (HST, NIRCam SW) and 1.59–1.65 (LW)
-for the 4 px Gaussian (3.5 px: 1.34–1.45 and 1.57–1.64). `noise="weight"` takes 1 / √w as it is.
-
-Faint undetected sources are part of the blank sky and add to ρ. Mock: 1500 flat sources below 1 σ per band and pixel
-in 400 × 400 px change f × κ by less than 5% in every band (test `test_exact_filter_noise_with_faint_galaxies`).
+The pixel factors are the region factors over κ_b, so that white noise of the pixel rms colored with ρ_b
+(`noise.coloring_kernel`) has the measured noise at the kernel scale. On white noise κ is 1 within 3% (test). Faint
+undetected sources: 1500 flat sources below 1 σ per band in 400 × 400 px change the noise factors by less than 5% (test
+`test_exact_filter_noise_with_faint_galaxies`).
 
 ### Kernels
 

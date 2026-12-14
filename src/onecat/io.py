@@ -58,7 +58,8 @@ def write_detection(det: DetectionImage, path: str | Path, header: fits.Header |
         "thresh_sigma": det.thresh_sigma, "thresh_flag": det.thresh_flag, "sigmas": [float(s) for s in det.sigmas],
         "templates": [{"name": t.name, "weights": [float(w) for w in t.weights], "prior": t.prior} for t in det.bank],
         "noise": [{"thresholds": nf.thresholds.tolist(), "factors": nf.factors.tolist(),
-                   **({} if nf.region_factors is None else {"region_factors": np.asarray(nf.region_factors).tolist()})}
+                   **({} if nf.region_factors is None else {"region_factors": np.asarray(nf.region_factors).tolist()}),
+                   **({} if nf.region_sky is None else {"region_sky": np.asarray(nf.region_sky).tolist()})}
                   for nf in det.noise],
         "filter": det.filter, "combine": det.combine,
     }
@@ -66,8 +67,6 @@ def write_detection(det: DetectionImage, path: str | Path, header: fits.Header |
         meta.update(kernels=[k.tolist() for k in det.kernels], corr=None if det.corr is None else det.corr.tolist(),
                     null=None if det.null is None else {"stat": det.null.stat.tolist(), "g": det.null.g.tolist()},
                     flux_scale=None if det.flux_scale is None else det.flux_scale.tolist(),
-                    kappa=None if det.kappa is None else [float(k) for k in det.kappa],
-                    rho=None if det.rho is None else [None if r is None else np.round(r, 6).tolist() for r in det.rho],
                     null_union=None if det.null_union is None or det.null_union is det.null else
                     {"stat": det.null_union.stat.tolist(), "g": det.null_union.g.tolist()})
     sibling(path, "_meta.json").write_text(json.dumps(meta, indent=1))
@@ -89,8 +88,6 @@ def read_detection(path: str | Path) -> DetectionImage:
                      "null_union": ((null if meta["combine"] == "union" else None) if nu is None
                                     else NullTable(np.array(nu["stat"]), np.array(nu["g"]))),
                      "flux_scale": None if meta.get("flux_scale") is None else np.array(meta["flux_scale"]),
-                 "kappa": None if meta.get("kappa") is None else np.array(meta["kappa"]),
-                 "rho": None if meta.get("rho") is None else [None if r is None else np.array(r) for r in meta["rho"]],
                      "smax": fits.getdata(sibling(path, "_snr.fits" + (".gz" if gz else "")))}
     return DetectionImage(
         g=fits.getdata(path),
@@ -99,7 +96,8 @@ def read_detection(path: str | Path) -> DetectionImage:
         bank=[Template(t["name"], np.array(t["weights"]), t.get("prior", 1.0)) for t in meta["templates"]],
         bands=meta["bands"],
         noise=[NoiseFactors(np.array(n["thresholds"]), np.array(n["factors"]),
-                            np.array(n["region_factors"]) if "region_factors" in n else None) for n in meta["noise"]],
+                            np.array(n["region_factors"]) if "region_factors" in n else None,
+                            np.array(n["region_sky"]) if "region_sky" in n else None) for n in meta["noise"]],
         sigmas=np.array(meta["sigmas"]), k_eff=float("nan") if meta["k_eff"] is None else meta["k_eff"], thresh_sigma=meta["thresh_sigma"],
         thresh_flag=meta["thresh_flag"], kernel_fwhm=meta["kernel_fwhm"], **extra,
     )

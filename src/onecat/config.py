@@ -35,19 +35,18 @@ class DetectConfig:
             exponential flux prior).
         null: "mc" (default): G from the distribution of the statistic on Gaussian noise (onecat.matched.null_table;
             exact filter only). "keff": G = Phi^-1(Phi(S_max)^K_eff) (union only; the stack filter's).
-        noise: exact filter: "regions" (default since 2026-12-13): per band with an exposure region map
-            (Bands.regions, e.g. a rasterized mophongo PSF region map), one factor per region measured at the band's
-            kernel scale on the first pass's blank sky (kappa included per region); bands without a map as
-            "rms_corr", with a warning. On a 4k UDS section (F250M, F356W, F444W) it gave 86 false detections above
-            4 sigma against 256 for "rms_corr", and a blank-sky G width of 1.064 against 1.112
-            (studies/background/pipeline_noise_check.py).
-            "rms_corr": per band, the weight-map rms times its empty-sky factors
-            (noise.noise_factors) and times kappa, the factor of the pixel correlations for the band's kernel
-            (noise.correlation_factor, from the autocorrelation of the blank sky of a first detection pass).
-            "weight": the weight-map rms as it is. The stack filter always takes the weight-map rms.
-        n_regions: weight regions of the empty-sky noise factors.
-        region_min_pixels: noise "regions": blank pixels a region needs for its own factor (fewer: the factor of all
-            blank pixels of the band).
+        noise: exact filter: "regions" (default): per band, the weight-map rms times one factor per exposure region
+            (Bands.regions, e.g. a rasterized regionmap exposure region map; a band without a map is one region), measured
+            on the matched-filter S/N of the band's kernel on blank sky, with no absolute scale of the weights
+            (detimage._region_noise; the pixel correlations are included). "weight": the weight-map rms as it is.
+            The stack filter always takes the weight-map rms. Remove bad native pixels from the bands first
+            (Bands.remove_bad_pixels).
+        region_min_pixels: noise "regions": blank pixels a region needs for its own factor and sky (fewer: those of
+            its nearest measured region). 40000 keeps the sampling error of a factor near 2.5%.
+        subtract_sky: noise "regions": subtract the sky of every exposure region (RegionNoise.sky: the median of its
+            blank sky at the kernel scale) in every detection build from these noise factors, so that a sky shared by
+            the bands does not add up in G (10 bands with +0.03 sigma each: +0.1 sigma). Detection only; the
+            photometry takes the science pixels as they are.
         flux_snr: bayes: scale of the exponential flux prior, in units of each template's median flux error.
         null_draws: noise draws per sample pixel for the "mc" null (4000 sample pixels at most).
     """
@@ -64,8 +63,8 @@ class DetectConfig:
     flux_snr: float = 1.0
     null_draws: int = 500
     noise: str = "regions"
-    n_regions: int = 3
-    region_min_pixels: int = 20000
+    region_min_pixels: int = 40000
+    subtract_sky: bool = True
 
 
 STACK = DetectConfig(filter="stack", null="keff")              # the PSF-matched stack filter (default until 2026-12-13)

@@ -19,7 +19,7 @@ def test_round_trip(tmp_path, cfg):
     assert np.array_equal(back.k_eff, det.k_eff, equal_nan=True) and back.thresh_flag == det.thresh_flag
     assert back.filter == det.filter and back.combine == det.combine
     if det.filter == "exact":
-        assert np.allclose(back.kappa, det.kappa) and np.allclose(back.null_union.stat, det.null_union.stat)
+        assert np.allclose(back.null_union.stat, det.null_union.stat)
     assert all(np.allclose(a.factors, b.factors) for a, b in zip(back.noise, det.noise))
     again = DetectionImage.build(bands, back.bank, like=back)
     assert np.array_equal(again.g, det.g)

@@ -83,7 +83,7 @@ def detection_inputs(data: Path) -> tuple:
     exact = det.filter == "exact"
     bands, files, _ = group_inputs(acfg, "ALL", None if exact else "f444w")
     psfs = [fits.getdata(data / "psfs" / f"{x}_psf.fits").astype(np.float64) for x in (bands if exact else ["f444w"])]
-    return bands, oc.Bands.from_fits(files), det, gpath, psfs if exact else psfs[0]
+    return bands, oc.Bands.from_fits(files).remove_bad_pixels(), det, gpath, psfs if exact else psfs[0]
 
 
 def completeness_run(work: Path, data: Path, n_pos: int = 25, seed: int = 7) -> dict:
@@ -223,7 +223,7 @@ def main() -> None:
     det_dir = work / "catalogs/ALL_onecat"
     cat = Table.read(det_dir / "ALL_onecat_cat.fits")
     _, files, gpath = group_inputs(load_config(HERE / "config"), "ALL", "f444w")
-    b = oc.Bands.from_fits(files)
+    b = oc.Bands.from_fits(files).remove_bad_pixels()
     det = oc.read_detection(gpath)
     qa = qa_report(b, det.g, fits.getdata(det_dir / "ALL_onecat_segmap.fits"), cat, work / "qa", det.noise,
                    n=min(100, len(cat)), label="onecat", min_bands=6)
@@ -233,7 +233,7 @@ def main() -> None:
         "input": str(data), "bands": bands,
         "onecat": {"sources": len(cat), "threshold_sigma_G": cat.meta["THRESH"], "threshold_det_snr": cat.meta["SNRTHR"],
                    "k_eff": cat.meta.get("KEFF"), "filter": cat.meta["FILTER"], "combine": cat.meta["COMBINE"],
-                   "kappa": cat.meta.get("KAPPA"), "templates": cat.meta["TEMPLS"].split(",")},
+                   "templates": cat.meta["TEMPLS"].split(",")},
         "aperpy": {"rows": len(final), "use_phot": int(np.sum(final["use_phot"] == 1)),
                    "det_columns": [c for c in final.colnames if c.startswith("det_") or c == "use_det"]},
         "abckron": {"rows_with_tot_cor_abc": int(has_abc.sum()), "checks": final.meta.get("ABCKCHK"),

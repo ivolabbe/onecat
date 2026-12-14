@@ -30,7 +30,8 @@ def total_image(bands: Bands, det: DetectionImage, weights: np.ndarray | None = 
     w = nircam_1_5um_weights(det.bands) if weights is None else np.asarray(weights, float)
     flux = np.full(bands.shape, np.nan, np.float32)
     err = np.full(bands.shape, np.nan, np.float32)
-    for out, inner, scis, rmss in strips(bands, det.noise, strip_rows, gaussian_kernel(det.kernel_fwhm), 1.0):
+    for out, inner, scis, rmss in strips(bands, det.noise, strip_rows, gaussian_kernel(det.kernel_fwhm), 1.0,
+                                           subtract_sky=False):                  # photometry: science as it is
         num, den = weighted_sums([s[inner] for s in scis], [r[inner] for r in rmss], w)
         good = den > 0
         flux[out] = np.where(good, num / np.where(good, den, 1.0), np.nan)

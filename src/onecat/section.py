@@ -33,7 +33,7 @@ def cut_section(files: Mapping[str, tuple[str | Path, str | Path]], region: tupl
         files: {band: (science mosaic, weight mosaic)} (FITS, primary HDU; .gz allowed).
         region: (x0, y0, width, height) in mosaic pixels, zero-based.
         cache: directory of the cuts of this region.
-        regions: {band: mophongo PSF region map (GeoJSON)}: rasterized onto the region with the science mosaic's
+        regions: {band: exposure region map (regionmap GeoJSON)}: rasterized onto the region with the science mosaic's
             WCS (background.rasterize_regions) and cached as <band>_regions.npy; the bands carry them
             (Bands.regions) for the detection noise "regions".
 

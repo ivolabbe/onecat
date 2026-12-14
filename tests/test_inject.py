@@ -57,10 +57,10 @@ def test_completeness_matches_the_matched_filter_prediction(filt):
         assert det.k_eff == pytest.approx(1.0, abs=0.02)
         kern, rms = gaussian_kernel(det.kernel_fwhm), det.sigmas[0]
     else:
-        det = DetectionImage.build(bands, bank)                    # exact filter, rms x corr noise, G from its null
+        det = DetectionImage.build(bands, bank)                    # exact filter, region noise, G from its null
         assert det.thresh_flag == pytest.approx(det.thresh_sigma, abs=0.05)
         kern = det.kernels[0]
-        rms = det.noise[0].factors[0] * kernel_norm(kern)          # the smoothed noise: rms x kappa x |K|
+        rms = det.noise[0].factors[0] * kernel_norm(kern)          # the smoothed noise: kernel-scale factor x |K|
     peak = fftconvolve(render_source(psf, (41, 41), 20, 20, 0.0), kern, mode="same").max()
     cfg = InjectConfig(re_pix=0.0, zeropoint=0.0)
     m_pred = -2.5 * np.log10(det.thresh_flag * rms / peak)
@@ -70,6 +70,22 @@ def test_completeness_matches_the_matched_filter_prediction(filt):
     res = completeness(bands, det, [psf], [1.0], mags, pos, cfg)
     m50, _ = logistic_fit(res["mag"], res["detected"])
     assert abs(m50 - m_pred) < 0.05, (m50, m_pred)          # measured: stack -0.025 mag
+
+
+def test_injection_windows_keep_the_exposure_region_maps():
+    """Noise per exposure region: the injection windows rebuild G with the region maps of the window."""
+    rng = np.random.default_rng(5)
+    shape = (320, 320)
+    regions = np.zeros(shape, np.int64)
+    regions[:, 160:] = 1
+    sci = (rng.normal(0, 1, shape) * np.where(regions == 1, 1.3, 1.0)).astype(np.float32)
+    bands = Bands(["f444w"], [sci], [np.ones(shape, np.float32)], regions={"f444w": regions})
+    det = DetectionImage.build(bands, [Template("flat", np.ones(1))])          # noise "regions" (default)
+    assert det.noise[0].region_factors is not None
+    pos = np.array([[100.0, 160.0], [220.0, 160.0]])
+    res = completeness(bands, det, [psf_stamp()], [1.0], [-6.0, 2.0], pos, InjectConfig(re_pix=0.0, zeropoint=0.0,
+                                                                                       window=100))
+    assert res["detected"][res["mag"] == -6.0].all() and not res["detected"][res["mag"] == 2.0].any()
 
 
 def _one_band(sci):

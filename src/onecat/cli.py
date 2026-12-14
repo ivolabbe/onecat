@@ -1,6 +1,8 @@
 """Command line: onecat aperpy <config dir> <nickname> [--filter exact|stack] [--combine union|weighted|bayes]
 [--kernels gauss|psf] [--re-arcsec 0.07] [--kernel BAND] [--p-astro 0.8] [--aper-diam 8] [--image-only];
-onecat strategy <config.toml> [prepare|inject|summarize|all] [--sed CLASS].
+onecat strategy <config.toml> [prepare|inject|summarize|all] [--sed CLASS];
+onecat noise-maps <config.toml | aperpy config dir> [nickname] [--out DIR] [--products ...] [--regions auto|PATTERN|none]
+[--region X0 Y0 W H] [--kernel-fwhm F] [--no-sky]: onecat's noise model as images for other packages (onecat.noisemaps).
 Every command: -v/--verbose (screen at DEBUG), -q/--quiet (screen: warnings only) and --log FILE (default:
 <run dir>/onecat.log for strategy, <config dir>/onecat_<nickname>.log for aperpy); the log file always gets DEBUG
 (onecat.logs)."""
@@ -51,8 +53,24 @@ def main(argv: list[str] | None = None) -> int:
                         help="noise width and background offset per exposure region for four noise models, per band "
                              "and in the detection image (onecat.noisecheck)")
     nc.add_argument("config", help="TOML file (examples/noise_check/configs)")
+    nm = sub.add_parser("noise-maps", parents=[common],
+                        help="onecat's noise model as images for other packages: per band the sky-subtracted science, "
+                             "the calibrated weights or rms at the pixel and kernel scale, and the region table "
+                             "(onecat.noisemaps)")
+    nm.add_argument("config", help="onecat TOML config, or the directory of an aperpy config.py")
+    nm.add_argument("nickname", nargs="?", help="aperpy detection nickname (with an aperpy config)")
+    nm.add_argument("--out", help="output directory (aperpy default: DIR_CATALOGS/<nickname>_onecat/noise_maps; onecat "
+                                  "config: its out)")
+    nm.add_argument("--products", nargs="+", choices=("sci", "wht_pixel", "wht_kernel", "rms_pixel", "rms_kernel"),
+                    help="images to write (default: sci wht_pixel wht_kernel; the config's [maps] products)")
+    nm.add_argument("--regions", help="aperpy: region maps: auto (from each mosaic's <root>_wcs.csv, needs regionmap; "
+                                      "default), a GeoJSON pattern with {band}, or none (one region per band)")
+    nm.add_argument("--region", nargs=4, type=int, metavar=("X0", "Y0", "W", "H"),
+                    help="aperpy: a section of the mosaics (default: the whole mosaics)")
+    nm.add_argument("--kernel-fwhm", type=float, help="detection kernel FWHM (px); aperpy default: DETECTION_PARAMS")
+    nm.add_argument("--no-sky", action="store_true", help="do not subtract the sky per exposure region from sci")
     rm = sub.add_parser("region-map", parents=[common],
-                        help="mophongo PSF region map (GeoJSON) of a mosaic from its exposures' WCS (needs mophongo)")
+                        help="exposure region map (regionmap GeoJSON) of a mosaic from its exposures' WCS (needs regionmap)")
     rm.add_argument("wcs_csv", help="grizli <root>_wcs.csv next to <root>_drc_sci.fits")
     rm.add_argument("out", help="GeoJSON to write")
     rm.add_argument("--area-min", type=float, default=100.0,
@@ -86,6 +104,29 @@ def main(argv: list[str] | None = None) -> int:
         cfg = noisecheck.NoiseCheckConfig.load(args.config)
         setup_logging(args.log or Path(cfg.out) / "onecat.log", args.verbose, args.quiet)
         noisecheck.run(cfg)
+    if args.cmd == "noise-maps":
+        from dataclasses import replace
+
+        from onecat import noisemaps
+
+        if Path(args.config).suffix == ".toml":
+            cfg = noisemaps.NoiseMapsConfig.load(args.config)
+            cfg = replace(cfg, out=Path(args.out) if args.out else cfg.out,
+                          products=args.products or cfg.products,
+                          detect=replace(cfg.detect, subtract_sky=cfg.detect.subtract_sky and not args.no_sky,
+                                         kernel_fwhm=args.kernel_fwhm or cfg.detect.kernel_fwhm))
+            setup_logging(args.log or Path(cfg.out) / "onecat.log", args.verbose, args.quiet)
+            noisemaps.run(cfg)
+        else:
+            if args.nickname is None:
+                p.error("noise-maps with an aperpy config needs the detection nickname")
+            setup_logging(args.log or Path(args.config) / f"onecat_{args.nickname}_noise_maps.log", args.verbose,
+                          args.quiet)
+            regions = {"none": None, None: "auto"}.get(args.regions, args.regions)
+            noisemaps.run_aperpy(args.config, args.nickname, args.out, regions,
+                                 args.products or noisemaps.DEFAULT_PRODUCTS,
+                                 DetectConfig(subtract_sky=not args.no_sky), args.kernel_fwhm,
+                                 tuple(args.region) if args.region else None)
     if args.cmd == "region-map":
         setup_logging(args.log or Path(args.out).with_suffix(".log"), args.verbose, args.quiet)
         from onecat.background import build_region_map

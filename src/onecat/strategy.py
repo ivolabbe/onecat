@@ -9,8 +9,9 @@ at a common false count, and their completeness for injected sources of several 
 Every setting comes from the TOML file (examples/detection_strategies/configs). Steps:
 
 1. Section: the region cut from the mosaics of every band (section.cut_section, cached).
-2. Reference image: the exact filter, union, one Gaussian per band. It gives the noise of every band (empty-sky
-   factors, pixel autocorrelation, kappa) and the positions of the injections.
+2. Reference image: the exact filter, union, one Gaussian per band, noise per exposure region (bad native pixels
+   removed first, Bands.remove_bad_pixels). It gives the noise of every band, the pixel noise and its autocorrelation
+   for mock noise and PSF matching (DetectionImage.pixel_noise), and the positions of the injections.
 3. PSF-matched bands for the methods that need one PSF (stack filter, chi-mean): psfmatch.matched_bands.
 4. One detection image per method at the scan threshold, and its false detections: the image of the negated data
    or, for an image that does not change sign (the sign-blind chi-mean), of noise with the rms and pixel
@@ -49,7 +50,7 @@ from onecat.inject.design import empty_positions
 from onecat.io import read_detection, write_detection
 from onecat.logs import check
 from onecat.matched import effective_fwhm, source_kernels
-from onecat.noise import NoiseFactors, colored_noise, coloring_kernel, rescaled_rms
+from onecat.noise import colored_noise, coloring_kernel, rescaled_rms
 from onecat.psfmatch import matched_bands, matching_kernels
 from onecat.purity import threshold_for_count, threshold_for_pastro
 from onecat.section import cut_section
@@ -104,9 +105,8 @@ class StrategyConfig:
     Attributes:
         name, out, cache: run name, run directory, section cache directory (one region per cache).
         sci, wht, psf: file patterns with {key} (the band's file-name key) and {band}.
-        regions: optional pattern of the bands' exposure region maps (mophongo PSF region map, GeoJSON) with {key}
-            and {band}; the detection noise "regions" needs them. Bands without a file take the weight-region
-            factors x kappa, with a warning.
+        regions: optional pattern of the bands' exposure region maps (regionmap, GeoJSON) with {key}
+            and {band}; the detection noise "regions" uses them. A band without a file is one region (warning).
         bands: {band: file-name key}, in band order. required: bands that must cover an injection position.
         region: (x0, y0, width, height) in mosaic pixels, zero-based.
         match_band: band whose PSF the matched bands get. regularization: of the matching kernels, per band
@@ -234,7 +234,7 @@ def load_inputs(cfg: StrategyConfig) -> tuple[Bands, list[np.ndarray], list[Temp
         check(log, len(have) == len(wanted), "no exposure region map for %s (pattern %s)",
               sorted(set(wanted) - set(have)), cfg.regions)
         region_maps = have
-    bands = cut_section(files, cfg.region, cfg.cache, region_maps)
+    bands = cut_section(files, cfg.region, cfg.cache, region_maps).remove_bad_pixels()
     psfs = []
     for b, k in cfg.bands.items():
         p = fits.getdata(cfg.psf.format(key=k, band=b)).astype(np.float64)
@@ -322,15 +322,15 @@ def prepare(cfg: StrategyConfig) -> dict:
     log.info("section %s, %d bands, %d templates; onecat %s", cfg.region, len(names), len(bank), code_version())
 
     # 2. the reference image: noise of every band
-    ref = DetectionImage.build(native, bank, replace(scan, filter="exact", null="mc", combine="union", noise="rms_corr"))
-    pixel = [NoiseFactors(nf.thresholds, nf.factors / k) for nf, k in zip(ref.noise, ref.kappa, strict=True)]
+    ref = DetectionImage.build(native, bank, replace(scan, filter="exact", null="mc", combine="union"))
+    pixel, rhos, kappa = ref.pixel_noise(native)
     src_kern = source_kernels(psfs, cfg.re_arcsec / cfg.pixel_scale)
     kern_fwhm = {b: round(effective_fwhm(k)[0], 3) for b, k in zip(names, src_kern, strict=True)}
 
     # 3. PSF-matched bands
     reg = [cfg.regularization.get(b, cfg.regularization["default"]) for b in names]
     mk = matching_kernels(psfs, names.index(cfg.match_band), reg)
-    matched, mfac = matched_bands(native, mk, pixel, ref.rho, cfg.detect.kernel_fwhm)
+    matched, mfac = matched_bands(native, mk, pixel, rhos, cfg.detect.kernel_fwhm)
     _save_bands(matched, out / "matched")
     np.save(out / "matched" / "kernels.npy", np.array(mk))
 
@@ -340,8 +340,8 @@ def prepare(cfg: StrategyConfig) -> dict:
         from scipy.signal import fftconvolve
 
         rng = np.random.default_rng(cfg.seed + 1000)
-        rmss = [rescaled_rms(native.read_band(i)[1], pixel[i]) for i in range(len(names))]
-        draws = colored_noise(rng, rmss, [None if r is None else coloring_kernel(r) for r in ref.rho])
+        rmss = [rescaled_rms(native.read_band(i)[1], pixel[i], native.region_window(i)) for i in range(len(names))]
+        draws = colored_noise(rng, rmss, [None if r is None else coloring_kernel(r) for r in rhos])
         whts = {b: native.read_band(i)[1] for i, b in enumerate(names)}
         noise_native = Bands.from_arrays(dict(zip(names, draws, strict=True)), whts=whts, regions=native.regions or None)
         mw = {b: matched.read_band(i)[1] for i, b in enumerate(names)}
@@ -359,8 +359,7 @@ def prepare(cfg: StrategyConfig) -> dict:
             if m.name == cfg.reference:
                 det = ref
             else:
-                det = DetectionImage.build(native, mb, replace(scan, filter="exact", null="mc", combine=m.combine,
-                                                               noise="rms_corr"),
+                det = DetectionImage.build(native, mb, replace(scan, filter="exact", null="mc", combine=m.combine),
                                            kernels=src_kern if m.kernels == "psf" else None)
         elif m.kind == "stack":
             bands_m, noise_m = matched, noise_matched
@@ -380,9 +379,7 @@ def prepare(cfg: StrategyConfig) -> dict:
         cat_f.write(out / "catalogs" / f"{m.name}_false.fits", overwrite=True)
         _write_image(det, out / "images" / f"{m.name}.fits")
         scores[m.name] = (np.asarray(cat_d["peak"]), np.asarray(cat_f["peak"]))
-        info[m.name] = asdict(m) | {"n_templates": len(mb) if m.kind != "chi_mean" else None,
-                                    "kappa": None if getattr(det, "kappa", None) is None else
-                                    [round(float(k), 4) for k in det.kappa]}
+        info[m.name] = asdict(m) | {"n_templates": len(mb) if m.kind != "chi_mean" else None}
         log.info("%s: %d data and %d false detections at %.1f sigma (%.0f s)", m.name, len(cat_d), len(cat_f),
                  cfg.scan_sigma, time.time() - t0)
 
@@ -404,8 +401,10 @@ def prepare(cfg: StrategyConfig) -> dict:
     prep = {"name": cfg.name, "onecat": code_version(), "region": list(cfg.region), "bands": names,
             "coverage": {b: round(float(c), 4) for b, c in zip(names, native.coverage(), strict=True)},
             "templates": [t.name for t in bank], "prior": [round(float(t.prior), 5) for t in bank],
-            "noise": {"empty_sky_factor": {b: [round(float(f), 4) for f in nf.factors] for b, nf in zip(names, pixel)},
-                      "kappa_gauss": {b: round(float(k), 4) for b, k in zip(names, ref.kappa)},
+            "noise": {"kernel_factor": {b: round(float(np.median(nf.factors if nf.region_factors is None
+                                                                  else nf.region_factors)), 4)
+                                        for b, nf in zip(names, ref.noise)},
+                      "kappa_gauss": {b: round(float(k), 4) for b, k in zip(names, kappa)},
                       "matched_rms_factor": {b: round(float(f), 4) for b, f in zip(names, mfac)}},
             "source_kernel_fwhm_px": kern_fwhm, "p_astro": cfg.p_astro, "scan_sigma": cfg.scan_sigma,
             "reference": cfg.reference, "common_false_count": n_ref, "methods": info,

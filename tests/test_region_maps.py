@@ -1,7 +1,8 @@
-"""Exposure region maps: rasterizing a mophongo PSF region map onto a section, caching it with the section cut."""
+"""Exposure region maps: rasterizing a regionmap exposure region map onto a section, caching it with the section cut."""
 import json
 
 import numpy as np
+import pytest
 from astropy.io import fits
 from astropy.wcs import WCS
 
@@ -56,3 +57,30 @@ def test_cut_section_caches_the_region_maps(tmp_path):
     geo.unlink()                                                        # the cache alone is enough now
     again = cut_section({"f444w": (sci, wht)}, (50, 0, 100, 200), tmp_path / "cache", {"f444w": geo})
     assert np.array_equal(again.region_window(0), reg)
+
+
+def test_build_region_map_writes_one_region_per_exposure_set(tmp_path):
+    """Two overlapping frames (regionmap): three regions, each with its exposures, as GeoJSON for rasterize_regions."""
+    pytest.importorskip("regionmap")
+    from regionmap import wcs_csv
+
+    from onecat.background import build_region_map
+
+    for i, ra in enumerate([34.40, 34.45]):
+        hdr = fits.Header()
+        hdr["CTYPE1"], hdr["CTYPE2"] = "RA---TAN", "DEC--TAN"
+        hdr["CRPIX1"], hdr["CRPIX2"] = 50.5, 50.5
+        hdr["CRVAL1"], hdr["CRVAL2"] = ra, -5.0
+        hdr["CD1_1"], hdr["CD1_2"], hdr["CD2_1"], hdr["CD2_2"] = -1e-3, 0.0, 0.0, 1e-3
+        sci = fits.ImageHDU(np.zeros((100, 100), np.float32), header=hdr, name="SCI")
+        fits.HDUList([fits.PrimaryHDU(), sci]).writeto(tmp_path / f"jw0123400100{i}_02101_00001_nrcalong_cal.fits")
+    table = tmp_path / "field_wcs.csv"
+    wcs_csv.write_wcs_csv(str(tmp_path / "*_cal.fits"), out_csv=str(table))
+    out = build_region_map(table, tmp_path / "field_regions.geojson", name="f444w")
+    assert len(json.loads(out.read_text())["features"]) == 3
+    w = WCS(naxis=2)                                                    # 1 arcsec pixels over both frames
+    w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    w.wcs.crval, w.wcs.crpix, w.wcs.cd = [34.425, -5.0], [300.5, 200.5], [[-1 / 3600, 0], [0, 1 / 3600]]
+    rr = rasterize_regions(out, w, 0, 0, 600, 400)
+    assert sorted(len(f) for f in rr.frames) == [1, 1, 2]
+    assert set(np.unique(rr.regions)) >= {0, 1, 2}

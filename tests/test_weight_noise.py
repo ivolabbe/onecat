@@ -46,19 +46,22 @@ def test_flat_template_noise_is_unchanged_by_faint_galaxies():
 
 
 def test_exact_filter_noise_on_white_noise_is_the_weight_map_rms():
-    """rms x corr on white noise of the weight-map rms: empty-sky factors and kappa are 1, G is unit normal."""
+    """On white noise of the weight-map rms the noise factors (default noise, per exposure region at the kernel scale)
+    are 1, the pixel noise has kappa 1, and G is unit normal."""
     rng = np.random.default_rng(4)
     bands, _ = mock_bands(rng, (600, 600), rms=rng.uniform(0.5, 2.0, len(BANDS)))
-    det = oc.DetectionImage.build(bands, oc.default_bank(list(BANDS)))
+    det = oc.DetectionImage.build(bands, oc.default_bank(list(BANDS)), oc.DetectConfig(region_min_pixels=20000))
     assert det.filter == "exact" and det.null is not None
-    np.testing.assert_allclose(det.kappa, 1.0, atol=0.03)
     np.testing.assert_allclose([nf.factors[0] for nf in det.noise], 1.0, atol=0.04)
+    pixel, _, kappa = det.pixel_noise(bands)
+    np.testing.assert_allclose(kappa, 1.0, atol=0.03)
+    np.testing.assert_allclose([p.factors[0] for p in pixel], 1.0, atol=0.05)
     g = det.g[20:-20, 20:-20]
     assert abs(np.median(g)) < 0.06 and 0.0007 < np.mean(g > 3.0) < 0.0025          # unit normal: 0.00135
 
 
 def test_exact_filter_noise_with_faint_galaxies():
-    """Same noise, with and without 1500 faint flat sources (below 1 sigma per band): the rms x corr noise of every
+    """Same noise, with and without 1500 faint flat sources (below 1 sigma per band): the region noise factor of every
     band rises by less than 5% (measured: see the assertion message)."""
     tot = []
     for nsrc in (0, 1500):

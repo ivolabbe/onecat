@@ -162,7 +162,8 @@ def stamp_sheets(bands: Bands, detection: np.ndarray, segmap: np.ndarray, cat: T
             seg = _pad(segmap[r0:r1, c0:c1] == int(src["id"]), off, size, False)
             panels = [("det", _pad(np.asarray(detection[r0:r1, c0:c1], float), off, size, np.nan), (-1.0, 4.0))]
             for i, b in enumerate(names):
-                rms = rescaled_rms(whts[i], noise[i]) if noise is not None else np.where(whts[i] > 0, 1 / np.sqrt(np.where(whts[i] > 0, whts[i], 1)), np.inf)
+                reg = bands.region_window(i, r0, r1, c0, c1)
+                rms = rescaled_rms(whts[i], noise[i], reg) if noise is not None else np.where(whts[i] > 0, 1 / np.sqrt(np.where(whts[i] > 0, whts[i], 1)), np.inf)
                 snr = np.where(np.isfinite(rms), scis[i] / np.where(np.isfinite(rms), rms, 1), np.nan)
                 panels.append((b, _pad(snr, off, size, np.nan), (-1.5, 4.0)))
             for j, (name, img, (lo, hi)) in enumerate(panels):

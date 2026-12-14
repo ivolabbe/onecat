@@ -1,7 +1,7 @@
 """The max-matched calls of the detection-study scripts, computed by onecat.
 
 The scripts were written against aperpy's max-matched branch (max_matched.py); this module keeps those call names and
-signatures and builds every image with onecat (onecat.smoothed_max, matched_stack, noise_factors, gaussianize), so
+signatures and builds every image with onecat (onecat.smoothed_max, matched_stack, aperpy_factors, gaussianize), so
 onecat makes all detection maps of the study. aperpy is no longer imported; tests/test_study_smoke.py compares the two
 on a mock where aperpy's branch is available.
 """
@@ -13,7 +13,7 @@ import numpy as np
 
 from onecat.bands import BAND_EDGES  # noqa: F401  (re-exported for the scripts)
 from onecat.detimage import smoothed_max as _smoothed_max
-from onecat.noise import NoiseFactors, noise_factors
+from onecat.noise import NoiseFactors, aperpy_factors
 from onecat.noise import rescaled_rms as _rescaled_rms
 from onecat.select import template_selection  # noqa: F401
 from onecat.significance import effective_templates, flag_threshold, gaussianize, robust_sigma, smooth
@@ -28,8 +28,9 @@ def template_bank(bands: Sequence[str]) -> tuple[list[str], np.ndarray]:
 
 
 def noise_region_factors(sci: np.ndarray, wht: np.ndarray, nreg: int = 3) -> tuple[np.ndarray, np.ndarray]:
-    """(weight-region thresholds, rms factors) of one band: onecat.noise.noise_factors."""
-    nf = noise_factors(sci, wht, nreg)
+    """(weight-region thresholds, rms factors) of one band: onecat.noise.aperpy_factors, aperpy's own fit (mean free
+    above the lowest-weight class; the v01-v23 runs fixed it at zero in every class, about 2% lower there)."""
+    nf = aperpy_factors(sci, wht, nreg)
     return nf.thresholds, nf.factors
 
 

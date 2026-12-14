@@ -1,0 +1,24 @@
+# Noise maps (onecat.noisemaps) of the central 2048^2 of the 8k default UDS section, on the laptop.
+# Run:  onecat noise-maps examples/noise_maps/configs/uds_2k_local.toml [-v]
+# The section cache holds the cuts and the region maps; the mosaic and region-map paths are OzStar's (absent here).
+name = "uds_2k_local"
+out = "/Users/ivo/data/minerva/kron_injections/detection_strategies/v01/background/v01/noise_maps_2048_v1"
+cache = "/Users/ivo/data/minerva/kron_injections/detection_strategies/v01/background/v01/sections_c14000_2048_regions"
+
+[data]
+sci = "/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/mosaics/uds-grizli-v8.0-minerva-v3.0-40mas-{key}_drc_sci_bkgsub.fits.gz"
+wht = "/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/mosaics/uds-grizli-v8.0-minerva-v3.0-40mas-{key}_drc_wht.fits.gz"
+regions = "/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0/regions/{band}_regions.geojson"   # or "auto"
+region = [12975, 12975, 2048, 2048]     # x0, y0, width, height (mosaic pixels, zero-based); omit: whole mosaics
+
+[data.bands]
+f250m = "f250m-clear"
+f356w = "f356w-clear"
+f444w = "f444w-clear"
+
+[detect]                                # onecat.DetectConfig
+kernel_fwhm = 4.0                       # the detection kernel of the kernel-scale products
+subtract_sky = true                     # sci minus the sky of each exposure region
+
+[maps]
+products = ["sci", "wht_pixel", "wht_kernel"]   # also: rms_pixel, rms_kernel

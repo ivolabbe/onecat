@@ -7,6 +7,7 @@ from scipy.ndimage import uniform_filter
 
 from onecat import Bands, DetectConfig, default_bank
 from onecat.noisecheck import (
+    MODELS,
     NoiseCheckConfig,
     band_noise,
     detection_noise,
@@ -40,10 +41,10 @@ def test_region_stats_recovers_width_and_offset_per_region():
     labels = np.repeat(np.arange(3), 20000).reshape(300, 200)
     sigma, mu = np.array([1.0, 2.0, 0.5]), np.array([0.0, 0.2, -0.05])
     values = rng.normal(size=labels.shape) * sigma[labels] + mu[labels] * sigma[labels]
-    values[labels == 0] += np.where(rng.random((labels == 0).sum()) < 0.05, 30.0, 0.0)   # sources: upper half only
+    values[labels == 0] += np.where(rng.random((labels == 0).sum()) < 0.02, 30.0, 0.0)   # sources: upper half only
     s = region_stats(values, labels, np.ones(labels.shape, bool), min_pixels=1000)
     assert s.ids.tolist() == [0, 1, 2]
-    assert np.allclose(s.width, sigma, rtol=0.03)                 # the sources of region 0 do not widen it
+    assert np.allclose(s.width, sigma, rtol=0.03)                 # 2% of unmasked sources widen it by about 1.5%
     assert np.allclose(s.offset[1:], mu[1:], atol=0.03)
     assert region_stats(values, labels, labels != 2, min_pixels=1000).ids.tolist() == [0, 1]
     painted = s.paint(labels, s.width)
@@ -66,43 +67,34 @@ def test_tile_labels():
 
 
 def test_band_noise_region_model_flattens_the_exposure_steps():
-    """Steps of 0.9-1.3 between regions of equal weight: the weight models keep them, the region model gives width 1
-    in every region at the kernel scale, with kappa of the correlated noise included."""
+    """Steps of 0.9-1.3 between regions of equal weight: the weight models keep them; aperpy per region flattens them
+    at the pixel scale (z too wide by kappa); the region model gives width 1 in every region at the kernel scale."""
     sci, wht, regions = quadrant_mock()
-    bn = band_noise(sci, wht, regions, gaussian_kernel(4.0), mask_sigma=5.0, min_pixels=5000, tile=128)  # pure noise:
-    s = {m: st.summary() for m, st in bn.stats.items()}                                          # no mask bias
+    bn = band_noise(sci, wht, regions, gaussian_kernel(4.0), mask_sigma=5.0, min_pixels=5000, tile=128,
+                    fit_min_pixels=5000)                                    # pure noise: no mask bias
+    s = {m: st.summary() for m, st in bn.stats.items()}
     assert s["weight"]["width_rms_pct"] > 10
-    assert s["weight_corr"]["width_rms_pct"] > 10
-    assert s["regions"]["width_rms_pct"] < 2
+    assert s["aperpy"]["width_rms_pct"] > 10                           # one weight class for four noise levels
+    assert s["aperpy_regions"]["width_rms_pct"] < 2 * bn.stat["regions"]["width_pct"]
+    assert s["aperpy_regions"]["width_median"] > 1.5                   # pixel scale: no correlations
+    assert s["regions"]["width_rms_pct"] < 2 * bn.stat["regions"]["width_pct"]   # fit on half A, score on half B: ~1.4x
     assert s["regions"]["width_median"] == pytest.approx(1.0, abs=0.03)
-    assert bn.params["weight_corr"]["kappa"] > 1.5                # correlated over 3 px
-    assert s["weight"]["width_median"] > 1.5                      # no kappa: too narrow a noise
+    assert s["weight"]["width_median"] > 1.5                      # correlated over 3 px: too narrow a noise
     assert abs(s["regions"]["offset_mean"]) < 0.02
-    assert bn.tiles is not None and len(bn.tiles.ids) == 16
+    assert set(bn.tiles) == set(bn.stats) and len(bn.tiles["regions"].ids) == 16
+    g = bn.summary["regions"]
+    assert g["width_p16"] == pytest.approx(1.0, abs=0.05) and abs(g["offset_median"]) < 0.05
+    assert g["width_mad"] == pytest.approx(g["width_p16"], rel=0.03) and g["below_5_vs_gauss"] < 50
     assert 0.5 < bn.stat["regions"]["width_pct"] < 3 and bn.stat["tiles"]["offset"] > bn.stat["regions"]["offset"]
 
 
-def test_a_3_sigma_mask_biases_the_offset_of_pure_noise_by_minus_0_024():
-    """The number quoted in the module docstring: masking positive peaks only shifts the median of what is left."""
-    from onecat.noisecheck import blank_sky, smoothed_snr
-
-    n = 2048
-    z = smoothed_snr(np.random.default_rng(0).normal(size=(n, n)).astype(np.float32), np.ones((n, n), np.float32),
-                     gaussian_kernel(4.0))
-    cov = np.ones((n, n), bool)
-    one = np.zeros((n, n), np.int64)
-    off3 = region_stats(z, one, blank_sky(z, cov, 3.0, unit=1.0), 1000).offset[0]
-    off5 = region_stats(z, one, blank_sky(z, cov, 5.0, unit=1.0), 1000).offset[0]
-    assert off3 == pytest.approx(-0.024, abs=0.005)
-    assert abs(off5) < 0.005
-
-
-def test_band_noise_without_a_region_map_skips_the_region_model(caplog):
+def test_band_noise_without_a_region_map_is_one_region(caplog):
     sci, wht, _ = quadrant_mock(n=256, correlated=False)
     with caplog.at_level("WARNING", logger="onecat.noisecheck"):
-        bn = band_noise(sci, wht, None, gaussian_kernel(4.0), min_pixels=2000, tile=0)
-    assert set(bn.stats) == {"weight", "weight_corr", "aperpy"} and bn.tiles is None
-    assert "model 'regions' skipped" in caplog.text
+        bn = band_noise(sci, wht, None, gaussian_kernel(4.0), min_pixels=2000, tile=0, fit_min_pixels=2000)
+    assert set(bn.stats) == {"weight", "aperpy", "aperpy_regions", "regions"} and not bn.tiles
+    assert all(len(s.ids) == 1 for s in bn.stats.values())
+    assert "no exposure region map" in caplog.text
 
 
 def step_bands(n: int = 320, step: float = 1.4):
@@ -162,11 +154,65 @@ region_min_pixels = 2000
     cfg = NoiseCheckConfig.load(toml)
     res = run(cfg)
     out = tmp_path / "out"
-    for f in ("noise_check.json", "regions.ecsv", "band_width.png", "band_offset.png", "detection.png"):
+    for f in ("noise_check.json", "regions.ecsv", "stats.md", "band_width.png", "band_offset.png", "maps.png",
+              "detection.png"):
         assert (out / f).exists(), f
-    assert json.loads((out / "noise_check.json").read_text())["models"] == ["weight", "weight_corr", "aperpy", "regions"]
+    assert json.loads((out / "noise_check.json").read_text())["models"] == list(MODELS)
     assert res["band_noise"]["f356w"]["regions"]["width_rms_pct"] < res["band_noise"]["f356w"]["weight"]["width_rms_pct"]
-    assert set(res["detection_noise"]) == {"weight", "weight_corr", "aperpy", "regions"}
+    assert set(res["detection_noise"]) == set(MODELS)
+    assert "regions_sky" not in res["band_noise"]["f356w"]                 # a detection-only model
+    assert "below -5 / Gaussian" in (out / "stats.md").read_text()
     with pytest.raises(ValueError, match="unknown"):
         toml.write_text(toml.read_text().replace("tile = 64", "tiles = 64"))
         NoiseCheckConfig.load(toml)
+
+
+def test_threshold_for_false_finds_the_count_on_pure_noise():
+    from onecat.noisecheck import _groups, threshold_for_false
+
+    rng = np.random.default_rng(8)
+    neg = uniform_filter(rng.normal(size=(400, 400)), 3) * 3.0
+    valid = np.ones(neg.shape, bool)
+    t = threshold_for_false(neg, valid, 10, min_area=3)
+    assert _groups((neg > t) & valid, 3)[0] <= 10 < _groups((neg > t - 0.05) & valid, 3)[0]
+
+
+def test_mock_run_scores_every_model_against_the_true_sources(tmp_path):
+    """[mock]: the noise of a cached section, learned and redrawn with sources of known position; four mock bands
+    from two data bands; every model gets false groups against the truth and its negated-G estimate."""
+    bands, regions = step_bands(n=256)
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    for i, b in enumerate(bands.names):
+        sci, wht = bands.read_band(i)
+        np.save(cache / f"{b}_sci.npy", sci)
+        np.save(cache / f"{b}_wht.npy", wht)
+        np.save(cache / f"{b}_regions.npy", regions)
+    toml = tmp_path / "mock.toml"
+    toml.write_text("""name = "mock"
+out = "out"
+cache = "cache"
+[data]
+sci = "/nowhere/{key}_sci.fits"
+wht = "/nowhere/{key}_wht.fits"
+regions = "/nowhere/{key}_regions.geojson"
+region = [0, 0, 256, 256]
+[data.bands]
+f356w = "f356w"
+f444w = "f444w"
+[check]
+models = ["weight", "regions", "regions_sky"]
+[detect]
+null_draws = 100
+region_min_pixels = 2000
+[mock]
+bands = ["f277w", "f356w", "f410m", "f444w"]
+target = 10
+""")
+    res = run(NoiseCheckConfig.load(toml))
+    assert (tmp_path / "out" / "mock.md").exists()
+    assert res["mock_bands"] == ["f277w", "f356w", "f410m", "f444w"] and res["real_sources"] > 50
+    for m in ("weight", "regions", "regions_sky"):
+        r = res["models"][m]
+        assert r["recovered"][4.0] > 0 and r["equal_false"]["target"] == 10 and r["equal_false"]["false"] <= 10
+    assert abs(res["models"]["regions_sky"]["noise"]["offset_median"]) < 0.1

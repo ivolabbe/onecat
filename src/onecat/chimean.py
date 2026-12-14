@@ -42,7 +42,7 @@ from onecat.config import DetectConfig
 from onecat.detimage import strips
 from onecat.io import sibling
 from onecat.matched import _inverse_survival
-from onecat.noise import NoiseFactors, _negative_half_sigma, rescaled_rms
+from onecat.noise import NoiseFactors, _negative_half_sigma, background_corrected, rescaled_rms
 from onecat.significance import gaussian_kernel, kernel_norm, smooth
 
 log = logging.getLogger(__name__)
@@ -171,7 +171,7 @@ class ChiMeanImage:
             negate: build from the negated science images (purity test; needs like=).
             like: reuse the noise factors, s_b, kernel, threshold and `positive` of this image (negated, injected or
                 simulated images).
-            noise: noise factors per band (onecat.noise.noise_factors); default: the weight-map rms as it is.
+            noise: noise factors per band (e.g. DetectionImage.noise); default: the weight-map rms as it is.
             scale: "moments" or "exact" (see chi_mean); like= reuses its scale.
         """
         if negate and like is None:
@@ -196,15 +196,20 @@ class ChiMeanImage:
         return cls(image=image, bands=list(bands.names), noise=list(noise), sigmas=np.asarray(sigmas, float),
                    kernel_fwhm=fwhm, thresh=thresh, positive=positive, scale=scale)
 
-    def rms(self, whts: Sequence[np.ndarray]) -> list[np.ndarray]:
-        """Per-pixel rms of every band from its weights, with this image's noise factors (inf without data)."""
-        return [rescaled_rms(w, nf) for w, nf in zip(whts, self.noise, strict=True)]
+    def rms(self, whts: Sequence[np.ndarray], regions: Sequence[np.ndarray | None] | None = None) -> list[np.ndarray]:
+        """Per-pixel rms of every band from its weights, with this image's noise factors (inf without data); noise
+        factors per exposure region need each band's region map on the same pixels (`regions`)."""
+        regions = [None] * len(whts) if regions is None else regions
+        return [rescaled_rms(w, nf, r) for w, nf, r in zip(whts, self.noise, regions, strict=True)]
 
-    def window(self, scis: Sequence[np.ndarray], whts: Sequence[np.ndarray]) -> np.ndarray:
+    def window(self, scis: Sequence[np.ndarray], whts: Sequence[np.ndarray],
+               regions: Sequence[np.ndarray | None] | None = None) -> np.ndarray:
         """C of in-memory science and weight arrays of the same bands (a window of the data, with or without an added
         source); equal to the full image farther than the kernel half-width from the window edge."""
         kernel = gaussian_kernel(self.kernel_fwhm)
-        y = smoothed_snr(scis, self.rms(whts), kernel)
+        regions = [None] * len(whts) if regions is None else regions
+        scis = [background_corrected(s, nf, r) for s, nf, r in zip(scis, self.noise, regions, strict=True)]
+        y = smoothed_snr(scis, self.rms(whts, regions), kernel)
         return chi_mean([yb / s for yb, s in zip(y, self.sigmas, strict=True)], self.positive, self.scale)[0]
 
     def write(self, path: str | Path, header: fits.Header | None = None) -> None:

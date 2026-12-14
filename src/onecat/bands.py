@@ -34,12 +34,15 @@ class Bands:
     memory-mapped and never loaded whole except one band at a time (`read_band`).
 
     A band may carry an exposure region map (integer image on the same grid, -1 outside every region; e.g. a
-    rasterized mophongo PSF region map): pixels with the same value are covered by the same set of exposures. The
+    rasterized regionmap exposure region map): pixels with the same value are covered by the same set of exposures. The
     detection noise model "regions" (DetectConfig.noise) takes one noise factor per region of it.
+
+    A band may carry bad pixels (`remove_bad_pixels`): sorted flat indices whose weight reads as 0, so that every
+    build from these bands (data, negated, injection windows via `window`, PSF matching) leaves them out the same way.
     """
 
     def __init__(self, names: Sequence[str], scis: Sequence, whts: Sequence, wcs: WCS | None = None,
-                 regions: Mapping[str, np.ndarray] | None = None) -> None:
+                 regions: Mapping[str, np.ndarray] | None = None, bad: Mapping[str, np.ndarray] | None = None) -> None:
         if len(names) != len(scis) or len(names) != len(whts):
             raise ValueError("names, scis and whts must have the same length")
         shapes = {np.shape(a) for a in (*scis, *whts, *(regions or {}).values())}
@@ -53,6 +56,38 @@ class Bands:
         unknown = set(self.regions) - set(self.names)
         if unknown:
             raise ValueError(f"region maps for bands that are not given: {sorted(unknown)}")
+        self.bad = None if bad is None else {k.lower(): np.unique(np.asarray(v, np.int64)) for k, v in bad.items()}
+        if self.bad is not None and set(self.bad) - set(self.names):
+            raise ValueError(f"bad pixels for bands that are not given: {sorted(set(self.bad) - set(self.names))}")
+
+    def remove_bad_pixels(self, sigma: float | None = None) -> Bands:
+        """These bands with the bad native pixels of every band removed (weight 0 when read): S/N sci sqrt(wht)
+        below its median - sigma x its lower-half width (onecat.noise.bad_pixel_cut, default 5), on native pixels,
+        before any smoothing spreads them into kernel-sized dips. Reads one band at a time."""
+        from onecat.noise import BAD_PIXEL_SIGMA, bad_pixel_cut
+
+        sigma = BAD_PIXEL_SIGMA if sigma is None else sigma
+        bad = {}
+        for i, name in enumerate(self.names):
+            sci, wht = self.read_band(i)
+            good = wht > 0
+            if good.sum() < 1000:
+                log.warning("%s: %d pixels with data, no bad-pixel cut", name, int(good.sum()))
+                continue
+            cut = bad_pixel_cut(sci, wht, sigma)
+            bad[name] = np.flatnonzero(good & (sci * np.sqrt(wht) < cut))
+            log.info("%s: %d bad native pixels (S/N below %.2f, %.1f sigma; %.4f%% of the pixels with data)", name,
+                     len(bad[name]), cut, sigma, 100 * len(bad[name]) / good.sum())
+        if self.bad is not None:                         # keep what was removed before
+            none = np.zeros(0, np.int64)
+            bad = {b: np.union1d(bad.get(b, none), self.bad.get(b, none)) for b in set(bad) | set(self.bad)}
+        return Bands(self.names, self._scis, self._whts, self.wcs, self.regions, bad)
+
+    def window(self, r0: int, r1: int, c0: int, c1: int) -> Bands:
+        """Rows r0:r1 and columns c0:c1 as Bands in memory, with their region maps and bad pixels."""
+        scis, whts = self.read_window(r0, r1, c0, c1)               # bad pixels already read as weight 0
+        regions = {b: self.region_window(i, r0, r1, c0, c1) for i, b in enumerate(self.names) if b in self.regions}
+        return Bands(self.names, scis, whts, None, regions)
 
     @classmethod
     def from_arrays(cls, scis: Mapping[str, np.ndarray], whts: Mapping[str, np.ndarray] | None = None,
@@ -113,12 +148,19 @@ class Bands:
         """Science and weight of rows r0:r1 and columns c0:c1, as read_rows."""
         idx = range(len(self.names)) if bands is None else bands
         scis, whts = [], []
+        nx = self.shape[1]
         for i in idx:
             s = np.array(self._scis[i][r0:r1, c0:c1], dtype=np.float32)
             w = np.array(self._whts[i][r0:r1, c0:c1], dtype=np.float32)
             bad = ~np.isfinite(w) | (w < 0)
             w[bad] = 0.0
             s[~np.isfinite(s)] = 0.0
+            flat = None if self.bad is None else self.bad.get(self.names[i])
+            if flat is not None and len(flat):
+                sel = flat[np.searchsorted(flat, r0 * nx):np.searchsorted(flat, r1 * nx)]
+                rr, cc = np.divmod(sel, nx)
+                keep = (cc >= c0) & (cc < c1)
+                w[rr[keep] - r0, cc[keep] - c0] = 0.0
             scis.append(s)
             whts.append(w)
         return scis, whts
