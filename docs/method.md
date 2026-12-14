@@ -2,9 +2,19 @@
 
 ## Noise
 
-Each band's rms is 1/√w from its weight map w, times one factor per exposure region measured at the scale of the
-band's detection kernel (`DetectConfig.noise="overlap_regions"`, the default; `detimage._region_noise`). No absolute scale of
-the weights enters.
+Each band's rms is 1/√w from its weight map w, times factors measured on the data. `DetectConfig.noise` sets how
+the factors are grouped:
+
+| noise | groups by | sky |
+|---|---|---|
+| `weight` | nothing: 1/√w as it is | none |
+| `classes` | depth buckets: multi-Otsu classes of w (`noise.weight_classes`; w tracks the exposure time) | per class, optional |
+| `overlap_regions` | space: each set of exposures, from the band's region map (default) | per region |
+| `aperpy` | aperpy's current algorithm, tracked upstream (`onecat.aperpy_sync`; at ff13c26: weight classes at pixel scale) | none |
+
+For `classes` and `overlap_regions`, `noise_scale` is "kernel" (default) or "pixel", and `subtract_sky` is on by
+default. The steps below are those of `overlap_regions` (`detimage.measure_region_noise`); `classes` takes the weight
+classes in place of the overlap regions. No absolute scale of the weights enters.
 
 1. Bad native pixels: S/N sci·√w below its median − 5 × its lower-half width, on native pixels before any smoothing
    (`Bands.remove_bad_pixels`). They read as weight 0 in every build: data, negated data, injection windows, PSF
@@ -14,7 +24,7 @@ the weights enters.
    mask at first, then clips at −5 and +3.5 times the width around the median, grown 3 px, repeated until the width
    settles.
 3. A first G with those factors; its blank sky masks every source of the union, also those faint in one band.
-4. Per exposure region (regionmap exposure region map of the band; a band without a map is one region), the
+4. Per overlap region (the band's regionmap region map; a band without a map is one region), the
    lower-half width of z on that blank sky (median − 15.87th percentile, `noise.lower_half_sigma`), and the sky: the
    median of the kernel's flux estimate K * (sci w) / (K * w) on that blank sky (`RegionNoise.sky`). A region with fewer
    than 40 000 blank pixels (sampling error of a factor about 2.5%) takes the factor and sky of its nearest measured
@@ -34,6 +44,50 @@ The factor contains the pixel correlations at the kernel scale: drizzled pixels 
 pixels is lower (UDS LW at 40 mas: 0.55–0.58 × 1/√w) than at the 4 px kernel (0.98–1.06 × 1/√w). On a mock of
 drizzle-like noise (`onecat.noisemock`) the width is within 0.2% of the truth on pure noise and with bad pixels; faint
 sources below the clip widen it by 1.6–3.2%. `noise="weight"` takes 1/√w as it is.
+
+### K, kappa and the pixel correlation C
+
+K is the detection kernel. It is chosen, not measured: a unit-sum 2D Gaussian of FWHM 4 px sampled at pixel centers
+(`significance.gaussian_kernel`):
+
+    σ_K = FWHM / 2.35 = 1.702 px
+    K(i, j) = exp(−(i² + j²) / (2 σ_K²)) / N,   i, j = −7 … +7 (15 × 15 px),   N such that Σ K = 1
+
+Its peak is 0.0549 and ‖K‖₂ = 0.166 (1 / ‖K‖₂ = 6.03).
+
+C is the pixel correlation matrix of the noise, a property of the data (drizzle, PSF). The noise is stationary, so C
+is fixed by the autocorrelation ρ alone: C(p, q) = ρ(p − q).
+
+κ (kappa) is one number per band, or per region: how much K inflates the noise because of C, compared with independent
+pixels of rms 1/√w. With A = K ∗ K the autocorrelation of the kernel:
+
+    κ² = Kᵀ C K / Kᵀ K = Σ_d A(d) ρ(d) / A(0)
+
+For white noise κ = 1 for any K. For drizzled UDS at the 4 px Gaussian, κ is 1.77 (F444W), 1.82 (F356W) and 2.10
+(F250M); drizzle alone (square kernel, pixfrac 0.75) gives 1.59. A wider K gives a larger κ.
+
+**How κ is measured: directly, without C.** Per band, with w = wht, on blank sky (sources masked by the first-pass G
+and the band's own clip, grown 3 px):
+
+    factor_pixel  = width of  sci √w                                        (single pixels)
+    factor_kernel = width of  z(p) = Σ_q K(q−p) sci(q) w(q) / √(Σ_q K(q−p)² w(q))   (matched filter, 4 px)
+    width         = median − 15.87th percentile
+    κ             = factor_kernel / factor_pixel
+
+The width is the lower-half σ, so faint sources and sky offsets do not enter. z is the S/N each pixel would have if the
+pixels were independent with rms 1/√w; its measured width already contains Kᵀ C K at every lag, so detection never
+builds C. Detection uses factor_kernel per region or class (rms = factor_kernel / √w); κ is a diagnostic. A factor
+measured at the pixel scale (`noise_scale="pixel"`, and aperpy) misses κ, and weights the bands wrongly against each
+other: (2.10 / 1.77)² = 1.41 for F250M against F444W.
+
+**How C is measured** (only for mock noise and the pixel/kernel split of `onecat noise-maps`):
+`noise.pixel_autocorrelation`, on blank sky (mask m = 1), in the central 2048 × 2048 px, with z = sci / rms and its
+mean subtracted:
+
+    ρ(d) = Σ_i z_i z_(i+d) / Σ_i m_i m_(i+d)       (FFT; only pixel pairs that are both blank)
+
+normalized to ρ(0) = 1, for lags |d| ≤ 6 px (13 × 13). κ then follows from the formula above
+(`noise.correlation_factor`). This route misses correlation beyond 6 px; the direct width ratio does not.
 
 ## Matched stack of one template
 
@@ -165,7 +219,7 @@ combined detection maps (analytic; measured on injected sources within 1%). Lang
 ### Pixel noise and correlations (simulations)
 
 The strategy simulations draw mock noise and PSF-match bands, which needs the noise of single pixels and its
-correlations. `DetectionImage.pixel_noise` measures ρ_b(d), the autocorrelation of sci_b / rms_b on the blank sky of G
+correlations (Noise: K, kappa and the pixel correlation C). `DetectionImage.pixel_noise` measures ρ_b(d), the autocorrelation of sci_b / rms_b on the blank sky of G
 at lags up to 6 px (`noise.pixel_autocorrelation`), and κ_b for the band's kernel (`noise.correlation_factor`), with A_K
 the autocorrelation of K_b:
 
