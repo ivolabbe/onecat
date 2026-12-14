@@ -199,10 +199,10 @@ t = oc.threshold_for_purity(table, max_false=0.1)
   1/sqrt(wht_per_s x texp) and a sky (`layout.BandParams`, one ECSV per band). On F444W 2k the redrawn noise has the
   learned pixel factors to 0.4% and the kernel factors to 1.1% (rms over 8 regions), kappa 1.766 against 1.769.
 - **Noise options named by their algorithm, noise QA in every build (2026-12-15).** `DetectConfig.noise` is one of
-  `weight` (1/sqrt(wht) as it is), `weight_classes` (one factor per multi-Otsu class of the weights), `texp_classes`
-  (one factor per class of the exposure-time map from the exposure table, applied per overlap region),
-  `overlap_regions` (one factor per overlap region; the default, formerly "regions") and `aperpy` (aperpy's
-  renormalization: weight classes, Gaussian fit to the negative half of the pixel histogram, pixel scale). The
+  `weight` (1/sqrt(wht) as it is), `classes` (depth: one factor per multi-Otsu class of the weights; wht tracks the
+  exposure time, UDS F444W correlation of the logarithms 0.86), `overlap_regions` (spatial: one factor per set of
+  exposures; the default, formerly "regions") and `aperpy` (aperpy's current renormalization, tracked upstream; at
+  ff13c26 weight classes, Gaussian fit to the negative half of the pixel histogram, pixel scale). The
   classes and overlap regions are measured at the kernel scale by default (`noise_scale`): drizzled pixels correlate,
   so a factor measured on single pixels misses kappa (UDS at the 4 px Gaussian: 1.77 F444W, 1.82 F356W, 2.10 F250M)
   and weights the bands wrongly against each other ((2.10/1.77)^2 = 1.41 for F250M against F444W). `aperpy` follows

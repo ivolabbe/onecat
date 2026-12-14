@@ -151,7 +151,7 @@ def test_weight_classes_flatten_a_noise_step_that_follows_the_weight():
     n = 400
     bands = class_bands(n=n, sky=0.6)
     bank = default_bank(NAMES)
-    cfg = DetectConfig(noise="weight_classes", null_draws=200, region_min_pixels=5000)
+    cfg = DetectConfig(noise="classes", null_draws=200, region_min_pixels=5000)
     det = DetectionImage.build(bands, bank, cfg)
     nf = det.noise[0]
     assert len(nf.thresholds) == 1 and nf.region_factors is None
@@ -195,29 +195,3 @@ def test_aperpy_noise_takes_aperpys_factors():
         assert np.allclose(nf.factors, ref.factors) and np.allclose(nf.thresholds, ref.thresholds)
     assert det.noise[0].region_sky is None
 
-
-def test_texp_classes_take_the_factor_and_sky_of_their_exposure_time_class_per_overlap_region():
-    """Four overlap regions with exposure times 100, 100, 400, 400 s and the same weight: the 400 s regions are 1.3 x
-    noisier than the weights say and have a sky of 0.2. Two texp classes; every region takes its class's factor."""
-    n = 400
-    rng = np.random.default_rng(17)
-    regions = np.zeros((n, n), np.int64)
-    regions[:, n // 2:] = 2
-    regions[n // 2:] += 1                                  # 0, 1: left (100 s); 2, 3: right (400 s)
-    texp = np.where(regions >= 2, 400.0, 100.0).astype(np.float32)
-    sigma = np.where(regions >= 2, 1.3, 1.0)
-    scis = {b: (rng.normal(size=(n, n)) * sigma + np.where(regions >= 2, 0.2, 0.0)).astype(np.float32) for b in NAMES}
-    bands = Bands.from_arrays(scis, whts={b: np.ones((n, n), np.float32) for b in NAMES},
-                              regions={b: regions for b in NAMES}, texp={b: texp for b in NAMES})
-    cfg = DetectConfig(noise="texp_classes", null_draws=100, region_min_pixels=5000)
-    det = DetectionImage.build(bands, default_bank(NAMES), cfg)
-    rf, sky = det.noise[0].region_factors, det.noise[0].region_sky
-    assert rf[0] == rf[1] and rf[2] == rf[3] and rf[2] / rf[0] == pytest.approx(1.3, abs=0.05)
-    assert sky[2] == pytest.approx(0.2, abs=0.03) and abs(sky[0]) < 0.03
-    left, right = half_widths(det.g, n)
-    assert right / left == pytest.approx(1.0, abs=0.06)
-    win = DetectionImage.build(bands.window(100, 300, 150, 350), default_bank(NAMES), like=det)
-    assert np.allclose(win.g[20:-20, 20:-20], det.g[120:280, 170:330], atol=1e-4)
-    with pytest.raises(ValueError, match="exposure-time"):
-        DetectionImage.build(Bands.from_arrays(scis, whts={b: np.ones((n, n), np.float32) for b in NAMES},
-                                               regions={b: regions for b in NAMES}), default_bank(NAMES), cfg)

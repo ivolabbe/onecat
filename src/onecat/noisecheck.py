@@ -4,14 +4,13 @@ A calibrated noise model gives a smoothed S/N of width 1 and offset 0 on blank s
 DetectConfig noise with its options, named <noise>[@pixel][+sky] (NoiseModel.parse):
 
     weight                  rms = 1 / sqrt(wht), no reweighting
-    weight_classes          rms = 1 / sqrt(wht) x the factor of the pixel's weight class (noise.weight_classes)
-    texp_classes            rms = 1 / sqrt(wht) x the factor of the exposure-time class of the pixel's overlap region
-                            (needs exposure-time maps: [data] layout)
+    classes                 rms = 1 / sqrt(wht) x the factor of the pixel's depth class: multi-Otsu classes of the
+                            weight (noise.weight_classes)
     overlap_regions         rms = 1 / sqrt(wht) x the factor of the pixel's overlap region (onecat's default)
-    aperpy                  aperpy's renormalization (noise.aperpy_factors: weight classes, Gaussian fit to the negative
-                            half of the pixel histogram, pixel scale)
+    aperpy                  aperpy's current renormalization, tracked upstream (onecat.aperpy_sync; at ff13c26: weight
+                            classes, Gaussian fit to the negative half of the pixel histogram, pixel scale)
 
-weight_classes, texp_classes and overlap_regions measure their factors at the scale of the detection kernel (noise.region_noise_factors
+The classes and overlap_regions measure their factors at the scale of the detection kernel (noise.region_noise_factors
 on the matched-filter S/N), or with @pixel on single pixels (no correlations); +sky subtracts the sky of every class or
 region (DetectConfig.subtract_sky; onecat's detection default is overlap_regions+sky).
 
@@ -68,7 +67,7 @@ from onecat.noise import (
 
 log = logging.getLogger(__name__)
 
-MODELS = ["weight", "weight_classes", "overlap_regions", "overlap_regions+sky", "aperpy"]     # the default models
+MODELS = ["weight", "classes", "overlap_regions", "overlap_regions+sky", "aperpy"]     # the default models
 HIST_BINS = np.linspace(-6.0, 8.0, 141)
 MASK_SIGMA = CLIP_HIGH             # blank sky: upper clip of noise.blank_sky (module docstring)
 EDGE = 20                          # px nearer the edge of the data are not measured
@@ -81,7 +80,7 @@ class NoiseModel:
     """A noise model of the check: a DetectConfig noise with its scale and sky (module docstring).
 
     Attributes:
-        name: <noise>[@pixel][+sky], e.g. "overlap_regions+sky" or "weight_classes@pixel".
+        name: <noise>[@pixel][+sky], e.g. "overlap_regions+sky" or "classes@pixel".
         noise: DetectConfig.noise.
         scale: DetectConfig.noise_scale ("kernel" or "pixel"; aperpy: always its pixel scale).
         sky: DetectConfig.subtract_sky.
@@ -103,7 +102,7 @@ class NoiseModel:
             raise ValueError(f"noise model {name!r}: unknown noise {noise!r}, one of {NOISE}")
         if scale not in ("kernel", "pixel"):
             raise ValueError(f"noise model {name!r}: scale must be kernel or pixel, not {scale!r}")
-        measured = noise in ("weight_classes", "texp_classes", "overlap_regions")
+        measured = noise in ("classes", "overlap_regions")
         if (sky or scale != "kernel") and not measured:
             raise ValueError(f"noise model {name!r}: @pixel and +sky apply to the classes and overlap_regions")
         return cls(name=name, noise=noise, scale=scale, sky=sky)
@@ -114,9 +113,8 @@ class NoiseModel:
         if self.noise == "weight":
             return "1/sqrt(wht)"
         if self.noise == "aperpy":
-            return "aperpy: weight classes, pixel scale"
-        what = {"overlap_regions": "overlap regions", "weight_classes": "weight classes",
-                "texp_classes": "exposure-time classes"}[self.noise]
+            return "aperpy (currently weight classes, pixel scale)"
+        what = "overlap regions" if self.noise == "overlap_regions" else "weight classes"
         return f"{what}, {self.scale} scale" + (", sky subtracted" if self.sky else "")
 
     def detect(self, cfg: DetectConfig) -> DetectConfig:
@@ -273,7 +271,7 @@ def inner_coverage(cov: np.ndarray, edge: int = EDGE) -> np.ndarray:
 
 def model_rms(model: str, sci: np.ndarray, wht: np.ndarray, kernel: np.ndarray, blank: np.ndarray,
               use: np.ndarray | None = None, regions: np.ndarray | None = None, min_pixels: int = 40000,
-              n_classes: int = 2, texp: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray | None, dict]:
+              n_classes: int = 2) -> tuple[np.ndarray, np.ndarray | None, dict]:
     """Per-pixel rms and sky of a noise model (NoiseModel name), fitted on the pixels in `use` (default all): the
     factors of weight classes or overlap regions on its blank pixels at the model's scale, aperpy's factors on all its
     pixels (as aperpy). Without a region map the band is one region.
@@ -291,14 +289,9 @@ def model_rms(model: str, sci: np.ndarray, wht: np.ndarray, kernel: np.ndarray, 
         nf = aperpy_factors(sci, np.where(use, wht, 0.0), n_classes)
         return rescaled_rms(wht, nf), None, {"thresholds": np.round(nf.thresholds, 2).tolist(),
                                              "factors": np.round(nf.factors, 4).tolist()}
-    if m.noise == "weight_classes":
+    if m.noise == "classes":
         thresholds, _ = weight_classes(np.where(use, wht, 0.0), n_classes)
         labels = np.where(good, np.digitize(np.where(good, wht, 0.0), thresholds), -1)
-    elif m.noise == "texp_classes":
-        if texp is None:
-            raise ValueError("noise model texp_classes needs the band's exposure-time map ([data] layout)")
-        thresholds, _ = weight_classes(np.where(use & good, texp, 0.0), n_classes)
-        labels = np.where(good & (texp > 0), np.digitize(texp, thresholds), -1)
     else:
         labels = np.where(good, 0, -1) if regions is None else regions
     rn = region_noise_factors(sci, wht, labels, mask=~(blank & use), kernel=kernel if m.scale == "kernel" else None,
@@ -354,7 +347,7 @@ def half_errors(z: np.ndarray, labels: np.ndarray, blank: np.ndarray, half_b: np
 def band_noise(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray | None, kernel: np.ndarray,
                models: Sequence[str] = tuple(MODELS), mask_sigma: float = MASK_SIGMA, cell: int = 64,
                min_pixels: int = 5000, tile: int = 128, name: str = "band",
-               fit_min_pixels: int = 40000, n_classes: int = 2, texp: np.ndarray | None = None) -> BandNoise:
+               fit_min_pixels: int = 40000, n_classes: int = 2) -> BandNoise:
     """Width and offset of z per exposure region and per tile, and noise_stats, for each noise model; fits on half A
     of a cell px checkerboard (regions with at least fit_min_pixels / 2 pixels there: the regions detection fits with
     fit_min_pixels on all pixels), scores on half B (regions and tiles with at least min_pixels blank pixels). Blank sky: noise.blank_sky of z for the weight map, upper clip
@@ -378,7 +371,7 @@ def band_noise(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray | None, ker
     stats, tiles, summary, params = {}, {}, {}, {}
     for m in models:
         rms, sky, params[m] = model_rms(m, sci, wht, kernel, blank, use=~half_b, regions=regions,
-                                        min_pixels=fit_min_pixels // 2, n_classes=n_classes, texp=texp)
+                                        min_pixels=fit_min_pixels // 2, n_classes=n_classes)
         z = smoothed_snr(sci if sky is None else sci - sky, rms, kernel)
         stats[m] = region_stats(z, labels, blank & half_b, min_pixels)
         if tile:
@@ -722,8 +715,6 @@ class NoiseCheckConfig:
             <band>_sci.npy, <band>_wht.npy and <band>_regions.npy needs no mosaics).
         sci, wht, regions: file patterns with {key} and {band}, as in the strategy configs (regions: regionmap
             exposure region maps, GeoJSON; optional).
-        layout: instead of regions, a field of exposure tables (onecat.layout.field_dir, e.g. "uds_n3.0"): overlap
-            region and exposure-time maps of every band from its exposure table (section.cut_section).
         bands: {band: file-name key}. region: (x0, y0, width, height) in mosaic pixels, zero-based.
         models: noise models (NoiseModel names; default MODELS). thresholds, min_area: false groups. mask_sigma: upper clip of the blank sky.
         min_pixels: blank pixels a region needs to be scored (fits: detect.region_min_pixels, as detection).
@@ -740,7 +731,6 @@ class NoiseCheckConfig:
     bands: dict[str, str]
     region: tuple[int, int, int, int]
     regions: str | None = None
-    layout: str | None = None
     models: list[str] = field(default_factory=lambda: list(MODELS))
     thresholds: list[float] = field(default_factory=lambda: [4.0, 5.0])
     min_area: int = 5
@@ -764,7 +754,6 @@ class NoiseCheckConfig:
             raise ValueError(f"[check]: unknown keys {sorted(unknown)}")
         cfg = cls(name=d["name"], out=rel(d["out"]), cache=rel(d["cache"]), sci=str(rel(data["sci"])),
                   wht=str(rel(data["wht"])), regions=str(rel(data["regions"])) if "regions" in data else None,
-                  layout=data.get("layout"),
                   bands={b.lower(): k for b, k in data["bands"].items()},
                   region=tuple(int(v) for v in data["region"]),
                   detect=DetectConfig(**d.get("detect", {})), source=path, mock=mock,
@@ -950,7 +939,7 @@ def run_mock(cfg: NoiseCheckConfig) -> dict:
     data = None
     if mc.layout is None or mc.learn:
         with step(log, "section"):
-            data = cut_section(files, cfg.region, cfg.cache, region_files, cfg.layout)
+            data = cut_section(files, cfg.region, cfg.cache, region_files)
     if mc.layout is not None:
         models = layout_models(cfg, data, kernel, out)
     else:
@@ -1100,7 +1089,7 @@ def run(cfg: NoiseCheckConfig) -> dict:
     region_files = None if cfg.regions is None else \
         {b: Path(cfg.regions.format(key=k, band=b)) for b, k in cfg.bands.items()}
     with step(log, "section"):
-        bands = cut_section(files, cfg.region, cfg.cache, region_files, cfg.layout).remove_bad_pixels()
+        bands = cut_section(files, cfg.region, cfg.cache, region_files).remove_bad_pixels()
     kernel = gaussian_kernel(cfg.detect.kernel_fwhm)
     x0, y0, w, h = cfg.region
     res = {"name": cfg.name, "code_version": code_version(), "config": str(cfg.source), "region": list(cfg.region),
@@ -1115,8 +1104,7 @@ def run(cfg: NoiseCheckConfig) -> dict:
         reg = bands.region_window(i)
         with step(log, f"{b}: noise per exposure region"):
             bn = band_noise(sci, wht, reg, kernel, cfg.models, cfg.mask_sigma, cfg.cell, cfg.min_pixels, cfg.tile, b,
-                            fit_min_pixels=cfg.detect.region_min_pixels, n_classes=cfg.detect.noise_classes,
-                            texp=bands.texp_window(i))
+                            fit_min_pixels=cfg.detect.region_min_pixels, n_classes=cfg.detect.noise_classes)
         band_res[b] = bn
         maps[b] = reg if reg is not None else np.where(wht > 0, 0, -1)
         res["band_noise"][b] = {"blank_fraction": round(bn.blank_fraction, 3), "stat": bn.stat,

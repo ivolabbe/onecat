@@ -5,8 +5,8 @@ autocorrelation and colored noise for simulations; clipped white noise.
 The weight map of a drizzled mosaic gets the relative noise right but not its scale, and the scale differs between the
 sets of exposures that cover a pixel (the overlap regions of a regionmap region map). Detection's noise
 "overlap_regions" (onecat.detimage.measure_region_noise) measures one factor per overlap region on the matched-filter
-S/N of the band's kernel on blank sky (region_noise_factors), with no absolute scale of the weights; "weight_classes"
-does the same per class of weight (weight_classes). aperpy_factors reproduces aperpy's renormalization (Gaussian fit to
+S/N of the band's kernel on blank sky (region_noise_factors), with no absolute scale of the weights; "classes" does
+the same per class of weight (weight_classes) or of exposure time. aperpy_factors reproduces aperpy's renormalization (Gaussian fit to
 the negative half of the pixel histogram per weight class, at the pixel scale; detection noise "aperpy").
 """
 from __future__ import annotations

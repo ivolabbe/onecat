@@ -7,12 +7,14 @@ each noise model. A model is a `DetectConfig.noise` with its options, named `<no
 | model | rms | sky |
 |---|---|---|
 | `weight` | 1/sqrt(wht), no reweighting | as it is |
-| `weight_classes` | 1/sqrt(wht) x the factor of the pixel's weight class (multi-Otsu, `noise_classes`) | as it is |
-| `texp_classes` | 1/sqrt(wht) x the factor of the exposure-time class of the pixel's overlap region (needs `[data] layout`) | as it is |
-| `overlap_regions` | 1/sqrt(wht) x the factor of the pixel's overlap region | as it is |
-| `aperpy` | aperpy's renormalization: weight classes, Gaussian fit to the negative half of the pixel histogram, pixel scale | as it is |
+| `classes` | 1/sqrt(wht) x the factor of the pixel's depth class: multi-Otsu classes of wht (`noise_classes`) | as it is |
+| `overlap_regions` | 1/sqrt(wht) x the factor of the pixel's overlap region (its set of exposures) | as it is |
+| `aperpy` | aperpy's current renormalization, tracked upstream (at ff13c26: weight classes, Gaussian fit to the negative half of the pixel histogram, pixel scale) | as it is |
 | `<model>@pixel` | the classes or overlap regions measured on single pixels instead of the kernel-scale S/N | |
 | `<model>+sky` | | the sky of every class or overlap region subtracted (onecat's default: `overlap_regions+sky`) |
+
+Classes track depth: every pixel of a class shares one factor wherever it lies. Overlap regions track the sets of
+exposures: two areas of the same depth from different visits get their own factors.
 
 The classes and overlap regions measure their factors at the scale of the detection kernel by default: the S/N after
 the 4 px Gaussian, which includes the pixel correlations (kappa). At the pixel scale (`@pixel`, and `aperpy`) the noise
@@ -34,10 +36,7 @@ The config names the section (`[data]`, as in the strategy configs: mosaics, wei
 region), the cache of its cuts and the output directory. A cache that holds `<band>_sci.npy`, `<band>_wht.npy` and
 `<band>_regions.npy` needs no mosaics.
 
-Region maps (regionmap region maps, GeoJSON) come from the exposures' WCS (`pip install onecat[regions]`). With
-`[data] layout = "uds_n3.0"` instead of `regions`, the overlap region and exposure-time maps of every band come from
-the field's exposure tables shipped with onecat (`onecat.layout`), cached as `<band>_regions.npy` and `<band>_texp.npy`;
-`texp_classes` needs them. Without the layout:
+Region maps (regionmap region maps, GeoJSON) come from the exposures' WCS (`pip install onecat[regions]`):
 
 ```bash
 onecat region-map <root>_wcs.csv <band>_regions.geojson [--section <mosaic.fits> X0 Y0 W H] [--area-min 100]

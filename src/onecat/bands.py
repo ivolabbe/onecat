@@ -35,32 +35,27 @@ class Bands:
 
     A band may carry an overlap region map (integer image on the same grid, -1 outside every region; e.g. a
     rasterized regionmap region map): pixels with the same value are covered by the same set of exposures. The
-    detection noise "overlap_regions" (DetectConfig.noise) takes one noise factor per region of it. A band may also
-    carry an exposure-time map (s; 0 without exposures; onecat.layout from the exposure table), for the noise
-    "texp_classes".
+    detection noise "overlap_regions" (DetectConfig.noise) takes one noise factor per region of it.
 
     A band may carry bad pixels (`remove_bad_pixels`): sorted flat indices whose weight reads as 0, so that every
     build from these bands (data, negated, injection windows via `window`, PSF matching) leaves them out the same way.
     """
 
     def __init__(self, names: Sequence[str], scis: Sequence, whts: Sequence, wcs: WCS | None = None,
-                 regions: Mapping[str, np.ndarray] | None = None, bad: Mapping[str, np.ndarray] | None = None,
-                 texp: Mapping[str, np.ndarray] | None = None) -> None:
+                 regions: Mapping[str, np.ndarray] | None = None, bad: Mapping[str, np.ndarray] | None = None) -> None:
         if len(names) != len(scis) or len(names) != len(whts):
             raise ValueError("names, scis and whts must have the same length")
-        shapes = {np.shape(a) for a in (*scis, *whts, *(regions or {}).values(), *(texp or {}).values())}
+        shapes = {np.shape(a) for a in (*scis, *whts, *(regions or {}).values())}
         if len(shapes) != 1 or len(next(iter(shapes))) != 2:
-            raise ValueError(f"all science, weight, region and exposure-time images must be 2D with one shape, got "
-                             f"{shapes}")
+            raise ValueError(f"all science, weight and region images must be 2D with one shape, got {shapes}")
         self.names = [n.lower() for n in names]
         self._scis = list(scis)
         self._whts = list(whts)
         self.wcs = wcs
         self.regions = {k.lower(): v for k, v in (regions or {}).items()}
-        self.texp = {k.lower(): v for k, v in (texp or {}).items()}
-        unknown = (set(self.regions) | set(self.texp)) - set(self.names)
+        unknown = set(self.regions) - set(self.names)
         if unknown:
-            raise ValueError(f"region or exposure-time maps for bands that are not given: {sorted(unknown)}")
+            raise ValueError(f"region maps for bands that are not given: {sorted(unknown)}")
         self.bad = None if bad is None else {k.lower(): np.unique(np.asarray(v, np.int64)) for k, v in bad.items()}
         if self.bad is not None and set(self.bad) - set(self.names):
             raise ValueError(f"bad pixels for bands that are not given: {sorted(set(self.bad) - set(self.names))}")
@@ -86,29 +81,26 @@ class Bands:
         if self.bad is not None:                         # keep what was removed before
             none = np.zeros(0, np.int64)
             bad = {b: np.union1d(bad.get(b, none), self.bad.get(b, none)) for b in set(bad) | set(self.bad)}
-        return Bands(self.names, self._scis, self._whts, self.wcs, self.regions, bad, self.texp)
+        return Bands(self.names, self._scis, self._whts, self.wcs, self.regions, bad)
 
     def window(self, r0: int, r1: int, c0: int, c1: int) -> Bands:
-        """Rows r0:r1 and columns c0:c1 as Bands in memory, with their region and exposure-time maps and bad pixels."""
+        """Rows r0:r1 and columns c0:c1 as Bands in memory, with their region maps and bad pixels."""
         scis, whts = self.read_window(r0, r1, c0, c1)               # bad pixels already read as weight 0
         regions = {b: self.region_window(i, r0, r1, c0, c1) for i, b in enumerate(self.names) if b in self.regions}
-        texp = {b: np.array(self.texp[b][r0:r1, c0:c1], np.float32) for b in self.names if b in self.texp}
-        return Bands(self.names, scis, whts, None, regions, texp=texp)
+        return Bands(self.names, scis, whts, None, regions)
 
     @classmethod
     def from_arrays(cls, scis: Mapping[str, np.ndarray], whts: Mapping[str, np.ndarray] | None = None,
                     rmss: Mapping[str, np.ndarray] | None = None, wcs: WCS | None = None,
-                    regions: Mapping[str, np.ndarray] | None = None,
-                    texp: Mapping[str, np.ndarray] | None = None) -> Bands:
+                    regions: Mapping[str, np.ndarray] | None = None) -> Bands:
         """Bands from in-memory arrays, with weights or rms images (rms: inf or NaN without data), and optional
-        overlap region and exposure-time maps per band."""
+        overlap region maps per band."""
         if (whts is None) == (rmss is None):
             raise ValueError("give either whts or rmss")
         names = list(scis)
         if whts is None:
             whts = {b: _rms_to_weight(np.asarray(rmss[b])) for b in names}
-        return cls(names, [np.asarray(scis[b]) for b in names], [np.asarray(whts[b]) for b in names], wcs, regions,
-                   texp=texp)
+        return cls(names, [np.asarray(scis[b]) for b in names], [np.asarray(whts[b]) for b in names], wcs, regions)
 
     @classmethod
     def from_fits(cls, files: Mapping[str, tuple[str | Path, str | Path]], ext: int = 0,
@@ -182,11 +174,6 @@ class Bands:
             return None
         ny, nx = self.shape
         return np.array(reg[r0:ny if r1 is None else r1, c0:nx if c1 is None else c1], dtype=np.int64)
-
-    def texp_window(self, i: int) -> np.ndarray | None:
-        """The exposure-time map of band i (float32, s), or None without one."""
-        t = self.texp.get(self.names[i])
-        return None if t is None else np.asarray(t, np.float32)
 
 
 def _rms_to_weight(rms: np.ndarray) -> np.ndarray:

@@ -376,7 +376,7 @@ def layout_band_model(layout: Layout, params: BandParams, kernel: np.ndarray, se
     return BandNoiseModel(name=params.band, wht=wht, regions=layout.regions, pixel_factors=factor,
                           kernel_factors=kfac, sky=sky, corr_sigma=0.0, bad_fraction=params.bad_fraction,
                           drizzle=(params.scale_ratio, params.pixfrac), extra=extra,
-                          psf_sigma=params.psf_fwhm / 2.3548, texp=layout.texp)
+                          psf_sigma=params.psf_fwhm / 2.3548)
 
 
 # ---------------------------------------------------------------------------------------------------------------------

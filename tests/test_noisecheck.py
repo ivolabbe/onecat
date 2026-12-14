@@ -70,14 +70,14 @@ def test_band_noise_region_model_flattens_the_exposure_steps():
     """Steps of 0.9-1.3 between regions of equal weight: the weight models keep them; overlap regions at the pixel
     scale flatten them, but z is too wide by kappa; at the kernel scale every region has width 1."""
     sci, wht, regions = quadrant_mock()
-    models = ("weight", "aperpy", "weight_classes", "overlap_regions@pixel", "overlap_regions")
+    models = ("weight", "aperpy", "classes", "overlap_regions@pixel", "overlap_regions")
     bn = band_noise(sci, wht, regions, gaussian_kernel(4.0), models, mask_sigma=5.0, min_pixels=5000, tile=128,
                     fit_min_pixels=5000)                                    # pure noise: no mask bias
     s = {m: st.summary() for m, st in bn.stats.items()}
     assert s["weight"]["width_rms_pct"] > 10
     assert s["aperpy"]["width_rms_pct"] > 10                           # one weight class for four noise levels
-    assert s["weight_classes"]["width_rms_pct"] > 10
-    assert s["weight_classes"]["width_median"] == pytest.approx(1.0, abs=0.05)     # kernel scale: calibrated on average
+    assert s["classes"]["width_rms_pct"] > 10
+    assert s["classes"]["width_median"] == pytest.approx(1.0, abs=0.05)     # kernel scale: calibrated on average
     assert s["overlap_regions@pixel"]["width_rms_pct"] < 2 * bn.stat["regions"]["width_pct"]
     assert s["overlap_regions@pixel"]["width_median"] > 1.5            # pixel scale: no correlations
     r = s["overlap_regions"]
@@ -225,9 +225,9 @@ target = 10
 def test_noise_model_names():
     from onecat.noisecheck import NoiseModel
 
-    m = NoiseModel.parse("weight_classes@pixel+sky")
-    assert (m.noise, m.scale, m.sky) == ("weight_classes", "pixel", True)
+    m = NoiseModel.parse("classes@pixel+sky")
+    assert (m.noise, m.scale, m.sky) == ("classes", "pixel", True)
     assert m.detect(DetectConfig()).noise_scale == "pixel"
-    for bad in ("regions", "aperpy@pixel", "weight+sky", "overlap_regions@native"):
+    for bad in ("regions", "weight_classes", "aperpy@pixel", "weight+sky", "overlap_regions@native", "classes:texp"):
         with pytest.raises(ValueError):
             NoiseModel.parse(bad)

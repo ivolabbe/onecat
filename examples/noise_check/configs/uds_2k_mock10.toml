@@ -5,7 +5,7 @@
 # subtraction) and the region maps (mophongo, 100 arcsec^2 merge, rasterized onto the section). The mosaic and region
 # map paths are OzStar's: absent here, so cut_section reads the cache.
 name = "uds_2k_mock10"
-out = "/Users/ivo/data/minerva/kron_injections/detection_strategies/v01/background/v01/mock_check_2048_10b_v2"
+out = "/Users/ivo/data/minerva/kron_injections/detection_strategies/v01/background/v01/mock_check_2048_10b_v3"
 cache = "/Users/ivo/data/minerva/kron_injections/detection_strategies/v01/background/v01/sections_c14000_2048_regions"
 
 [data]
@@ -20,7 +20,7 @@ f356w = "f356w-clear"
 f444w = "f444w-clear"
 
 [check]
-models = ["weight", "weight_classes", "weight_classes@pixel", "overlap_regions", "overlap_regions@pixel", "overlap_regions+sky", "aperpy"]
+models = ["weight", "classes", "classes@pixel", "overlap_regions", "overlap_regions@pixel", "overlap_regions+sky", "aperpy"]
 thresholds = [4.0, 5.0]                 # G thresholds of the false-group counts
 min_area = 5                            # px of a group
 mask_sigma = 3.5                        # blank sky: noise.blank_sky upper clip (clips -5, +3.5, grown 3 px)
