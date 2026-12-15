@@ -53,8 +53,9 @@ class CatalogConfig:
             ("faint_fraction" rule).
         scan_sigma: threshold on G of the scan from which the purity threshold is chosen (below the expected result).
         aper_diam_pix: diameter (px) of the one circular aperture (8 px: 0.32" at 0.04"/px).
-        noise_qa: the noise QA written next to G (onecat.noiseqa.detection_qa): "sample" (two 4096 px windows with
-            the most overlap regions; an image no larger than that: all of it), "full" or "off".
+        noise_qa: the noise QA written next to G (onecat.noiseqa.detection_qa): "off" (default: run it afterwards on
+            its own, onecat noise-qa), "sample" (two 4096 px windows with the most overlap regions; an image no larger
+            than that: all of it) or "full".
     """
 
     rule: str = "pastro"
@@ -62,7 +63,7 @@ class CatalogConfig:
     max_false: float = 0.1
     scan_sigma: float = 3.0
     aper_diam_pix: float = 8.0
-    noise_qa: str = "sample"
+    noise_qa: str = "off"
 
 
 @dataclass

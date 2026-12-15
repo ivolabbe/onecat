@@ -51,8 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--aper-diam", type=float, default=CatalogConfig.aper_diam_pix, help="aperture diameter (px)")
     a.add_argument("--image-only", action="store_true", help="write G only, at --thresh (no purity threshold, no catalog)")
     a.add_argument("--noise-qa", choices=("sample", "full", "off"), default=CatalogConfig.noise_qa,
-                   help="noise QA next to G: two 4096 px windows with the most overlap regions (default), the whole "
-                        "image, or none (a check; nothing downstream reads it; onecat noise-qa runs it later on its own)")
+                   help="noise QA next to G: none (default: onecat noise-qa runs it afterwards on its own), two 4096 px "
+                        "windows with the most overlap regions, or the whole image (a check; nothing downstream reads it)")
     a.add_argument("--regions", help="overlap region maps (exact filter): auto (from each mosaic's <root>_wcs.csv, needs "
                                      "regionmap; default), a GeoJSON pattern with {band}, or none (one region per band)")
     a.add_argument("--strip-rows", type=int, default=DetectConfig.strip_rows,

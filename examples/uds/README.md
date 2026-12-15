@@ -53,9 +53,9 @@ objects, flags, catalog, noise QA, overlap region maps), `STEPS=phot` runs `sour
 `combine_catalogs_kronlike.py` and `make_supercatalog.py` (with ABC-Kron for catalog 2).
 
 Options (`--export=ALL,...`): `BANK=jwst_flat` (the JWST bands with one flat f_nu template; default `sed`, the SED
-bank); `NOISE_QA=sample|full|off` (the detect step's noise QA, default `sample`, two 4096 px windows); `STEPS=qa` runs
-the noise QA on its own after the detection (`onecat noise-qa`, `QA_MODE=full` by default: the whole mosaic), so
-`NOISE_QA=off STEPS="detect qa"`, or a separate `STEPS=qa` job, keeps the QA out of the detection's run time;
+bank); `NOISE_QA=off|sample|full` (the detect step's noise QA, default `off`); `STEPS=qa` runs the noise QA on its own
+after the detection (`onecat noise-qa`, `QA_MODE=full` by default: the whole mosaic), as `STEPS="detect qa"` or a
+separate `STEPS=qa` job, so the QA stays out of the detection's run time;
 `ONECAT_THREADS`, `ONECAT_BAND_THREADS` and `ONECAT_MEMORY_GB` set limits (default: the job's CPUs, and as many bands
 at once as fit its memory); `STEPS=bench` times one 4096 px window and recommends them per node type.
 

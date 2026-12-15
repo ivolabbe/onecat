@@ -35,9 +35,9 @@ STRIP_ROWS=${STRIP_ROWS:-1024}
 # BANK: onecat templates, sed (default: every band of the group, the SED bank) or jwst_flat (the JWST bands, one
 # flat f_nu template: a linear stack)
 BANK=${BANK:-sed}
-# NOISE_QA: the detect step's noise QA, sample (default: two 4096 px windows), full or off; STEPS=qa runs it on its own
-# afterwards (QA_MODE full, the default: the whole mosaic; or sample), e.g. NOISE_QA=off STEPS="detect qa"
-NOISE_QA=${NOISE_QA:-sample}
+# NOISE_QA: the detect step's noise QA, off (default), sample (two 4096 px windows) or full; STEPS=qa runs it on its own
+# afterwards (QA_MODE full, the default: the whole mosaic; or sample), e.g. STEPS="detect qa"
+NOISE_QA=${NOISE_QA:-off}
 QA_MODE=${QA_MODE:-full}
 export MPLBACKEND=Agg
 echo "$(date -u +%FT%TZ) job $SLURM_JOB_ID on $(hostname), steps: $STEPS, config $CONFIG_DIR, bank $BANK"

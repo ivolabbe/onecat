@@ -214,6 +214,7 @@ t = oc.threshold_for_purity(table, max_false=0.1)
   (`pipeline.make_catalog`, `onecat aperpy`) and `onecat noise-maps` write `onecat.noiseqa`: per band, the stack of
   the bands' S/N and G, the width and offset of the S/N on blank sky per region and per tile, before and after the
   model, with their statistical errors, as maps and against the weight.
+- **Noise QA after the run, not in it; compute settings from the machine (2026-12-16).** The noise QA is a check that nothing downstream reads, so a run writes none by default (`CatalogConfig.noise_qa = "off"`); `onecat noise-qa` writes it afterwards from G, its meta and the bands, over the whole mosaic or two 4096 px windows, and gives the same QA as a run with it. This replaces "noise QA in every build" above. Threads and bands at once default to the machine (`onecat.parallel`: the job's or the machine's CPUs; as many bands as fit 80% of the memory limit), and any limit that is set wins.
 - **Scale-free noise, one blank-sky function (2026-12-13, revised the same day).** No absolute scale of the weights
   enters: per band, the matched-filter S/N of its kernel for rms = 1/sqrt(wht) (`noise.matched_snr`, the S/N that
   detection thresholds) gives one band factor from its blank sky; a first G with those factors gives the source mask;
