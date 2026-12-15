@@ -31,6 +31,7 @@ from onecat.config import DetectConfig, SegmentConfig
 from onecat.detimage import DetectionImage
 from onecat.io import sibling, write_detection
 from onecat.noise import NoiseFactors, rescaled_rms
+from onecat.parallel import thread_map
 from onecat.purity import negated_snr, purity_table, threshold_for_pastro, threshold_for_purity
 from onecat.segment import segment
 from onecat.significance import gaussianize
@@ -114,7 +115,8 @@ def aperture_photometry(bands: Bands, noise: list[NoiseFactors], x: np.ndarray, 
 
     out = Table()
     x, y = np.asarray(x, float), np.asarray(y, float)
-    for i, b in enumerate(bands.names):
+
+    def band_fluxes(i: int) -> tuple[np.ndarray, np.ndarray]:
         sci, wht = bands.read_band(i)                                   # the sky subtraction is for detection only
         rms = rescaled_rms(wht, noise[i], bands.region_window(i))      # bad pixels (Bands.bad): inf, masked
         bad = ~np.isfinite(rms)
@@ -122,8 +124,10 @@ def aperture_photometry(bands: Bands, noise: list[NoiseFactors], x: np.ndarray, 
                                  err=np.ascontiguousarray(np.where(bad, 0.0, rms), np.float32), mask=bad, subpix=5)
         iy = np.clip(np.round(y).astype(int), 0, bad.shape[0] - 1)
         ix = np.clip(np.round(x).astype(int), 0, bad.shape[1] - 1)
-        out[f"f_{b}"] = np.where(bad[iy, ix], np.nan, f)
-        out[f"e_{b}"] = np.where(bad[iy, ix], np.nan, e)
+        return np.where(bad[iy, ix], np.nan, f), np.where(bad[iy, ix], np.nan, e)
+
+    for b, (f, e) in zip(bands.names, thread_map(band_fluxes, range(len(bands.names))), strict=True):
+        out[f"f_{b}"], out[f"e_{b}"] = f, e
     return out
 
 

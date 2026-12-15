@@ -265,9 +265,12 @@ def load_bands(files: Mapping[str, tuple[str, str]], keys: Mapping[str, str], re
     """The bands (bad native pixels removed) with their region maps, and the WCS header of the maps: a section
     (cut_section, cached) or the whole mosaics."""
     from onecat.background import rasterize_regions
+    from onecat.parallel import thread_map
     from onecat.section import cut_section
 
-    geos = {b: region_geojson(b, files[b][0], regions, keys[b], out) for b in files}
+    names = list(files)
+    geos = dict(zip(names, thread_map(lambda b: region_geojson(b, files[b][0], regions, keys[b], out), names),
+                    strict=True))
     geos = {b: g for b, g in geos.items() if g is not None}
     wcs = WCS(fits.getheader(next(iter(files.values()))[0]))
     if region is not None:
@@ -276,14 +279,16 @@ def load_bands(files: Mapping[str, tuple[str, str]], keys: Mapping[str, str], re
         header = wcs[y0:y0 + h, x0:x0 + w].to_header()
     else:
         ny, nx = fits.getdata(next(iter(files.values()))[0], memmap=True).shape
-        maps = {}
-        for b, g in geos.items():                     # whole mosaics: rasterized once to disk, memory-mapped
+
+        def raster(b: str) -> np.ndarray:             # whole mosaics: rasterized once to disk, memory-mapped
             npy = out / "regions" / f"{b}_regions_{ny}x{nx}.npy"
-            if not npy.exists() or npy.stat().st_mtime < g.stat().st_mtime:
+            if not npy.exists() or npy.stat().st_mtime < geos[b].stat().st_mtime:
                 npy.parent.mkdir(parents=True, exist_ok=True)
-                np.save(npy, rasterize_regions(g, WCS(fits.getheader(files[b][0])), 0, 0, nx, ny).regions)
+                np.save(npy, rasterize_regions(geos[b], WCS(fits.getheader(files[b][0])), 0, 0, nx, ny).regions)
                 log.info("%s: region map rasterized onto %d x %d px: %s", b, nx, ny, npy)
-            maps[b] = np.load(npy, mmap_mode="r")
+            return np.load(npy, mmap_mode="r")
+
+        maps = dict(zip(geos, thread_map(raster, list(geos)), strict=True))
         bands = Bands.from_fits(files, regions=maps or None)
         header = wcs.to_header()
     return bands.remove_bad_pixels(), header

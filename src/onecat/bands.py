@@ -65,19 +65,25 @@ class Bands:
         below its median - sigma x its lower-half width (onecat.noise.bad_pixel_cut, default 5), on native pixels,
         before any smoothing spreads them into kernel-sized dips. Reads one band at a time."""
         from onecat.noise import BAD_PIXEL_SIGMA, bad_pixel_cut
+        from onecat.parallel import thread_map
 
         sigma = BAD_PIXEL_SIGMA if sigma is None else sigma
-        bad = {}
-        for i, name in enumerate(self.names):
+
+        def band_bad(i: int) -> np.ndarray | None:
+            name = self.names[i]
             sci, wht = self.read_band(i)
             good = wht > 0
             if good.sum() < 1000:
                 log.warning("%s: %d pixels with data, no bad-pixel cut", name, int(good.sum()))
-                continue
+                return None
             cut = bad_pixel_cut(sci, wht, sigma)
-            bad[name] = np.flatnonzero(good & (sci * np.sqrt(wht) < cut))
+            flat = np.flatnonzero(good & (sci * np.sqrt(wht) < cut))
             log.info("%s: %d bad native pixels (S/N below %.2f, %.1f sigma; %.4f%% of the pixels with data)", name,
-                     len(bad[name]), cut, sigma, 100 * len(bad[name]) / good.sum())
+                     len(flat), cut, sigma, 100 * len(flat) / good.sum())
+            return flat
+
+        found = zip(self.names, thread_map(band_bad, range(len(self.names))), strict=True)
+        bad = {name: flat for name, flat in found if flat is not None}
         if self.bad is not None:                         # keep what was removed before
             none = np.zeros(0, np.int64)
             bad = {b: np.union1d(bad.get(b, none), self.bad.get(b, none)) for b in set(bad) | set(self.bad)}

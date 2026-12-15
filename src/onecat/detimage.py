@@ -42,6 +42,7 @@ from onecat.matched import (
 )
 from onecat.noise import (
     ACF_SIZE,
+    BlankSky,
     NoiseFactors,
     RegionNoise,
     aperpy_factors,
@@ -56,6 +57,7 @@ from onecat.noise import (
     rescaled_rms,
     weight_classes,
 )
+from onecat.parallel import thread_map, threads_for
 from onecat.significance import (
     effective_templates_weights,
     flag_threshold,
@@ -191,8 +193,8 @@ class DetectionImage:
         if self.filter != "exact" or self.kernels is None:
             raise ValueError("pixel noise needs an exact-filter detection image (its kernels)")
         foot = np.zeros(bands.shape, bool)
-        for i in range(len(bands.names)):
-            foot |= bands.read_band(i)[1] > 0
+        for has in thread_map(lambda i: bands.read_band(i)[1] > 0, range(len(bands.names))):
+            foot |= has
         blank = blank_sky(self.g, footprint_inner(foot, EDGE)).mask
         sl = central(bands.shape, ACF_SIZE)
         pixel, rhos, kappa = [], [], []
@@ -294,8 +296,8 @@ def _check_center(g: np.ndarray, bands: Bands, subtract_sky: bool) -> float:
     bands share adds up in G (n bands with offset e each: about e sqrt(n) for a flat template), and the false
     detections counted on the negated image then miss the false detections of the data image."""
     foot = np.zeros(g.shape, bool)
-    for i in range(len(bands.names)):
-        foot |= bands.read_band(i)[1] > 0
+    for has in thread_map(lambda i: bands.read_band(i)[1] > 0, range(len(bands.names))):
+        foot |= has
     valid = footprint_inner(foot, EDGE)
     bs = blank_sky(g, valid)
     check(log, abs(bs.median) <= G_CENTER_LIMIT,
@@ -312,17 +314,21 @@ def strips(bands: Bands, noise: Sequence[NoiseFactors], strip_rows: int, kernel:
     """Strips of rows with a margin of the kernel half-width: per strip (rows of the output, the same rows within
     the read block, science times sign and rescaled rms of the read block). The science has the sky of the noise
     factors (region_sky) subtracted, for detection; subtract_sky=False: as it is (photometry)."""
-    ny = bands.shape[0]
+    ny, nx = bands.shape
     margin = kernel.shape[0] // 2
     for y0 in range(0, ny, strip_rows):
         y1 = min(ny, y0 + strip_rows)
         r0, r1 = max(0, y0 - margin), min(ny, y1 + margin)
-        scis, whts = bands.read_rows(r0, r1)
-        regs = [bands.region_window(i, r0, r1) for i in range(len(noise))]
-        rmss = [rescaled_rms(w, nf, r) for w, nf, r in zip(whts, noise, regs, strict=True)]
-        if subtract_sky:
-            scis = [background_corrected(s, nf, r, w) for s, nf, r, w in zip(scis, noise, regs, whts, strict=True)]
-        yield slice(y0, y1), slice(y0 - r0, y1 - r0), [sign * s for s in scis], rmss
+
+        def band_strip(i: int, r0: int = r0, r1: int = r1) -> tuple[np.ndarray, np.ndarray]:
+            (s,), (w,) = bands.read_window(r0, r1, 0, nx, [i])
+            reg = bands.region_window(i, r0, r1)
+            if subtract_sky:
+                s = background_corrected(s, noise[i], reg, w)
+            return sign * s, rescaled_rms(w, noise[i], reg)
+
+        scis, rmss = zip(*thread_map(band_strip, range(len(noise)), threads_for((r1 - r0, nx))), strict=True)
+        yield slice(y0, y1), slice(y0 - r0, y1 - r0), list(scis), list(rmss)
 
 
 def smoothed_max(scis: Sequence[np.ndarray], rmss: Sequence[np.ndarray], weights: np.ndarray, kernel: np.ndarray,
@@ -396,12 +402,14 @@ def _sample_vectors(bands: Bands, weights: np.ndarray, noise: Sequence[NoiseFact
     rows = []
     for out, inner, _, rmss in strips(bands, noise, cfg.strip_rows, _largest(kernels), 1.0):
         sel = np.arange(out.start, out.stop) % step == 0
-        w = []
-        for r, k in zip(rmss, kernels, strict=True):
-            ok = np.isfinite(r)
-            iv = np.where(ok, 1.0 / np.where(ok, r, 1.0) ** 2, 0.0).astype(np.float32)
-            w.append(np.maximum(correlate(iv, np.square(k)), 0.0)[inner][sel, ::step].ravel())
-        rows.append(np.array(w).T)
+
+        def band_w(i: int, rmss: Sequence[np.ndarray] = rmss, inner: slice = inner,
+                   sel: np.ndarray = sel) -> np.ndarray:
+            ok = np.isfinite(rmss[i])
+            iv = np.where(ok, 1.0 / np.where(ok, rmss[i], 1.0) ** 2, 0.0).astype(np.float32)
+            return np.maximum(correlate(iv, np.square(kernels[i])), 0.0)[inner][sel, ::step].ravel()
+
+        rows.append(np.array(list(thread_map(band_w, range(len(rmss)), threads_for(rmss[0].shape)))).T)
     wpix = np.concatenate(rows)
     wpix = wpix[wpix.sum(axis=1) > 0]
     pick = np.random.default_rng(0).choice(len(wpix), size=min(len(wpix), n_pix), replace=False)
@@ -417,7 +425,8 @@ class BandRegionNoise:
         kernel: The kernel-scale RegionNoise (None: noise_scale "pixel", or the band kept its first-pass factor).
         pixel: The pixel-scale RegionNoise on the same blank sky (noise_scale "pixel" or pixel=True; None otherwise
             or as for kernel).
-        labels: The regions or classes measured (a band without a map: 0 on its data).
+        labels: The ids of the regions or classes present in the band (a band without a map: [0]); not the map, which
+            is full-mosaic sized.
     """
 
     noise: NoiseFactors
@@ -476,27 +485,30 @@ def measure_region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequen
     weights = np.array([t.weights for t in bank], float)
     first, band_blank, usable = [], [], []
     foot_any = np.zeros(bands.shape, bool)
-    for i, (name, kern) in enumerate(zip(bands.names, kernels, strict=True)):
+
+    def band_first(i: int) -> tuple[np.ndarray, BlankSky | None]:
+        """(data, blank sky of the band's own matched-filter S/N or None) of band i."""
+        name = bands.names[i]
         sci, wht = bands.read_band(i)
         good = wht > 0
-        foot_any |= good
         valid = footprint_inner(good, EDGE)
         if valid.sum() < 1000:
             log.warning("%s: %d pixels with data away from the edges, the weight-map rms is used as it is", name,
                         int(valid.sum()))
-            first.append(NoiseFactors(thresholds=np.array([]), factors=np.array([1.0])))
-            band_blank.append(None)
-            usable.append(False)
-            continue
-        bs = blank_sky(matched_snr(sci, wht, kern), valid)
+            return good, None
+        bs = blank_sky(matched_snr(sci, wht, kernels[i]), valid)
         frac = float(bs.mask.sum() / valid.sum())
         log.info("%s: matched-filter S/N width %.4f x 1/sqrt(wht), median %+.4f, on %.0f%% blank sky (%d passes)", name,
                  bs.width, bs.median, 100 * frac, bs.n_pass)
         check_range(log, f"{name}: blank-sky fraction", frac, 0.5, 1.0,
                     why="sources grown by 3 px cover up to 30% of deep JWST fields")
-        first.append(NoiseFactors(thresholds=np.array([]), factors=np.array([bs.width])))
-        band_blank.append(bs.mask)
-        usable.append(True)
+        return good, bs
+
+    for good, bs in thread_map(band_first, range(len(bands.names))):
+        foot_any |= good
+        first.append(NoiseFactors(thresholds=np.array([]), factors=np.array([1.0 if bs is None else bs.width])))
+        band_blank.append(None if bs is None else bs.mask)
+        usable.append(bs is not None)
     a = _sample_vectors(bands, weights, first, kernels, cfg)
     k_eff = effective_templates_vectors(a)
     g = np.zeros(bands.shape, np.float32)
@@ -512,11 +524,12 @@ def measure_region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequen
                 why="sources grown by 3 px cover up to 30% of deep JWST fields")
     log.info("first-pass G: width %.4f, median %+.4f on %.0f%% blank sky (%d passes)", bg.width, bg.median, 100 * frac,
              bg.n_pass)
-    out_noise = []
-    for i, (name, kern) in enumerate(zip(bands.names, kernels, strict=True)):
+
+    def band_regions(i: int) -> BandRegionNoise:
+        """The factor and sky per overlap region or weight class of band i, on the blank sky of G and its own z."""
+        name, kern = bands.names[i], kernels[i]
         if not usable[i]:
-            out_noise.append(BandRegionNoise(first[i]))
-            continue
+            return BandRegionNoise(first[i])
         sci, wht = bands.read_band(i)
         reg = bands.region_window(i)
         if classes:
@@ -533,8 +546,7 @@ def measure_region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequen
                                       min_pixels=cfg.region_min_pixels, edge=EDGE)
         except ValueError as e:                            # too few blank pixels: keep the band factor
             log.warning("%s: %s; the band factor %.4f is used", name, e, float(first[i].factors[0]))
-            out_noise.append(BandRegionNoise(first[i]))
-            continue
+            return BandRegionNoise(first[i])
         m = rn.factors[rn.measured]
         sky = rn.sky() if cfg.subtract_sky else None
         if classes:
@@ -546,9 +558,9 @@ def measure_region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequen
         if pixel and on_kernel:
             pix = region_noise_factors(sci, wht, labels, mask=sources, kernel=None, min_pixels=cfg.region_min_pixels,
                                        edge=EDGE)
-        out_noise.append(BandRegionNoise(nf, rn if on_kernel else None, pix, labels))
+        ids = np.unique(labels[labels >= 0])
         present = np.zeros(len(rn.measured), bool)
-        present[np.unique(labels[labels >= 0])] = True
+        present[ids] = True
         borrowed = present & ~rn.measured & (rn.neighbor >= 0)
         if sky is not None:
             log.info("%s: sky subtracted in %d %s (%d with the factor and sky of their nearest measured region): "
@@ -556,11 +568,13 @@ def measure_region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequen
                      name, int(present.sum()), what, int(borrowed.sum()), rn.offset_all, cfg.noise_scale,
                      float(np.std(rn.offsets[rn.measured])) if rn.measured.any() else 0.0)
         off = rn.offsets[rn.measured]
-        n_present = len(np.unique(labels[labels >= 0]))     # map ids are global: most are outside a section
+        n_present = len(ids)                                 # map ids are global: most are outside a section
         log.info("%s: noise factors of %d of %d %s at the %s scale: median %.4f, scatter %.1f%% "
                  "(band factor of the first pass at the kernel scale %.4f); background offset %+.3f sigma, per region "
                  "scatter %.3f, max |offset| %.3f", name, len(m), n_present, what, cfg.noise_scale,
                  float(np.median(m)) if len(m) else rn.fallback,
                  100 * float(np.std(m / np.median(m))) if len(m) else 0.0, float(first[i].factors[0]), rn.offset_all,
                  float(np.std(off)) if len(off) else 0.0, float(np.abs(off).max()) if len(off) else 0.0)
-    return out_noise
+        return BandRegionNoise(nf, rn if on_kernel else None, pix, ids)
+
+    return list(thread_map(band_regions, range(len(bands.names))))

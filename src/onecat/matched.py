@@ -50,6 +50,7 @@ from scipy.ndimage import convolve1d
 from scipy.signal import oaconvolve
 from scipy.special import log_ndtr, logsumexp, ndtr, ndtri
 
+from onecat.parallel import thread_map, threads_for
 from onecat.significance import gaussian_kernel, separable_factor
 
 log = logging.getLogger(__name__)
@@ -80,15 +81,19 @@ def correlate(image: np.ndarray, kernel: np.ndarray) -> np.ndarray:
 def band_maps(scis: Sequence[np.ndarray], rmss: Sequence[np.ndarray], kernels: Sequence[np.ndarray]
               ) -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray]]:
     """(N_b, W_b, ok_b) for every band: the correlated inverse-variance-weighted science, the correlated inverse
-    variance with the squared kernel, and where the band has data (rms finite). float32; zero without data."""
-    n_maps, w_maps, oks = [], [], []
-    for s, r, k in zip(scis, rmss, kernels, strict=True):
+    variance with the squared kernel, and where the band has data (rms finite). float32; zero without data. Bands in
+    threads (onecat.parallel) from THREAD_PIXELS pixels up."""
+    if not (len(scis) == len(rmss) == len(kernels)):
+        raise ValueError("scis, rmss and kernels must have the same length")
+
+    def one(i: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        s, r, k = scis[i], rmss[i], kernels[i]
         ok = np.isfinite(r) & np.isfinite(s)
         iv = np.where(ok, 1.0 / np.where(ok, r, 1.0) ** 2, 0.0).astype(np.float32)
-        n_maps.append(correlate(np.where(ok, s, 0.0) * iv, k))
-        w_maps.append(np.maximum(correlate(iv, np.square(k)), 0.0))
-        oks.append(ok)
-    return n_maps, w_maps, oks
+        return correlate(np.where(ok, s, 0.0) * iv, k), np.maximum(correlate(iv, np.square(k)), 0.0), ok
+
+    out = list(thread_map(one, range(len(scis)), threads_for(np.shape(scis[0]))))
+    return [m[0] for m in out], [m[1] for m in out], [m[2] for m in out]
 
 
 def template_snr(n_maps: Sequence[np.ndarray], w_maps: Sequence[np.ndarray], oks: Sequence[np.ndarray],
@@ -317,8 +322,8 @@ def statistic(n_maps: Sequence[np.ndarray], w_maps: Sequence[np.ndarray], oks: S
     smax = np.full(shape, -np.inf, np.float32)
     dtype = np.int32 if n_t <= 32 else np.int64
     bits = np.zeros(shape, dtype)
-    for k, t in enumerate(weights):
-        s, _, sig = template_snr(nm, wm, om, t, corr)
+    snrs = thread_map(lambda t: template_snr(nm, wm, om, t, corr), weights, threads_for(shape))  # reduced in order
+    for k, (s, _, sig) in enumerate(snrs):
         beta = None if combine != "bayes" else sig / flux_scale[k]
         term = template_term(s, combine, logw[k], beta)
         better = term > best

@@ -43,6 +43,7 @@ from onecat.noisecheck import (
     smoothed_snr,
     tile_labels,
 )
+from onecat.parallel import thread_map
 
 log = logging.getLogger(__name__)
 
@@ -171,20 +172,22 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
             return np.where(cov, np.digitize(np.where(cov, wht, 0.0), nf.thresholds), -1)
         return np.where(cov, 0, -1)
 
-    def z_after(i: int) -> np.ndarray:
-        sci, wht = bands.read_band(i)
+    def z_after(i: int, sci: np.ndarray, wht: np.ndarray) -> np.ndarray:
         reg = bands.region_window(i)
         bg = background_map(noise[i], reg, shape, wht)
         return smoothed_snr(sci if bg is None else sci - bg, rescaled_rms(wht, noise[i], reg), kernels[i])
 
-    for i in range(n):                                   # the stack, without keeping every band's z in memory
+    def band_stack(i: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         sci, wht = bands.read_band(i)
         cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
+        return (cov, np.where(cov, z_after(i, sci, wht), 0.0).astype(np.float32),
+                np.where(cov, wht / np.median(wht[cov]), 0.0).astype(np.float32), band_labels(i, cov, wht))
+
+    for cov, z, rel, lab in thread_map(band_stack, range(n)):    # the stack: bands in threads, added in order
         cov_any |= cov
         n_cov += cov
-        total += np.where(cov, z_after(i), 0.0).astype(np.float32)
-        rel_w += np.where(cov, wht / np.median(wht[cov]), 0.0).astype(np.float32)
-        lab = band_labels(i, cov, wht)
+        total += z
+        rel_w += rel
         no_region |= lab < 0
         with np.errstate(over="ignore"):
             joint_code *= np.int64(1_000_003)
@@ -198,13 +201,14 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
     joint = np.full(shape, -1, np.int32)               # one label per distinct combination (noisecheck.joint_regions)
     joint[~no_region] = np.unique(joint_code[~no_region], return_inverse=True)[1]
     del joint_code
-    rows = []
-    for i, name in enumerate(bands.names):
+
+    def band_row(i: int) -> RowQA:
+        name = bands.names[i]
         sci, wht = bands.read_band(i)
         cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
         reg = bands.region_window(i)
         nf = noise[i]
-        z = z_after(i)
+        z = z_after(i, sci, wht)
         blank = sky_mask & blank_sky(z, footprint_inner(cov, EDGE), high=mask_sigma).mask
         base = np.where(cov, 1.0 / np.sqrt(np.where(cov, wht, 1.0)), np.inf)
         z0 = smoothed_snr(sci, base, kernels[i])
@@ -212,7 +216,9 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
         factor = np.where(cov, rms * np.sqrt(np.where(cov, wht, 0.0)), np.nan)
         bg = background_map(nf, reg, shape, wht)
         sky = None if bg is None else smoothed_snr(np.where(cov, bg, 0.0), rms, kernels[i])
-        rows.append(_row(name, z, z0, band_labels(i, cov, wht), blank, tiles, wht, min_pixels, tile_min, factor, sky))
+        return _row(name, z, z0, band_labels(i, cov, wht), blank, tiles, wht, min_pixels, tile_min, factor, sky)
+
+    rows = list(thread_map(band_row, range(n)))
     stack_valid = sky_mask & (n_cov == n)
     rows.append(_row("stack", stack, None, joint, stack_valid, tiles, rel_w, min_pixels, tile_min))
     if g is not None:
