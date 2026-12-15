@@ -1,5 +1,6 @@
 """Command line: onecat aperpy <config dir> <nickname> [--filter exact|stack] [--combine union|weighted|bayes]
-[--kernels gauss|psf] [--re-arcsec 0.07] [--kernel BAND] [--p-astro 0.8] [--aper-diam 8] [--image-only];
+[--kernels gauss|psf] [--re-arcsec 0.07] [--kernel BAND] [--p-astro 0.8] [--aper-diam 8] [--image-only]
+[--noise-qa sample|full|off];
 onecat strategy <config.toml> [prepare|inject|summarize|all] [--sed CLASS];
 onecat noise-maps <config.toml | aperpy config dir> [nickname] [--out DIR] [--products ...] [--regions auto|PATTERN|none]
 [--region X0 Y0 W H] [--kernel-fwhm F] [--no-sky]: onecat's noise model as images for other packages (onecat.noisemaps).
@@ -45,6 +46,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="use the older rule instead: largest negated/data fraction in the faintest x2 of det_snr")
     a.add_argument("--aper-diam", type=float, default=CatalogConfig.aper_diam_pix, help="aperture diameter (px)")
     a.add_argument("--image-only", action="store_true", help="write G only, at --thresh (no purity threshold, no catalog)")
+    a.add_argument("--noise-qa", choices=("sample", "full", "off"), default=CatalogConfig.noise_qa,
+                   help="noise QA next to G: two 4096 px windows with the most overlap regions (default), the whole "
+                        "image, or none (a check; nothing downstream reads it)")
     a.add_argument("--regions", help="overlap region maps (exact filter): auto (from each mosaic's <root>_wcs.csv, needs "
                                      "regionmap; default), a GeoJSON pattern with {band}, or none (one region per band)")
     st = sub.add_parser("strategy", parents=[common],
@@ -96,8 +100,10 @@ def main(argv: list[str] | None = None) -> int:
                            combine=args.combine, null="mc" if args.filter == "exact" else "keff")
         build(args.config_dir, args.nickname, args.kernel, cfg,
               None if args.image_only else (
-                  CatalogConfig(p_astro=args.p_astro, aper_diam_pix=args.aper_diam) if args.max_false is None
-                  else CatalogConfig(rule="faint_fraction", max_false=args.max_false, aper_diam_pix=args.aper_diam)),
+                  CatalogConfig(p_astro=args.p_astro, aper_diam_pix=args.aper_diam, noise_qa=args.noise_qa)
+                  if args.max_false is None
+                  else CatalogConfig(rule="faint_fraction", max_false=args.max_false, aper_diam_pix=args.aper_diam,
+                                     noise_qa=args.noise_qa)),
               kernels=args.kernels, re_arcsec=args.re_arcsec, kernel_fwhm=args.kernel_fwhm,
               regions={"none": None, None: "auto"}.get(args.regions, args.regions))
     if args.cmd == "strategy":

@@ -52,3 +52,19 @@ def test_detection_qa_writes_figures_and_tables(tmp_path):
 
     t = Table.read(tmp_path / "qa" / "noise_qa.ecsv")
     assert set(t["kind"]) == {"region", "tile"} and np.isfinite(t["width_before"][t["name"] == "f444w"]).all()
+
+
+def test_sampled_noise_qa_takes_the_windows_with_most_regions(tmp_path):
+    """qa_bands has 3 regions: the 128 px windows on the region boundaries hold 2 or 3 of them, the others 1.
+    mode "sample" writes one folder per window, "off" nothing."""
+    from onecat.noiseqa import qa_windows
+
+    bands = qa_bands(n=384)
+    wins = qa_windows(bands, size=128, n=2, step=4)
+    assert wins == [(128, 128), (0, 128)]                  # around the center: 3 regions, then 2 (ties: first origin)
+    assert qa_windows(bands, size=384) == [(0, 0)]
+    det = DetectionImage.build(bands, default_bank(NAMES), DetectConfig(null_draws=100, region_min_pixels=5000))
+    paths = detection_qa(bands, det, tmp_path / "qa", tile=32, size=128, n=2)
+    assert {p.parent.name for p in paths} == {"y128_x128", "y0_x128"}
+    assert json.loads((tmp_path / "qa" / "y128_x128" / "noise_qa.json").read_text())["window"] == [128, 256, 128, 256]
+    assert detection_qa(bands, det, tmp_path / "off", mode="off") == [] and not (tmp_path / "off").exists()

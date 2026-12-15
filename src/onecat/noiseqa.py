@@ -19,6 +19,9 @@ noise_qa computes it; write_noise_qa writes:
                         bands' weights over their medians), per region before and after the model and per tile after
     noise_qa.ecsv       the numbers: one row per band or stack, kind (region or tile) and id
     noise_qa.json       per band and stack: the spread of width and offset over regions and tiles
+
+detection_qa runs it after a detection build: by default on two 4096 px windows with the most overlap regions
+(qa_windows), or on the whole image. It is a check; nothing downstream reads it.
 """
 from __future__ import annotations
 
@@ -49,6 +52,8 @@ log = logging.getLogger(__name__)
 
 TILE = 128            # px: tile of the residual maps
 PREVIEW = 1024        # px: the larger side of the label maps kept for the figures
+QA_WINDOW = 4096      # px: side of the windows of the sampled noise QA (detection_qa mode "sample")
+QA_WINDOWS = 2        # windows of the sampled noise QA
 
 
 def preview_step(shape: tuple[int, int]) -> int:
@@ -392,11 +397,62 @@ def write_noise_qa(qa: NoiseQA, out: str | Path, title: str = "", meta: dict | N
     return paths
 
 
-def detection_qa(bands: Bands, det, out: str | Path, title: str = "", tile: int = TILE) -> list[Path]:
-    """noise_qa of a detection image (DetectionImage, exact filter: its noise, kernels and G) written into `out`."""
+def qa_windows(bands: Bands, size: int = QA_WINDOW, n: int = QA_WINDOWS, step: int = 16,
+               min_coverage: float = 0.9) -> list[tuple[int, int]]:
+    """Origins (row, column) of the n windows of size x size px of the sampled noise QA: from a grid of
+    non-overlapping windows, those where at least min_coverage of the pixels have data in every band (else the best
+    covered), with the most overlap regions summed over the bands (the most region boundaries: the hardest test of
+    the noise model). Counted on every step-th pixel. [(0, 0)] when the image is not larger than one window."""
+    ny, nx = bands.shape
+    if ny <= size and nx <= size:
+        return [(0, 0)]
+    origins = [(r, c) for r in range(0, max(1, ny - size + 1), size) for c in range(0, max(1, nx - size + 1), size)]
+    every, n_reg = None, np.zeros(len(origins))
+    for has, reg in thread_map(lambda i: bands.preview(i, step), range(len(bands.names))):
+        every = has if every is None else every & has
+        if reg is not None:
+            for k, (r, c) in enumerate(origins):
+                block = reg[r // step:(r + size) // step, c // step:(c + size) // step]
+                n_reg[k] += len(np.unique(block[block >= 0]))
+    cover = np.array([every[r // step:(r + size) // step, c // step:(c + size) // step].mean() for r, c in origins])
+    ok = cover >= min_coverage
+    if not ok.any():
+        log.warning("noise QA: no %d px window has data in every band on %.0f%% of its pixels (best %.0f%%); the best "
+                    "covered windows are used", size, 100 * min_coverage, 100 * cover.max())
+        ok = cover >= np.sort(cover)[-min(n, len(cover))]
+    rank = sorted(np.flatnonzero(ok), key=lambda k: (-n_reg[k], -cover[k], origins[k]))[:n]
+    for k in rank:
+        log.info("noise QA window rows %d-%d, columns %d-%d: %.0f%% with data in every band, %d overlap regions over "
+                 "the bands", origins[k][0], origins[k][0] + size, origins[k][1], origins[k][1] + size,
+                 100 * cover[k], int(n_reg[k]))
+    return [origins[k] for k in rank]
+
+
+def detection_qa(bands: Bands, det, out: str | Path, title: str = "", tile: int = TILE, mode: str = "sample",
+                 size: int = QA_WINDOW, n: int = QA_WINDOWS) -> list[Path]:
+    """noise_qa of a detection image (DetectionImage, exact filter: its noise, kernels and G) written into `out`.
+
+    mode: "sample" (default): on the n windows of size x size px of qa_windows, each into out/y<row>_x<column>/ (an
+    image no larger than one window: the whole image into out); "full": the whole image into out; "off": none. The
+    noise QA is a check: nothing downstream reads it."""
+    if mode not in ("sample", "full", "off"):
+        raise ValueError(f"noise QA mode must be sample, full or off, not {mode!r}")
+    if mode == "off":
+        log.info("noise QA off")
+        return []
     if det.kernels is None:
         log.warning("noise QA skipped: the %s filter has no per-band kernels", det.filter)
         return []
-    qa = noise_qa(bands, det.noise, det.kernels, det.g, tile=tile)
-    return write_noise_qa(qa, out, title or f"Noise QA: bands {', '.join(b.upper() for b in bands.names)}",
-                          meta={"bands": list(bands.names), "thresh_sigma": det.thresh_sigma})
+    title = title or f"Noise QA: bands {', '.join(b.upper() for b in bands.names)}"
+    meta = {"bands": list(bands.names), "thresh_sigma": det.thresh_sigma}
+    ny, nx = bands.shape
+    if mode == "full" or (ny <= size and nx <= size):
+        qa = noise_qa(bands, det.noise, det.kernels, det.g, tile=tile)
+        return write_noise_qa(qa, out, title, meta=meta)
+    paths = []
+    for r, c in qa_windows(bands, size, n):
+        qa = noise_qa(bands.window(r, r + size, c, c + size), det.noise, det.kernels, det.g[r:r + size, c:c + size],
+                      tile=tile)
+        paths += write_noise_qa(qa, Path(out) / f"y{r}_x{c}", f"{title}; window rows {r}-{r + size}, columns "
+                                f"{c}-{c + size}", meta={**meta, "window": [r, r + size, c, c + size]})
+    return paths

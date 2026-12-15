@@ -52,6 +52,8 @@ class CatalogConfig:
             ("faint_fraction" rule).
         scan_sigma: threshold on G of the scan from which the purity threshold is chosen (below the expected result).
         aper_diam_pix: diameter (px) of the one circular aperture (8 px: 0.32" at 0.04"/px).
+        noise_qa: the noise QA written next to G (onecat.noiseqa.detection_qa): "sample" (two 4096 px windows with
+            the most overlap regions; an image no larger than that: all of it), "full" or "off".
     """
 
     rule: str = "pastro"
@@ -59,6 +61,7 @@ class CatalogConfig:
     max_false: float = 0.1
     scan_sigma: float = 3.0
     aper_diam_pix: float = 8.0
+    noise_qa: str = "sample"
 
 
 @dataclass
@@ -164,5 +167,5 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
         log.info("wrote %s and its segmap, catalog and purity table", path)
         from onecat.noiseqa import detection_qa
 
-        detection_qa(bands, det, sibling(path, "_noise_qa"))
+        detection_qa(bands, det, sibling(path, "_noise_qa"), mode=cat_cfg.noise_qa)
     return CatalogRun(det=det, segmap=seg.segmap, catalog=cat, purity=pur)

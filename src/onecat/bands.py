@@ -172,6 +172,13 @@ class Bands:
         return scis, whts
 
 
+    def preview(self, i: int, step: int) -> tuple[np.ndarray, np.ndarray | None]:
+        """Every step-th row and column of band i: (where the weight is positive and finite, the region map or None).
+        Reads about 1/step of a memory-mapped file."""
+        w = np.asarray(self._whts[i][::step, ::step], np.float32)
+        reg = self.regions.get(self.names[i])
+        return np.isfinite(w) & (w > 0), None if reg is None else np.asarray(reg[::step, ::step], np.int32)
+
     def region_window(self, i: int, r0: int = 0, r1: int | None = None, c0: int = 0,
                       c1: int | None = None) -> np.ndarray | None:
         """The exposure region map of band i in rows r0:r1 and columns c0:c1 (int32), or None without a map."""
