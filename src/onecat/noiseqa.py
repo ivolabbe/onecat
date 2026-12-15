@@ -188,9 +188,12 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
         sci, wht = bands.read_band(i)
         cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
         return (cov, np.where(cov, z_after(i, sci, wht), 0.0).astype(np.float32),
-                np.where(cov, wht / np.median(wht[cov]), 0.0).astype(np.float32), band_labels(i, cov, wht))
+                np.where(cov, wht / (np.median(wht[cov]) if cov.any() else 1.0), 0.0).astype(np.float32),
+                band_labels(i, cov, wht))
 
-    for cov, z, rel, lab in thread_map(band_stack, range(n), n_band_threads(bands.npix)):    # the stack: bands in threads, added in order
+    has = np.zeros(n, bool)                             # bands with data in the image (a section can miss a band)
+    for i, (cov, z, rel, lab) in enumerate(thread_map(band_stack, range(n), n_band_threads(bands.npix))):
+        has[i] = cov.any()                              # the stack: bands in threads, added in order
         cov_any |= cov
         n_cov += cov
         total += z
@@ -225,8 +228,10 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
         sky = None if bg is None else smoothed_snr(np.where(cov, bg, 0.0), rms, kernels[i])
         return _row(name, z, z0, band_labels(i, cov, wht), blank, tiles, wht, min_pixels, tile_min, factor, sky)
 
-    rows = list(thread_map(band_row, range(n), n_band_threads(bands.npix)))
-    stack_valid = sky_mask & (n_cov == n)
+    if not has.all():
+        log.warning("noise QA: no data in %s: left out", ", ".join(b for b, h in zip(bands.names, has) if not h))
+    rows = list(thread_map(band_row, [int(i) for i in np.flatnonzero(has)], n_band_threads(bands.npix)))
+    stack_valid = sky_mask & (n_cov == has.sum())
     rows.append(_row("stack", stack, None, joint, stack_valid, tiles, rel_w, min_pixels, tile_min))
     if g is not None:
         rows.append(_row("G", g, None, joint, sky_mask, tiles, rel_w, min_pixels, tile_min))

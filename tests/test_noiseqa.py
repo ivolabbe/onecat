@@ -68,3 +68,19 @@ def test_sampled_noise_qa_takes_the_windows_with_most_regions(tmp_path):
     assert {p.parent.name for p in paths} == {"y128_x128", "y0_x128"}
     assert json.loads((tmp_path / "qa" / "y128_x128" / "noise_qa.json").read_text())["window"] == [128, 256, 128, 256]
     assert detection_qa(bands, det, tmp_path / "off", mode="off") == [] and not (tmp_path / "off").exists()
+
+
+def test_noise_qa_leaves_out_a_band_without_data():
+    """A section can miss a band entirely (UDS F430M at 13500, 13500): the QA leaves it out instead of failing."""
+    from onecat.noise import NoiseFactors
+
+    bands = qa_bands(n=256)
+    det = DetectionImage.build(bands, default_bank(NAMES), DetectConfig(null_draws=100, region_min_pixels=3000))
+    scis, whts = zip(*(bands.read_band(i) for i in range(len(NAMES))))
+    empty = Bands.from_arrays({**dict(zip(NAMES, scis)), "f410m": np.zeros_like(scis[0])},
+                              whts={**dict(zip(NAMES, whts)), "f410m": np.zeros_like(whts[0])},
+                              regions={**{b: bands.region_window(i) for i, b in enumerate(NAMES)},
+                                       "f410m": np.full(scis[0].shape, -1)})
+    noise = [*det.noise, NoiseFactors(np.array([]), np.array([1.0]))]
+    qa = noise_qa(empty, noise, [*det.kernels, det.kernels[0]], det.g, tile=64, min_pixels=3000)
+    assert [r.name for r in qa.rows] == [*NAMES, "stack", "G"]
