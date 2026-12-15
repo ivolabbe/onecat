@@ -20,9 +20,13 @@ The noise QA can also run on its own after the detection, on the products alread
 
     onecat noise-qa <aperpy config dir> <detection nickname> [--mode full|sample]
 
-The bank (`bank`, --bank): "sed" (default), every band of the group with onecat's SED bank (templates.default_bank);
-"jwst_flat", only the group's JWST bands (the config's WEBB_FILTERS) with one template, flat f_nu: G is then the
-linear inverse-variance stack of the JWST bands' matched-filter S/N.
+The bank (`bank`, --bank, else the group's DETECTION_GROUPS[...]['onecat_bank'] in the config): "sed" (default),
+every band of the group with onecat's SED bank (templates.default_bank); "jwst_flat", only the group's JWST bands (the
+config's WEBB_FILTERS) with one template, flat f_nu: G is then the linear inverse-variance stack of the JWST bands'
+matched-filter S/N. `total_image` (--total-image) also writes the flux stack F and its error (onecat.totals) next to
+G as <G>_total.fits and <G>_total_err.fits: flat f_nu over the bands of a one-template bank, else NIRCam 1-5 micron.
+`kron_image` (--kron-image) writes aperpy's combined Kron image (kron_image) at the path where source_extract.py
+takes an existing one as it is. `region` (--region X0 Y0 W H) runs on a section of the mosaics, into <catalog dir>/<nickname>_onecat_x<X0>_y<Y0>_<W>x<H>/.
 """
 from __future__ import annotations
 
@@ -139,11 +143,17 @@ def band_kernels(acfg: ModuleType, bands: list[str], re_arcsec: float) -> list:
 def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg: DetectConfig = DetectConfig(),
           cat_cfg: CatalogConfig | None = CatalogConfig(), seg_cfg: SegmentConfig = SegmentConfig(),
           kernels: str = "gauss", re_arcsec: float = 0.07, kernel_fwhm: float | None = None,
-          regions: str | None = "auto", bank: str = "sed") -> Path:
+          regions: str | None = "auto", bank: str | None = None, region: tuple[int, int, int, int] | None = None,
+          total_image: bool = False, kron_image: bool = False) -> Path:
     """Build and write the detection products of an aperpy detection group; returns the path of G.
 
     Args:
         bank: "sed" (every band, the SED bank) or "jwst_flat" (the JWST bands, one flat f_nu template): group_bank.
+            None: the group's 'onecat_bank' in the config, else "sed".
+        region: (x0, y0, width, height) in mosaic pixels: a section (exact filter), written into its own directory.
+        total_image: also write the flux stack F and its error next to G (onecat.totals.write_total_image).
+        kron_image: also write aperpy's combined Kron image (write_kron_image), PSF-matched to `kernel` (default the
+            config's MATCH_BAND); whole mosaics only.
         kernel: stack filter: the band the images are PSF-matched to (default the config's MATCH_BAND).
         cfg: cfg.filter "exact" (default) reads the native images, "stack" the PSF-matched ones.
         cat_cfg: the full run (onecat.pipeline.make_catalog): threshold from the negated data (p_astro), SEP once,
@@ -172,20 +182,29 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
             raise ValueError("pass kernel= (the band the images are PSF-matched to): the aperpy config has no MATCH_BAND")
         bands, files, out = group_inputs(acfg, nickname, kernel.lower())
         what = "PSF-matched images (run aperpy's convolve_images.py first)"
-    bands, templates = group_bank(acfg, bands, bank)
+    bands, templates = group_bank(acfg, bands, bank or group_option(acfg, nickname, "onecat_bank", "sed"))
     files = {b: files[b] for b in bands}
     missing = [f for pair in files.values() for f in pair if not Path(f).exists()]
     if missing:
         raise FileNotFoundError(f"{what} not found: {missing}")
+    if region is not None and not exact:
+        raise ValueError("region: exact filter only")
     kern = band_kernels(acfg, bands, re_arcsec) if exact and kernels == "psf" else None
+    header = WCS(fits.getheader(files[bands[0]][0])).to_header()
     if exact:                                                       # with region maps; bad native pixels removed
         from onecat.noisemaps import load_bands
 
-        b, _ = load_bands(files, {k: k for k in files}, regions, out.parent)
+        regions_dir = out.parent                                    # region maps of the whole mosaics, shared
+        if region is not None:
+            x0, y0, w, h = region
+            out = out.parent.parent / f"{out.parent.name}_x{x0}_y{y0}_{w}x{h}" / out.name
+        b, head = load_bands(files, {k: k for k in files}, regions, regions_dir, region=region,
+                             cache=out.parent / "section")
+        if region is not None:
+            header = head
     else:
         b = Bands.from_fits(files).remove_bad_pixels()              # every build leaves out the same pixels
     templates = covered_bank(templates, b.coverage(), cfg.min_coverage)
-    header = WCS(fits.getheader(files[bands[0]][0])).to_header()
     out.parent.mkdir(parents=True, exist_ok=True)
     if cat_cfg is None:
         det = DetectionImage.build(b, templates, cfg, kernels=kern)
@@ -198,7 +217,62 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
         b.wcs = WCS(header)
         det = make_catalog(b, templates, cfg, seg_cfg, cat_cfg, path=out, header=header, kernels=kern).det
     log.info("wrote %s (%s filter, threshold %.3f sigma)", out, det.filter, det.thresh_sigma)
+    if total_image:
+        from onecat.io import sibling
+        from onecat.totals import write_total_image
+
+        weights = templates[0].weights if len(templates) == 1 else None    # one template: its own bands and weights
+        paths = write_total_image(b, det, sibling(out, "_total.fits"), weights, header=header)
+        log.info("wrote the flux stack %s and its error %s", *paths)
+    if kron_image:
+        if region is not None:
+            raise ValueError("kron_image: whole mosaics only (aperpy reads it at one path)")
+        write_kron_image(acfg, nickname, det, (kernel or acfg.MATCH_BAND).lower(), regions, regions_dir)
     return out
+
+
+def write_kron_image(acfg: ModuleType, nickname: str, det: DetectionImage, kernel: str, regions: str | None,
+                     regions_dir: Path) -> list[Path]:
+    """aperpy's combined Kron image, made by onecat: the flat f_nu inverse-variance stack of the bands
+    KRON_COMBINED_BANDS PSF-matched to `kernel` (aperpy's noise_equalized: sum(sci wht) / sum(wht)), with every band's
+    rms 1/sqrt(wht) rescaled by its noise factors of G (per overlap region). Written as
+    DIR_CATALOGS/<group>_onecat/<kernel>/<group>_KRON_K<kernel>_{optavg,opterr,noise-equal}.fits[.gz], where
+    source_extract.py takes an existing Kron image as it is. Every Kron band must be a band of G."""
+    from onecat.noisemaps import load_bands
+    from onecat.totals import total_image
+
+    group = nickname.split("_")[0]
+    kron = [b.lower() for b in acfg.KRON_COMBINED_BANDS[group]]
+    missing = [b for b in kron if b not in det.bands]
+    if missing:
+        raise ValueError(f"Kron bands {missing} are not bands of G: onecat has no noise factors for them")
+    _, mfiles, _ = group_inputs(acfg, nickname, kernel)
+    files = {b: mfiles[b] for b in kron}
+    absent = [f for pair in files.values() for f in pair if not Path(f).exists()]
+    if absent:
+        raise FileNotFoundError(f"PSF-matched images not found (aperpy's convolve_images.py): {absent}")
+    mb, header = load_bands(files, {b: b for b in kron}, regions, regions_dir)
+    sub = replace(det, bands=kron, noise=[det.noise[det.bands.index(b)] for b in kron])
+    flux, err = total_image(mb, sub, np.ones(len(kron)))
+    header["KRONBND"] = (",".join(kron), "onecat Kron stack: bands")
+    header["KRONPSF"] = (kernel, "onecat Kron stack: PSF-matched to")
+    base = Path(acfg.DIR_CATALOGS) / f"{group}_{METHOD}" / kernel / f"{group}_KRON_K{kernel}"
+    base.parent.mkdir(parents=True, exist_ok=True)
+    gz = ".gz" if getattr(acfg, "IS_COMPRESSED", False) else ""
+    paths = []
+    with np.errstate(invalid="ignore", divide="ignore"):
+        snr = flux / err
+    for suffix, data in (("_optavg", flux), ("_opterr", err), ("_noise-equal", snr)):
+        path = Path(f"{base}{suffix}.fits{gz}")
+        fits.PrimaryHDU(data.astype(np.float32), header).writeto(path, overwrite=True)
+        paths.append(path)
+    log.info("wrote the Kron image of %d bands PSF-matched to %s: %s", len(kron), kernel, paths[0])
+    return paths
+
+
+def group_option(acfg: ModuleType, nickname: str, key: str, default: str) -> str:
+    """DETECTION_GROUPS[group][key] of the aperpy config, else default."""
+    return acfg.DETECTION_GROUPS[nickname.split("_")[0]].get(key, default)
 
 
 def noise_qa(config_dir: str | Path, nickname: str, mode: str = "full", regions: str | None = "auto",
@@ -227,7 +301,7 @@ def noise_qa(config_dir: str | Path, nickname: str, mode: str = "full", regions:
 
 def bench(config_dir: str | Path, nickname: str, out: str | Path | None = None, size: int = 4096,
           nodes: list[tuple[str, int, float]] | None = None, threads: list[int] | None = None,
-          regions: str | None = "auto", bank: str = "sed") -> Path:
+          regions: str | None = "auto", bank: str | None = None) -> Path:
     """onecat.bench on one window of an aperpy detection group (exact filter, as `build`, with its `bank`): the
     threads and strip_rows for the whole mosaic on each node. Default output: <catalog dir>/bench/; returns the path
     of bench.json."""
@@ -237,7 +311,7 @@ def bench(config_dir: str | Path, nickname: str, out: str | Path | None = None, 
     acfg = load_config(config_dir)
     cfg, seg_cfg = detection_params(acfg, DetectConfig(), SegmentConfig())
     bands, files, g_path = group_inputs(acfg, nickname, None)
-    bands, templates = group_bank(acfg, bands, bank)
+    bands, templates = group_bank(acfg, bands, bank or group_option(acfg, nickname, "onecat_bank", "sed"))
     files = {b: files[b] for b in bands}
     missing = [f for pair in files.values() for f in pair if not Path(f).exists()]
     if missing:

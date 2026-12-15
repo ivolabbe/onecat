@@ -57,9 +57,17 @@ def main(argv: list[str] | None = None) -> int:
                                      "regionmap; default), a GeoJSON pattern with {band}, or none (one region per band)")
     a.add_argument("--strip-rows", type=int, default=DetectConfig.strip_rows,
                    help="rows per strip of the build (memory and speed; not the result): see onecat bench")
-    a.add_argument("--bank", choices=("sed", "jwst_flat"), default="sed",
-                   help="templates: sed, every band of the group with the SED bank (default); jwst_flat, the JWST "
-                        "bands (config WEBB_FILTERS) with one flat f_nu template (a linear stack)")
+    a.add_argument("--bank", choices=("sed", "jwst_flat"), default=None,
+                   help="templates: sed, every band of the group with the SED bank; jwst_flat, the JWST bands (config "
+                        "WEBB_FILTERS) with one flat f_nu template (a linear stack). Default: the group's "
+                        "'onecat_bank' in the config, else sed")
+    a.add_argument("--total-image", action="store_true",
+                   help="also write the flux stack F and its error next to G (<G>_total.fits, <G>_total_err.fits)")
+    a.add_argument("--kron-image", action="store_true",
+                   help="also write aperpy's combined Kron image (KRON_COMBINED_BANDS PSF-matched to --kernel or "
+                        "MATCH_BAND, noise per overlap region), where source_extract.py uses an existing one")
+    a.add_argument("--region", nargs=4, type=int, metavar=("X0", "Y0", "W", "H"),
+                   help="a section of the mosaics (exact filter), into <catalog dir>/<nickname>_onecat_x<X0>_y<Y0>_<W>x<H>/")
     bn = sub.add_parser("bench", parents=[common],
                         help="time an aperpy detection group's onecat run on one window and recommend ONECAT_THREADS and "
                              "--strip-rows for the whole mosaic on each node (onecat.bench)")
@@ -71,8 +79,8 @@ def main(argv: list[str] | None = None) -> int:
                          "machine, or the job's SLURM_CPUS_PER_TASK and SLURM_MEM_PER_NODE)")
     bn.add_argument("--threads", nargs="+", type=int, help="threads to time (default 1, 2, 4, ... up to the CPUs)")
     bn.add_argument("--out", help="output directory (default <catalog dir>/bench)")
-    bn.add_argument("--bank", choices=("sed", "jwst_flat"), default="sed",
-                    help="templates, as onecat aperpy --bank: sed (default) or jwst_flat")
+    bn.add_argument("--bank", choices=("sed", "jwst_flat"), default=None,
+                    help="templates, as onecat aperpy --bank (default: the group's 'onecat_bank', else sed)")
     qa = sub.add_parser("noise-qa", parents=[common],
                         help="noise QA of an aperpy detection group's onecat detection, on its own after the run")
     qa.add_argument("config_dir", help="directory of the aperpy config.py")
@@ -135,7 +143,9 @@ def main(argv: list[str] | None = None) -> int:
                   else CatalogConfig(rule="faint_fraction", max_false=args.max_false, aper_diam_pix=args.aper_diam,
                                      noise_qa=args.noise_qa)),
               kernels=args.kernels, re_arcsec=args.re_arcsec, kernel_fwhm=args.kernel_fwhm,
-              regions={"none": None, None: "auto"}.get(args.regions, args.regions), bank=args.bank)
+              regions={"none": None, None: "auto"}.get(args.regions, args.regions), bank=args.bank,
+              region=tuple(args.region) if args.region else None, total_image=args.total_image,
+              kron_image=args.kron_image)
     if args.cmd == "bench":
         setup_logging(args.log or Path(args.config_dir) / f"onecat_bench_{args.nickname}.log", args.verbose, args.quiet)
         from onecat.adapters.aperpy import bench

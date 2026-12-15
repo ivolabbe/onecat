@@ -6,9 +6,11 @@
 #SBATCH --mem=250G
 #SBATCH --output=%x_%j.log
 # The MINERVA-UDS catalog with onecat detection and aperpy's photometry (latest aperpy with the onecat connector), from
-# the aperpy config alone: STEPS=detect (build_detection.py: onecat G, threshold, segmentation, objects; the native
-# noise-equal stack for ABC-Kron), STEPS=qa (onecat's noise QA of that detection, on its own) or STEPS=phot (source_extract.py, combine_catalogs_kronlike.py, make_supercatalog.py),
-# or both (default). Run from the version directory, e.g. /fred/oz030/ilabbe/minerva/UDS/onecat-v01:
+# the aperpy config alone. STEPS (in order): onecat (onecat alone: G, threshold, segmentation, objects, flags,
+# catalog, aperpy's Kron image), apdetect (aperpy's build_detection.py on onecat's products), detect (both), qa
+# (onecat's noise QA, on its own), phot (source_extract.py, combine_catalogs_kronlike.py, make_supercatalog.py),
+# section (onecat on SECTION, a check), bench (onecat bench); default "detect phot".
+# Run from the version directory, e.g. /fred/oz030/ilabbe/minerva/UDS/onecat-v01:
 #   sbatch --export=ALL,STEPS=detect code/onecat/examples/uds/run_catalog.sbatch
 #   sbatch --dependency=afterok:<detect job> --export=ALL,STEPS=phot code/onecat/examples/uds/run_catalog.sbatch
 # CONFIG_DIR (default code/onecat/examples/uds) selects the config: examples/uds (aperpy's Kron rule) or
@@ -32,15 +34,18 @@ export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK MKL_NUM_THREADS=$SLURM_CPUS_PER_TASK
 export ONECAT_THREADS=${ONECAT_THREADS:-$SLURM_CPUS_PER_TASK}
 [ -n "${ONECAT_BAND_THREADS:-}" ] && export ONECAT_BAND_THREADS
 STRIP_ROWS=${STRIP_ROWS:-1024}
-# BANK: onecat templates, sed (default: every band of the group, the SED bank) or jwst_flat (the JWST bands, one
-# flat f_nu template: a linear stack)
-BANK=${BANK:-sed}
+# BANK: onecat templates, sed (every band of the group, the SED bank) or jwst_flat (the JWST bands, one flat f_nu
+# template: a linear stack); default the config's DETECTION_GROUPS[...]['onecat_bank'], else sed
+BANK_ARG=${BANK:+--bank $BANK}
+# SECTION="X0 Y0 W H": STEPS=section runs onecat on that section of the mosaics (with the flux stack), into
+# catalogs/ACS+WEBB_onecat_x<X0>_y<Y0>_<W>x<H>/
+SECTION=${SECTION:-"13500 13500 2048 2048"}
 # NOISE_QA: the detect step's noise QA, off (default), sample (two 4096 px windows) or full; STEPS=qa runs it on its own
 # afterwards (QA_MODE full, the default: the whole mosaic; or sample), e.g. STEPS="detect qa"
 NOISE_QA=${NOISE_QA:-off}
 QA_MODE=${QA_MODE:-full}
 export MPLBACKEND=Agg
-echo "$(date -u +%FT%TZ) job $SLURM_JOB_ID on $(hostname), steps: $STEPS, config $CONFIG_DIR, bank $BANK"
+echo "$(date -u +%FT%TZ) job $SLURM_JOB_ID on $(hostname), steps: $STEPS, config $CONFIG_DIR, bank ${BANK:-config}"
 cat $CODE/CODE_VERSIONS.txt
 $PY -c "import numpy, astropy, photutils, sep, onecat; print('numpy', numpy.__version__, 'astropy', astropy.__version__, 'photutils', photutils.__version__, 'sep', sep.__version__, 'onecat', onecat.__file__)"
 bash $CODE/onecat/examples/uds/prep_uds.sh
@@ -49,18 +54,29 @@ if [ -n "${SHARE_DETECTION:-}" ]; then           # catalog 2: link catalog 1's o
   dst=$V/catalogs/ACS+WEBB_onecat
   mkdir -p $dst
   for f in $src/ACS+WEBB_onecat* $src/regions; do ln -sfn $f $dst/$(basename $f); done
+  mkdir -p $dst/f444w                            # and onecat's Kron image (onecat aperpy --kron-image)
+  for f in $src/f444w/ACS+WEBB_KRON_K*; do [ -e $f ] && ln -sfn $f $dst/f444w/$(basename $f); done
   echo "linked the detection of $SHARE_DETECTION: $(ls $dst | wc -l) entries"
 fi
 step() { echo "$(date -u +%FT%TZ) === $*"; /usr/bin/time -v $PY "$@"; }
 for s in $STEPS; do
   case $s in
-    detect) # onecat's own CLI first (the same build as build_detection.py's method 'onecat', with onecat's log:
-            # INFO lines in this job log, DEBUG in the file); build_detection.py then finds G and its products and
-            # builds the rest (the native noise-equal stack)
-            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --strip-rows $STRIP_ROWS --bank $BANK --noise-qa $NOISE_QA --log $V/onecat_detect_$SLURM_JOB_ID.log
+    onecat) # onecat alone: G, threshold, segmentation, objects, flags, catalog and aperpy's Kron image (all in
+            # catalogs/ACS+WEBB_onecat/), with onecat's log (INFO lines in this job log, DEBUG in the file)
+            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --strip-rows $STRIP_ROWS $BANK_ARG --noise-qa $NOISE_QA \
+                 --kron-image --kernel f444w --log $V/onecat_detect_$SLURM_JOB_ID.log ;;
+    apdetect) # aperpy's build_detection.py: finds onecat's products (method 'onecat', OVERWRITE False) and builds
+            # the rest
             step $APERPY/src/build_detection.py $CONFIG_DIR ACS+WEBB ;;
+    detect) # both of the above
+            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --strip-rows $STRIP_ROWS $BANK_ARG --noise-qa $NOISE_QA \
+                 --kron-image --kernel f444w --log $V/onecat_detect_$SLURM_JOB_ID.log
+            step $APERPY/src/build_detection.py $CONFIG_DIR ACS+WEBB ;;
+    section) # onecat on a section (SECTION), with the flux stack and the noise QA of the whole section: a check
+            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB $BANK_ARG --region $SECTION --total-image --noise-qa full \
+                 --log $V/onecat_section_$SLURM_JOB_ID.log ;;
     bench)  # onecat bench on one 4096 px window: bands at once, threads, strip rows, peak and hours per node type
-            step -m onecat.cli bench $CONFIG_DIR ACS+WEBB --bank $BANK --out $V/bench_$SLURM_JOB_ID \
+            step -m onecat.cli bench $CONFIG_DIR ACS+WEBB $BANK_ARG --out $V/bench_$SLURM_JOB_ID \
                  --nodes milan:64:256 milan-c:64:514 largemem1t:64:1030 turin:128:770 \
                  --log $V/onecat_bench_$SLURM_JOB_ID.log ;;
     qa)     # the noise QA of the detection already written (G and its meta), on its own: nothing downstream reads it

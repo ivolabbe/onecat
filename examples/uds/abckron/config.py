@@ -1,7 +1,7 @@
 # MINERVA-UDS n3.0 with onecat detection, aperpy photometry, catalog 2: ABC-Kron totals on the NIRCam Kron image.
 # The config of catalog 1 (../config.py) with three changes:
 #   - the Kron image (aperpy's combined KRON image: Kron radius, Kron flux and the total) is the noise-equal stack of
-#     all 19 NIRCam bands PSF-matched to F444W, in place of the 24 detection bands (ACS + NIRCam);
+#     all 19 NIRCam bands PSF-matched to F444W (as catalog 1 since 2026-12-16; onecat writes it, --kron-image);
 #   - ABC-Kron corrects the totals (USE_ABCKRON, 'rescale': f_X, e_X <- f_X, e_X / tot_cor * tot_cor_abc), calibrated
 #     on this field with injections detected as the catalog was (onecat's G rebuilt in every injection's stamp);
 #   - its own version directory, sharing catalog 1's detection products (run_catalog.sbatch SHARE_DETECTION).

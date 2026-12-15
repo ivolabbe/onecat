@@ -17,7 +17,8 @@ KERNELS['f444w'] = 'regularization'
 DETECTION_PARAMS = dict(
     thresh =  1.2,
     minarea = 3,
-    kernelfwhm = 4.0,   # onecat: FWHM (px) of onecat's Gaussian kernel (aperpy's SEP filter: 3.5)
+    kernelfwhm = 3.5,   # aperpy's (MINERVA v1.4); onecat smooths every band with it and sets the threshold on G
+                        # from p_astro 0.8 on the negated data with these SEP settings (thresh is not used)
     deblend_nthresh = 64,
     deblend_cont = 0.00001,
     clean_param = 1.0,
@@ -127,13 +128,16 @@ DETECTION_GROUPS['ACS+WEBB']['filters'] = tuple(CHI_MEAN_FILTS)
 DETECTION_GROUPS['ACS+WEBB']['method'] = 'onecat'   # onecat
 # or 'onecat' (pip install onecat): SED-matched detection over a template bank, threshold from the negated data;
 # onecat runs SEP with DETECTION_PARAMS (its threshold replaces thresh) and source_extract.py reads its segmentation
+DETECTION_GROUPS['ACS+WEBB']['onecat_bank'] = 'jwst_flat'   # onecat: the JWST bands, one flat f_nu template (a
+                                                            # linear stack); 'sed': every band, the SED template bank
 DETECTION_GROUPS['ACS+WEBB']['n_regions'] = 3
 DETECTION_GROUPS['ACS+WEBB']['positive_only'] = True
 
 
 USE_COMBINED_KRON_IMAGE = True   # uses a REF_BAND PSF-matched NE image for kron radius/flux + flux radius
 KRON_COMBINED_BANDS = {}
-KRON_COMBINED_BANDS['ACS+WEBB'] = tuple(CHI_MEAN_FILTS)
+KRON_COMBINED_BANDS['ACS+WEBB'] = tuple(f.lower() for f in WEBB_FILTERS)   # all JWST bands; onecat aperpy --kron-image
+                                                                         # writes this stack (noise per overlap region)
 KRON_ZPT = 28.9 # I hope it's the same as all of your combined mosaics!
 KRON_MASKBLENDS = True # if True, mask large Kron radii for blended sources
 KRON_SUBAPER_MAX = 2.0 # aperture to substitute for sources with unreliable Kron when color aper is 1.4"

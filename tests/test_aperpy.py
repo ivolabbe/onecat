@@ -155,3 +155,53 @@ def test_noise_qa_on_its_own_equals_the_pipelines(tmp_path):
                           str(tmp_path / "qa_cli")], capture_output=True, check=False, text=True)
     assert run.returncode == 0, run.stderr
     assert json.loads((tmp_path / "qa_cli" / "noise_qa.json").read_text()) == inline
+
+
+def test_section_total_image_and_bank_from_the_config(tmp_path):
+    """--region writes a section into its own directory; --total-image the flux stack and its error; the group's
+    'onecat_bank' in the config chooses the bank when none is passed."""
+    import json
+
+    write_aperpy_field(tmp_path)
+    cfg = (tmp_path / "config.py").read_text().replace("'method': 'onecat'}", "'method': 'onecat', 'onecat_bank': 'jwst_flat'}")
+    (tmp_path / "config.py").write_text(cfg + f"WEBB_FILTERS = {[b.upper() for b in BANDS[2:]]!r}\n")
+    out = build(tmp_path, "ALL", region=(20, 30, 100, 90), total_image=True)
+    assert out == tmp_path / "catalogs" / "ALL_onecat_x20_y30_100x90" / "ALL_onecat.fits"
+    assert fits.getdata(out).shape == (90, 100)
+    meta = json.loads((out.parent / "ALL_onecat_meta.json").read_text())
+    assert meta["bands"] == list(BANDS[2:]) and [t["name"] for t in meta["templates"]] == ["jwst_flat"]
+    tot, err = fits.getdata(out.parent / "ALL_onecat_total.fits"), fits.getdata(out.parent / "ALL_onecat_total_err.fits")
+    assert tot.shape == err.shape == (90, 100) and np.all(err[np.isfinite(err)] > 0)
+    assert fits.getheader(out.parent / "ALL_onecat_total.fits")["TOTBANDS"] == ",".join(BANDS[2:])
+    full = build(tmp_path, "ALL", cat_cfg=None, bank="sed")                  # an explicit bank wins over the config
+    assert len(json.loads(sibling_meta(full).read_text())["templates"]) > 1
+
+
+def sibling_meta(g):
+    from onecat.io import sibling
+    return sibling(g, "_meta.json")
+
+
+def test_kron_image_is_aperpys_stack_with_onecats_noise(tmp_path):
+    """--kron-image: sum(sci / rms^2) / sum(1 / rms^2) of the PSF-matched Kron bands, rms = 1/sqrt(wht) times each
+    band's noise factor of G (aperpy's noise_equalized with onecat's noise), at the path source_extract.py reads."""
+    from onecat.io import read_detection
+
+    write_aperpy_field(tmp_path)
+    kron = list(BANDS[6:])
+    with (tmp_path / "config.py").open("a") as f:
+        f.write(f"KRON_COMBINED_BANDS = {{'ALL': {tuple(kron)!r}}}\n")
+    g = build(tmp_path, "ALL", cat_cfg=None, kron_image=True, regions=None)
+    base = tmp_path / "catalogs" / "ALL_onecat" / "f444w" / "ALL_KRON_Kf444w"
+    avg, err = fits.getdata(f"{base}_optavg.fits"), fits.getdata(f"{base}_opterr.fits")
+    det = read_detection(g)
+    num = den = 0.0
+    for b in kron:
+        sci = fits.getdata(tmp_path / "output" / f"uds_{b}_sci_f444w-matched.fits").astype(float)
+        wht = fits.getdata(tmp_path / "output" / f"uds_{b}_wht_f444w-matched.fits").astype(float)
+        f = det.noise[det.bands.index(b)].factors[0]
+        num, den = num + sci * wht / f**2, den + wht / f**2
+    good = den > 0
+    assert np.allclose(avg[good], (num / den)[good], rtol=1e-5, atol=1e-6)
+    assert np.allclose(err[good], (1 / np.sqrt(den))[good], rtol=1e-5)
+    assert fits.getheader(f"{base}_optavg.fits")["KRONBND"] == ",".join(kron)
