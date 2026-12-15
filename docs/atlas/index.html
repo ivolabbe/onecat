@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>onecat components</title>
+<meta name="claude:search" content="Illustrated reference of every component of onecat, a multi-band source detection package for JWST imaging: input bands and bad pixels, overlap-region noise model, matched-filter S/N per band, kernel and pixel correlation, SED template combination, the significance image G, segmentation, the threshold from negated data, noise validation, mock noise from exposure layouts, injections and completeness, and the aperpy and ABC-Kron connectors. A pipeline diagram, figures from a UDS section and a module map, in the style of a methods figure page.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#dff1f7,#06222e);--ink:light-dark(#06222e,#e3f2f7);--mute:light-dark(#3d5964,#9fbcc6);--panel:light-dark(#ffffff,#0c2a35);--rule:light-dark(#b9d3dc,#24505f);--acc:light-dark(#d1135f,#ff4f8e);--one:light-dark(#1240e0,#5b82ff);--neg:light-dark(#c4470b,#ff8a4c);--gray:light-dark(#8a94a8,#6d7a8c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.num{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.02em}
+h1{font-size:clamp(30px,3.6vw,46px);line-height:1.05;font-weight:700;margin:0 0 14px;max-width:26ch;text-wrap:balance}
+h2{font-size:clamp(22px,2.4vw,28px);line-height:1.15;margin:0 0 12px;font-weight:700;text-wrap:balance;max-width:40ch}
+h3{font-size:18px;margin:22px 0 6px;font-weight:700}
+p,li{max-width:72ch}p{margin:0 0 12px}
+a{color:var(--one)}
+.band{padding:clamp(26px,4vw,56px) max(5vw,16px)}
+.band:nth-of-type(even){background:var(--panel)}
+.wrap{max-width:1240px;margin:0 auto}
+.lead{font-size:18px;max-width:80ch}
+.hero{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;margin-top:20px}
+.panel{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:16px}
+.diagram svg{width:100%;height:auto;display:block}
+.diagram text{font:14px Inter,system-ui,sans-serif;fill:currentColor}
+.diagram .t{font-weight:600}
+.keys{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+.key .num{font-size:34px;font-weight:700;line-height:1}
+.key .num.acc{color:var(--acc)}
+.key p{font-size:14px;color:var(--mute);margin:4px 0 0}
+nav.scroll{display:flex;gap:18px;overflow-x:auto;padding:10px max(5vw,16px);border-block:1px solid var(--rule);background:var(--bg);font-size:15px;white-space:nowrap}
+nav.scroll a{flex:none;color:var(--ink);text-decoration:none;padding:8px 0}
+nav.scroll a:hover,nav.scroll a:focus-visible{color:var(--one);text-decoration:underline}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:2}}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+figure{margin:18px 0}
+figure img{display:block;max-width:100%;height:auto;background:#fff;border:1px solid var(--rule);border-radius:4px}
+figcaption{font-size:14px;color:var(--mute);margin-top:8px;max-width:110ch}
+pre{overflow-x:auto;background:var(--bg);border:1px solid var(--rule);border-radius:4px;padding:10px 12px;font-size:14px;line-height:1.45;margin:8px 0 14px}
+.band:nth-of-type(odd) pre{background:var(--panel)}
+code{font-size:.92em;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 14px}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:600}
+.bars{display:grid;gap:8px;margin:12px 0}
+.bar{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr);gap:10px;align-items:center;font-size:14px}
+.bar .track{background:var(--bg);border-radius:3px;height:26px;position:relative}
+.band:nth-of-type(odd) .bar .track{background:var(--panel)}
+.bar .fill{height:100%;background:var(--gray);border-radius:3px;display:flex;align-items:center;justify-content:flex-end;padding-right:8px;color:#fff;font-weight:600;font-size:13px;white-space:nowrap}
+.bar .fill.on{background:var(--one)}
+.note{font-size:14px;color:var(--mute)}
+.mods{columns:2 340px;column-gap:28px;font-size:15px;margin:0;padding:0;list-style:none}
+.mods li{break-inside:avoid;margin:0 0 10px}
+.mods code{font-weight:600}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}.bar{grid-template-columns:minmax(0,1fr)}}
+html{scroll-padding-top:72px}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+<div class="wrap">
+<h1>onecat: from native bands to one catalog, component by component</h1>
+<p class="lead">onecat detects sources in all bands of a survey at once. It turns each native band into a matched-filter S/N map, makes that S/N unit normal on blank sky in every overlap region, combines the bands over a bank of SED templates into one significance image G, segments G once, and sets the catalog threshold from the same detection run on the negated data. Injections repeat the detection in a window, so completeness and ABC-Kron totals are measured on the experiment that made the catalog.</p>
+<div class="hero">
+<figure class="panel diagram" style="margin:0">
+<svg viewBox="0 0 1060 420" role="img" aria-label="Pipeline: native bands, bad pixels removed, noise per overlap region, matched-filter maps per band, template S/N, union maximum, significance G, segmentation and catalog. The negated bands pass the same chain and give the false detections that set the threshold. Injections are rendered per band, added to the band windows, and G is rebuilt in the window for completeness and ABC-Kron.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--acc)"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.3">
+<rect x="10" y="40" width="120" height="62" rx="5"/><rect x="160" y="40" width="120" height="62" rx="5"/><rect x="310" y="40" width="120" height="62" rx="5"/><rect x="460" y="40" width="120" height="62" rx="5"/><rect x="610" y="40" width="120" height="62" rx="5" stroke="var(--acc)" stroke-width="2"/><rect x="760" y="40" width="120" height="62" rx="5"/><rect x="910" y="40" width="140" height="62" rx="5"/>
+<rect x="10" y="190" width="120" height="62" rx="5"/><rect x="160" y="190" width="440" height="62" rx="5" stroke-dasharray="5 4"/><rect x="760" y="190" width="120" height="62" rx="5"/><rect x="910" y="190" width="140" height="62" rx="5" stroke="var(--acc)" stroke-width="2"/>
+<rect x="10" y="330" width="120" height="62" rx="5"/><rect x="160" y="330" width="120" height="62" rx="5"/><rect x="310" y="330" width="420" height="62" rx="5" stroke-dasharray="5 4"/><rect x="760" y="330" width="120" height="62" rx="5"/><rect x="910" y="330" width="140" height="62" rx="5"/>
+</g>
+<g stroke="currentColor" stroke-width="1.3" marker-end="url(#ar)">
+<line x1="130" y1="71" x2="158" y2="71"/><line x1="280" y1="71" x2="308" y2="71"/><line x1="430" y1="71" x2="458" y2="71"/><line x1="580" y1="71" x2="608" y2="71"/><line x1="730" y1="71" x2="758" y2="71"/><line x1="880" y1="71" x2="908" y2="71"/>
+<line x1="130" y1="221" x2="158" y2="221"/><line x1="600" y1="221" x2="758" y2="221"/><line x1="880" y1="221" x2="908" y2="221"/>
+<line x1="130" y1="361" x2="158" y2="361"/><line x1="280" y1="361" x2="308" y2="361"/><line x1="730" y1="361" x2="758" y2="361"/><line x1="880" y1="361" x2="908" y2="361"/>
+<line x1="70" y1="102" x2="70" y2="188"/>
+<line x1="220" y1="102" x2="220" y2="188" stroke-dasharray="4 3"/>
+<line x1="670" y1="102" x2="670" y2="328" stroke-dasharray="4 3"/>
+</g>
+<path d="M980,190 V140 H820 V104" fill="none" stroke="var(--acc)" stroke-width="2" marker-end="url(#ara)"/>
+<path d="M980,252 V300 H820 V328" fill="none" stroke="var(--acc)" stroke-width="2" marker-end="url(#ara)"/>
+<g text-anchor="middle">
+<text x="70" y="65" class="t">native bands</text><text x="70" y="83">sci, wht ×N</text>
+<text x="220" y="65" class="t">noise model</text><text x="220" y="83">f, sky per region</text>
+<text x="370" y="65" class="t">per band</text><text x="370" y="83">N_b, W_b, z_b</text>
+<text x="520" y="65" class="t">templates</text><text x="520" y="83">S_k, F_k</text>
+<text x="670" y="65" class="t">G</text><text x="670" y="83">significance</text>
+<text x="820" y="65" class="t">SEP once</text><text x="820" y="83">segments of G</text>
+<text x="980" y="65" class="t">catalog</text><text x="980" y="83">det_* columns</text>
+<text x="70" y="215" class="t">negated bands</text><text x="70" y="233">−sci, same wht</text>
+<text x="380" y="215" class="t">same noise factors, kernels, null table (like = data)</text><text x="380" y="233">only the sign of the science pixels changes</text>
+<text x="820" y="215" class="t">false</text><text x="820" y="233">detections</text>
+<text x="980" y="215" class="t">p_astro(det_snr)</text><text x="980" y="233">threshold at 0.8</text>
+<text x="70" y="355" class="t">injection</text><text x="70" y="373">Sérsic ∗ PSF_b</text>
+<text x="220" y="355" class="t">band windows</text><text x="220" y="373">add to native sci</text>
+<text x="520" y="355" class="t">rebuild G in the window (like = data)</text><text x="520" y="373">exact: every S_k is linear</text>
+<text x="820" y="355" class="t">SEP at</text><text x="820" y="373">the threshold</text>
+<text x="980" y="355" class="t">completeness</text><text x="980" y="373">ABC-Kron totals</text>
+</g>
+<g font-size="12"><text x="76" y="148">same pixels</text><text x="226" y="150">noise QA:</text><text x="226" y="165">z, Σz, G per region</text><text x="830" y="133" fill="var(--acc)">threshold</text><text x="830" y="296" fill="var(--acc)">threshold</text><text x="678" y="290">meta of the data</text></g>
+<text x="10" y="22" class="t">data</text><text x="10" y="176" class="t">null: negated data</text><text x="10" y="318" class="t">injections</text>
+</svg>
+<figcaption>Every build after the first reuses the data's meta (noise factors, kernels, null table, threshold): the negated build and each injection window are the same detection experiment with only the science pixels changed.</figcaption>
+</figure>
+<div class="keys">
+<div class="key panel"><div class="num acc">1.72–2.20</div><p>κ: noise of the 4 px matched filter over the single-pixel noise, F444W to F250M (UDS, 2048² crop). A factor measured on single pixels misses it.</p></div>
+<div class="key panel"><div class="num">+5.8%</div><p>real sources recovered over aperpy's noise model at an equal true false count (10-band UDS mock, 8192² px).</p></div>
+<div class="key panel"><div class="num">−0.02σ</div><p>mean offset of G on blank sky per 128 px tile, UDS 8192² section, sky subtracted per overlap region (aperpy's model: +0.54σ).</p></div>
+</div>
+</div>
+</div>
+</header>
+
+<nav class="scroll" aria-label="Sections"><a href="#inputs">Inputs</a><a href="#noise">Noise</a><a href="#combine">Bands to G</a><a href="#segment">Segments</a><a href="#threshold">Threshold</a><a href="#validate">Validation</a><a href="#inject">Injections</a><a href="#connect">Connectors</a><a href="#modules">Modules</a></nav>
+
+<section class="band" id="inputs"><div class="wrap">
+<h2>Inputs: native bands, bad pixels removed, one region map per band</h2>
+<div class="two"><div>
+<p><code>Bands</code> holds the science and weight images of every band on one pixel grid, from arrays or memory-mapped FITS (<code>onecat.bands</code>). The bands keep their native resolution: no PSF matching for detection. Every image is processed in strips of rows with a margin of the kernel half-width, so a full mosaic and a 2048² section run the same code.</p>
+<p><b>Bad native pixels</b> (<code>Bands.remove_bad_pixels</code>): per band, pixels whose S/N sci √w lies below its median − 5 × its lower-half width, measured before any smoothing. They read as weight 0 in every later build (data, negated data, injection windows, PSF matching), because a smoothed bad pixel becomes a kernel-sized dip, and in the negated image a false peak.</p>
+<p><b>Overlap regions.</b> The noise of a drizzled mosaic follows the set of exposures that covers a pixel (program, detector, chip), not only its weight: UDS F250M steps by up to 40% between regions of the same weight. A region map per band comes from its exposure table (<code>&lt;root&gt;_wcs.csv</code>) through the regionmap package: one polygon per exposure set, slivers below 100 arcsec² merged (<code>onecat region-map</code>, or built on the fly with <code>regions="auto"</code>). <code>onecat.section</code> caches the same cut of every band and its region map.</p>
+</div><div>
+<figure><img src="img/regions.png" alt="F250M weight map, its overlap regions, and the width of the matched-filter S/N per region before and after the overlap-region noise model">
+<figcaption>F250M on a 2048² px crop of the UDS section. Width of the 4 px matched-filter S/N z per overlap region on blank sky, relative to its median: with rms = 1/√w (third panel) the regions spread by 15.2% (rms; 0.65 to 1.10 of the median over 29 regions). Right: the width on one half of a 64 px checkerboard over the factor measured on the other half; the remaining 6.5% is statistical error plus structure within regions.</figcaption></figure>
+</div></div>
+</div></section>
+
+<section class="band" id="noise"><div class="wrap">
+<h2>Noise: every statistic is built from z, the band's matched-filter S/N</h2>
+<p>With w the weight, K the detection kernel, p the pixel where z is evaluated and q the pixels within 7 px of it:</p>
+<pre>z(p) = Σ_q K(q−p) sci(q) w(q) / √(Σ_q K(q−p)² w(q))</pre>
+<p>The noise model makes z_b / f_b unit normal on blank sky in every overlap region; f_b, the factor, is the width of z_b there (<code>noise.matched_snr</code>, <code>detimage.measure_region_noise</code>). Blank sky (<code>noise.blank_sky</code>) starts with no mask, then clips at −5 and +3.5 widths around the median, grown 3 px, until the width settles; the width is the lower-half σ (median − 15.87th percentile), so faint sources do not widen it. A first G with one factor per band gives the source mask on which the region factors are measured, with at least 40 000 blank pixels per region (sampling error about 2.5%).</p>
+<div class="two"><div>
+<h3>K, κ and the pixel correlation C</h3>
+<p>K is chosen, not measured: a unit-sum Gaussian of FWHM 4 px (σ = 1.702 px), 15 × 15 px, peak 0.0549. C is the pixel correlation of the noise, C(p, q) = ρ(p − q). κ is one number per band: how much K inflates the noise because of C, against independent pixels of rms 1/√w. With A = K ∗ K:</p>
+<pre>κ² = Kᵀ C K / Kᵀ K = Σ_d A(d) ρ(d) / A(0)</pre>
+<p>The noise detection sees is the data's autocorrelation weighted by the filter's. Detection never computes ρ: it filters with K and takes the width of z, which equals this sum at every lag. ρ is computed only to color mock noise and to split noise maps into pixel and kernel products (lags ≤ 6 px).</p>
+<p>A factor measured on single pixels (aperpy's, and <code>noise_scale="pixel"</code>) misses κ and weights the bands wrongly against each other: on the crop below (2.20 / 1.72)² = 1.64 for F250M against F444W.</p>
+</div><div>
+<h3>Four noise options (<code>DetectConfig.noise</code>)</h3>
+<table class="stack"><thead><tr><th>option</th><th>factor grouped by</th><th>sky</th></tr></thead><tbody>
+<tr><td><code>weight</code></td><td>nothing: rms = 1/√w as it is</td><td>none</td></tr>
+<tr><td><code>classes</code></td><td>depth: multi-Otsu classes of w (w tracks the exposure time)</td><td>per class</td></tr>
+<tr><td><code>overlap_regions</code> (default)</td><td>space: each set of exposures, from the region map</td><td>per region, subtracted</td></tr>
+<tr><td><code>aperpy</code></td><td>aperpy's current algorithm, tracked upstream (at ff13c26: weight classes, pixel scale)</td><td>none</td></tr>
+</tbody></table>
+<p class="note"><code>classes</code> and <code>overlap_regions</code> are measured at the kernel scale by default (<code>noise_scale</code>). The sky of each region is the median of the kernel's flux estimate K ∗ (sci w) / (K ∗ w) on blank sky; it is subtracted in every detection build, never from the photometry. A sky that the bands share adds up in G (ten bands at +0.03σ give +0.07σ) and the negated image then misses false detections. <code>onecat.aperpy_sync</code> pins aperpy's code by hash and tests that the chi-mean images agree to 1e-4.</p>
+</div></div>
+<figure><img src="img/kappa.png" alt="The detection kernel K, the autocorrelation of the data and of the kernel against lag, and kappa per band">
+<figcaption>Left: K. Middle: ρ(d) of sci √w on blank sky along x for four UDS bands (2048² crop), and the kernel's own autocorrelation A(d)/A(0), which weights it. Right: κ measured directly as the width of z over the width of sci √w. Drizzle alone (square kernel, pixfrac 0.75) gives 1.59; the PSF-scale correlation adds the rest.</figcaption></figure>
+</div></section>
+
+<section class="band" id="combine"><div class="wrap">
+<h2>Bands to G: per-band matched filters, combined over SED templates</h2>
+<div class="two"><div>
+<p>The exact filter (the default, after Lang &amp; Hogg 2026, AJ 171, 231; <code>onecat.matched</code>) correlates each band with its own kernel K_b and weights every pixel by its inverse variance, rms_b = f_b / √w_b:</p>
+<pre>N_b = K_b ⋆ (sci_b / rms_b²)      W_b = K_b² ⋆ (1 / rms_b²)</pre>
+<p>For template k with relative band fluxes t_kb:</p>
+<pre>A_k = Σ_b t_kb N_b     B_k = Σ_b t_kb² W_b
+F_k = A_k / B_k        S_k = A_k / √B_k</pre>
+<p>F_k is the maximum-likelihood flux of a source with that SED and S_k its S/N. The bands are not PSF-matched; K_b is one 4 px Gaussian for every band (default) or the band's PSF convolved with an exponential source (<code>source_kernels</code>). S_k is linear in the science images, so a window rebuild with an injected source is exact.</p>
+<p><b>Why not coadd first:</b> two bands with PSFs a factor 2 apart and equal depth: any coadd followed by detection reaches at most 0.948 of the S/N of the combined detection maps.</p>
+</div><div>
+<figure><img src="img/default_bank.png" alt="The default template bank: continuum templates and the weight of each band in every template">
+<figcaption>The default bank (<code>default_bank</code>): one line template per band, flat f_ν, a quiescent galaxy at z = 3, five dropouts and a little red dot at z = 6. Templates whose defining band is missing are left out (the 4-band run on this page keeps 8 templates).</figcaption></figure>
+</div></div>
+<div class="two"><div>
+<h3>Combination over the bank</h3>
+<table class="stack"><thead><tr><th>combine</th><th>term per template</th><th>statistic</th></tr></thead><tbody>
+<tr><td><code>union</code> (default)</td><td>S_k</td><td>max_k</td></tr>
+<tr><td><code>weighted</code></td><td>ln w_k + S_k |S_k| / 2</td><td>max_k</td></tr>
+<tr><td><code>bayes</code></td><td>ln w_k + ln BF_k (exponential flux prior)</td><td>ln Σ_k exp</td></tr>
+</tbody></table>
+<p>w_k are prior weights measured from the UDS and EGS release catalogs (39,585 sources at template S/N 7–10): flat f_ν 63.7%, the F115W dropout shape 16.3%, a little red dot 0.23%. Under the weighted union a template ten times rarer than the most common needs 5.44σ where the common one needs 5. The union needs no weights.</p>
+<h3>Significance G</h3>
+<p>G = Φ⁻¹(F₀(statistic)), with F₀ the statistic's distribution on Gaussian noise: Monte Carlo draws of the band maps at up to 4000 grid pixels give the body, the union bound Σ_k P(term_k &gt; statistic) the tail below a survival of 10⁻³. On noise P(G &gt; 3) is 0.132–0.138% for the three combinations (unit normal: 0.135%). <code>det_flag</code> bit k is set where S_k reaches the union's threshold, so a selection on a bit means the same under every combination.</p>
+</div><div>
+<figure><img src="img/lh_two_band.png" alt="Decision boundaries of chi-squared, chi-positive, SED union and SED Bayes in the plane of two band S/N, detection rate against color, colors of false detections">
+<figcaption>Two-band case at the false-positive rate of a 4σ Gaussian (Lang &amp; Hogg Figs. 6–8 with onecat's statistics). The union cuts straight segments perpendicular to its SEDs; the chi-squared circle spends sensitivity on colors no source has.</figcaption></figure>
+</div></div>
+<figure><img src="img/bank_prior.png" alt="Prior weight of each template from release catalogs" style="max-width:820px">
+<figcaption>Prior weight of each template (bars, logarithmic axis) and the observed share before the confusion-matrix correction (open markers).</figcaption></figure>
+</div></section>
+
+<section class="band" id="segment"><div class="wrap">
+<h2>Segments: SEP once on G, and columns that say why a source was detected</h2>
+<div class="two"><div>
+<p>SEP segments and deblends G without a further filter, at the catalog threshold in σ (<code>onecat.segment</code>; in aperpy, aperpy's own SEP call on onecat's G). <code>SegmentConfig(backend="saddle")</code> offers legacypipe's saddle test instead: a peak is a new source only if G drops by at least max(2σ, 10% of the peak) between it and every brighter source.</p>
+<table class="stack"><thead><tr><th>column</th><th>meaning</th></tr></thead><tbody>
+<tr><td><code>det_peak</code></td><td>peak of G in the segment (σ)</td></tr>
+<tr><td><code>det_snr</code></td><td>S/N of the best template at that pixel</td></tr>
+<tr><td><code>det_template</code></td><td>index of that template</td></tr>
+<tr><td><code>det_flag</code></td><td>bit k: at least minarea pixels with S_k at the union threshold</td></tr>
+<tr><td><code>det_contrast</code></td><td>peak of G minus the 16th percentile in a 10–20 px annulus</td></tr>
+</tbody></table>
+</div><div>
+<figure><img src="img/detection.png" alt="F444W science cutout, G with segment outlines, and G of the negated bands with its detections">
+<figcaption>384² px of the 2048² UDS crop (F250M, F277W, F356W, F444W), centered on the brightest negated detection. G of the data with its segments at the catalog threshold (blue), and G of the negated bands with its detections at the same threshold (orange, three small segments): what remains of the noise, its correlations and the reduction artifacts. Sources are white holes in the negated G.</figcaption></figure>
+</div></div>
+</div></section>
+
+<section class="band" id="threshold"><div class="wrap">
+<h2>Threshold: the faintest entries are real with probability 0.8, measured on the negated data</h2>
+<div class="two"><div>
+<p>The negated bands run through the same detection (same factors, kernels, null table and threshold). Sources become negative features that G does not detect; noise, its correlations and the reduction artifacts stay. Their detections estimate the false ones (<code>onecat.purity</code>).</p>
+<p>p_astro can only rise with det_snr. The share r of negated detections among all detections, sorted by det_snr, is fitted as a non-increasing step function (isotonic regression), then</p>
+<pre>p_astro = 1 − N_neg / N_data = 1 − r / (1 − r)</pre>
+<p>and the threshold is the lowest det_snr of the first step with p_astro ≥ 0.8 (<code>threshold_for_pastro</code>). The counts set the width of every step, so one bright negated detection cannot move the threshold. To compare detection methods, every image is set to the same number of negated detections (<code>threshold_for_count</code>).</p>
+<p>On the 2048² crop: threshold det_snr 4.61 (G 4.23σ), 1,923 sources; 23 negated detections at that threshold, 1.2% of the catalog, piled up just above it.</p>
+</div><div>
+<figure><img src="img/pastro.png" alt="Counts of data and negated detections against det_snr, and p_astro against det_snr with the threshold">
+<figcaption>Left: data and negated-data detections per det_snr bin from a 3σ scan of G. Right: p_astro in a slice centered on each det_snr that holds 20 negated detections (<code>PastroCurve</code>); the catalog takes the isotonic fit's threshold (dotted).</figcaption></figure>
+</div></div>
+</div></section>
+
+<section class="band" id="validate"><div class="wrap">
+<h2>Validation: is the noise right everywhere, and does it buy real sources?</h2>
+<div class="two"><div>
+<h3>Noise QA in every build (<code>onecat.noiseqa</code>)</h3>
+<p>Every written detection (<code>make_catalog</code>, <code>onecat aperpy</code>, <code>onecat noise-maps</code>) writes per band, for the stack of the band S/N and for G: the width and offset of the S/N on blank sky per overlap region and per 128 px tile, before and after the model, as maps and against the weight. Statistical errors come from the two halves of a 64 px checkerboard.</p>
+<h3>Noise check (<code>onecat noise-check</code>)</h3>
+<p>Runs the four noise options on one section and scores width, offset and negative tails per region and tile, false groups in the negated G, and detections at equal false counts.</p>
+<h3>Mock from the exposure layout (<code>onecat.layout</code>)</h3>
+<p>A mock band without its mosaic: the exposure table gives the exposure-time map and the region map; the noise is drizzle-correlated plus a PSF-scale component fitted to the measured κ, with a factor and a sky per region learned on the data. On F444W the redrawn noise has the learned pixel factors to 0.4% and the kernel factors to 1.1%, κ 1.766 against 1.769. Sources of known position then give a true false count.</p>
+</div><div>
+<h3>UDS mock, 10 bands, 8192² px, 224,000 flat-f_ν sources</h3>
+<p class="note">Real sources recovered (noiseless S/N ≥ 2; 201,650 in the mock) with each noise model at its threshold for 52 true false groups (peak noiseless S/N &lt; 1).</p>
+<div class="bars" id="mockbars"></div>
+<table class="stack"><thead><tr><th>model</th><th>G threshold</th><th>G median</th><th>negated G at that threshold</th></tr></thead><tbody id="mocktab"></tbody></table>
+<p class="note">The negated G over-counts the true false groups 2.1 times with the sky subtracted and 4.2 times for aperpy's model. On the real 8192² section at an equal negated count (332 groups), aperpy's model detects 7.5% more than onecat's (24,202 against 22,521); F250M there has 0.23σ of background structure inside overlap regions that the mock lacks. Open: which of the two comparisons the catalog should trust.</p>
+</div></div>
+</div></section>
+
+<section class="band" id="inject"><div class="wrap">
+<h2>Injections: the detection repeated in a window around each source</h2>
+<div class="two"><div>
+<p>A source (pixel-integrated Sérsic, default exponential with r_e = 0.07″) is rendered once and convolved with each native band's PSF (<code>render_unit_bands</code>), scaled per band by its SED, and added to the band windows at empty positions (<code>inject.design</code>). G is rebuilt in the window with the data's noise factors, kernels, null table and threshold (<code>DetectionImage.build(window, like=det)</code>); every S_k is linear, so the rebuild equals the full image away from the window edge (test: within 1e-4). SEP at the catalog threshold, then a match within 2.5 px.</p>
+<p><b>Population mix</b> (<code>PopulationMix</code>): SEDs drawn by magnitude from 15 redshift and rest-frame color classes, the same table for every field, from the DJA GOODS-S and GOODS-N catalogs. Sources whose flux sits in one or a few bands (lines, little red dots, z &gt; 15) are injected with their own template sets.</p>
+<p><code>inject.outskirts</code> counts detections that real sources add besides themselves (fragments of their outskirts and noise peaks on their light).</p>
+</div><div>
+<figure><img src="img/inject.png" alt="One exponential source rendered with the PSFs of F090W, F150W, F277W and F444W, and the 4 px detection kernel">
+<figcaption>One injection, r_e = 1.75 px (0.07″), axis ratio 0.6, unit total flux, rendered with the MINERVA-UDS empirical PSFs and shown on one color scale; right: the 4 px detection kernel K on the same scale.</figcaption></figure>
+<figure><img src="img/population_mix.png" alt="Class shares of the population mix against F444W magnitude, and the class SEDs">
+<figcaption>Population mix: class shares against total F444W magnitude, and the median SED of each class.</figcaption></figure>
+</div></div>
+</div></section>
+
+<section class="band" id="connect"><div class="wrap">
+<h2>Connectors: aperpy photometry and ABC-Kron totals on onecat's detection</h2>
+<div class="two"><div>
+<h3>aperpy (<code>onecat.adapters.aperpy</code>)</h3>
+<p>An aperpy config with a detection group of method <code>'onecat'</code> runs onecat in aperpy's <code>build_detection.py</code>: the native bands of the group, region maps built from the exposure tables, G written at the path aperpy reads, with the threshold from the negated data in its header. aperpy's SEP call, aperture photometry, Kron rule and SUPER catalog then run unchanged. <code>onecat aperpy &lt;config dir&gt; &lt;nickname&gt;</code> runs the same step alone.</p>
+<h3>ABC-Kron, self-consistent</h3>
+<p>For the ABC-Kron calibration each injection is rendered with every native band's PSF, G is rebuilt in the stamp with the data's meta, and SEP runs on G at onecat's threshold, so the injections pass the detection that made the catalog. The Kron and total image is the noise-equal stack of the NIRCam bands PSF-matched to F444W, and the injection is rendered there with the matched PSF.</p>
+</div><div>
+<h3>Products for other packages</h3>
+<p><code>onecat noise-maps</code> writes per band the sky-subtracted science, the weight or rms at the pixel and the kernel scale, and the region table. <code>totals.py</code> gives the inverse-variance flux stack and its error for ABC-Kron.</p>
+<h3>MINERVA-UDS with onecat detection (running, 2026-12-15)</h3>
+<p>Two catalogs from aperpy's UDS config at ff13c26, on the v1.2 PSF-matched mosaics of the v1.3 catalog, in the v1.3 format, each source matched to v1.3 within 0.1″ (<code>id_v1p3</code>):</p>
+<table class="stack"><thead><tr><th>catalog</th><th>detection</th><th>totals</th></tr></thead><tbody>
+<tr><td>onecat-v01</td><td>onecat, 24 native ACS and NIRCam bands</td><td>aperpy's Kron rule</td></tr>
+<tr><td>onecat-abckron-v01</td><td>the same detection</td><td>ABC-Kron on the stack of the 19 NIRCam bands matched to F444W, calibrated with onecat detection</td></tr>
+</tbody></table>
+</div></div>
+</div></section>
+
+<section class="band" id="modules"><div class="wrap">
+<h2>Module map</h2>
+<p>Library functions with tests; drivers in <code>examples/</code> take one TOML config and record the onecat commit. Commands: <code>onecat aperpy</code>, <code>strategy</code>, <code>noise-check</code>, <code>noise-maps</code>, <code>region-map</code>, <code>aperpy-sync</code>. Every statistic with its definition and code: the <a href="https://claude.ai/artifact/ELYXhFVNHd9cXzw8TKHLpS">method page</a>; options and commands: the <a href="https://claude.ai/artifact/TLp88n6zFf2QDQUT12QiUU">manual</a>.</p>
+<ul class="mods" id="mods"></ul>
+</div></section>
+
+<script>
+{
+const mock=[["onecat, sky subtracted",133078,"3.99","−0.020","111",1],["onecat, no sky",130682,"3.93","−0.140","287",0],["aperpy per overlap region",126864,"8.16","+0.890","234",0],["aperpy (weight classes, pixel scale)",125812,"8.39","+0.905","217",0],["1/√w",108789,"6.03","+0.214","176",0]];
+const mx=mock[0][1];
+document.getElementById('mockbars').innerHTML=mock.map(m=>`<div class="bar"><span>${m[0]}</span><div class="track"><div class="fill${m[5]?' on':''}" style="width:${(100*m[1]/mx).toFixed(1)}%">${m[1].toLocaleString('en-US')}</div></div></div>`).join('');
+document.getElementById('mocktab').innerHTML=mock.map(m=>`<tr><td>${m[0]}</td><td>${m[2]}</td><td>${m[3]}</td><td>${m[4]}</td></tr>`).join('');
+const mods=[["bands","science and weight images on one grid, strips and windows, bad native pixels"],["section","the same pixel region of every band, cached"],["noise","matched_snr, blank_sky, lower_half_sigma, region and class factors, sky, ρ and κ"],["detimage","DetectionImage.build: G, winning template, flag map; negated and like= builds"],["matched","N_b, W_b, template S/N and flux, union, weighted, Bayes, Monte Carlo null, band correlations"],["templates","line, flat and shape templates; default_bank, covered_bank, priors"],["significance","kernels, smoothing, K_eff, Gaussianization"],["segment","SEP on G; saddle-point peaks and watershed"],["catalog","det_peak, det_snr, det_template, det_flag, det_contrast"],["purity","negated detections, p_astro, thresholds for p_astro, purity or a false count"],["pipeline","make_catalog: G, threshold, SEP once, columns, aperture fluxes, noise QA"],["noiseqa","width and offset of z, Σz and G per region and tile, before and after"],["noisecheck","the noise options compared on a section or a mock with truth"],["layout","mock bands from exposure tables: region maps, drizzle and PSF correlation, sky"],["noisemock","drizzled noise with faint sources and bad pixels, known truth (tests)"],["noisemaps","noise model written as images for other packages"],["aperpy_sync","aperpy's current noise algorithm, reimplemented and pinned by hash"],["chimean","the chi-mean smoothed first, on its exact null (benchmark)"],["stack, psfmatch","stack filter and chi-mean inputs on PSF-matched bands"],["strategy","detection images of one section compared at equal false detections"],["select","single-template selection test on S_X"],["qa","catalog quality near the detection limit"],["inject","render, design, completeness, outskirts, population mix"],["totals","inverse-variance flux stack for ABC-Kron"],["background","background as a superposition of maps on a region map"],["adapters.aperpy","aperpy drop-in at aperpy's detection path"],["io, logs, config","files; leveled logging with range checks; frozen dataclasses"]];
+document.getElementById('mods').innerHTML=mods.map(m=>`<li><code>${m[0]}</code>: ${m[1]}</li>`).join('');
+}
+</script>
+</body>
+</html>
