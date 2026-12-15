@@ -205,3 +205,13 @@ def test_kron_image_is_aperpys_stack_with_onecats_noise(tmp_path):
     assert np.allclose(avg[good], (num / den)[good], rtol=1e-5, atol=1e-6)
     assert np.allclose(err[good], (1 / np.sqrt(den))[good], rtol=1e-5)
     assert fits.getheader(f"{base}_optavg.fits")["KRONBND"] == ",".join(kron)
+
+
+def test_kron_image_from_the_group_config(tmp_path):
+    """DETECTION_GROUPS[...]['onecat_kron_image'] = True: build with the config alone (as aperpy's build_detection.py
+    calls it) writes the Kron image too."""
+    write_aperpy_field(tmp_path)
+    cfg = (tmp_path / "config.py").read_text().replace("'method': 'onecat'}", "'method': 'onecat', 'onecat_kron_image': True}")
+    (tmp_path / "config.py").write_text(cfg + f"KRON_COMBINED_BANDS = {{'ALL': {tuple(BANDS[6:])!r}}}\n")
+    build(tmp_path, "ALL", cat_cfg=None, regions=None)
+    assert (tmp_path / "catalogs" / "ALL_onecat" / "f444w" / "ALL_KRON_Kf444w_optavg.fits").exists()

@@ -63,9 +63,10 @@ def main(argv: list[str] | None = None) -> int:
                         "'onecat_bank' in the config, else sed")
     a.add_argument("--total-image", action="store_true",
                    help="also write the flux stack F and its error next to G (<G>_total.fits, <G>_total_err.fits)")
-    a.add_argument("--kron-image", action="store_true",
+    a.add_argument("--kron-image", action="store_true", default=None,
                    help="also write aperpy's combined Kron image (KRON_COMBINED_BANDS PSF-matched to --kernel or "
-                        "MATCH_BAND, noise per overlap region), where source_extract.py uses an existing one")
+                        "MATCH_BAND, noise per overlap region), where source_extract.py uses an existing one; default: the "
+                        "group's 'onecat_kron_image' in the config")
     a.add_argument("--region", nargs=4, type=int, metavar=("X0", "Y0", "W", "H"),
                    help="a section of the mosaics (exact filter), into <catalog dir>/<nickname>_onecat_x<X0>_y<Y0>_<W>x<H>/")
     bn = sub.add_parser("bench", parents=[common],

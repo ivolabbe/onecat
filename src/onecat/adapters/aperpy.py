@@ -144,7 +144,7 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
           cat_cfg: CatalogConfig | None = CatalogConfig(), seg_cfg: SegmentConfig = SegmentConfig(),
           kernels: str = "gauss", re_arcsec: float = 0.07, kernel_fwhm: float | None = None,
           regions: str | None = "auto", bank: str | None = None, region: tuple[int, int, int, int] | None = None,
-          total_image: bool = False, kron_image: bool = False) -> Path:
+          total_image: bool = False, kron_image: bool | None = None) -> Path:
     """Build and write the detection products of an aperpy detection group; returns the path of G.
 
     Args:
@@ -153,7 +153,8 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
         region: (x0, y0, width, height) in mosaic pixels: a section (exact filter), written into its own directory.
         total_image: also write the flux stack F and its error next to G (onecat.totals.write_total_image).
         kron_image: also write aperpy's combined Kron image (write_kron_image), PSF-matched to `kernel` (default the
-            config's MATCH_BAND); whole mosaics only.
+            config's MATCH_BAND); whole mosaics only. None: the group's 'onecat_kron_image' in the config, else False
+            (so that an aperpy run, which calls build with the config alone, writes it too).
         kernel: stack filter: the band the images are PSF-matched to (default the config's MATCH_BAND).
         cfg: cfg.filter "exact" (default) reads the native images, "stack" the PSF-matched ones.
         cat_cfg: the full run (onecat.pipeline.make_catalog): threshold from the negated data (p_astro), SEP once,
@@ -224,6 +225,8 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
         weights = templates[0].weights if len(templates) == 1 else None    # one template: its own bands and weights
         paths = write_total_image(b, det, sibling(out, "_total.fits"), weights, header=header)
         log.info("wrote the flux stack %s and its error %s", *paths)
+    if kron_image is None:
+        kron_image = region is None and bool(group_option(acfg, nickname, "onecat_kron_image", False))
     if kron_image:
         if region is not None:
             raise ValueError("kron_image: whole mosaics only (aperpy reads it at one path)")
@@ -270,7 +273,7 @@ def write_kron_image(acfg: ModuleType, nickname: str, det: DetectionImage, kerne
     return paths
 
 
-def group_option(acfg: ModuleType, nickname: str, key: str, default: str) -> str:
+def group_option(acfg: ModuleType, nickname: str, key: str, default: object) -> object:
     """DETECTION_GROUPS[group][key] of the aperpy config, else default."""
     return acfg.DETECTION_GROUPS[nickname.split("_")[0]].get(key, default)
 

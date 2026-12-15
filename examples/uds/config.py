@@ -130,6 +130,7 @@ DETECTION_GROUPS['ACS+WEBB']['method'] = 'onecat'   # onecat
 # onecat runs SEP with DETECTION_PARAMS (its threshold replaces thresh) and source_extract.py reads its segmentation
 DETECTION_GROUPS['ACS+WEBB']['onecat_bank'] = 'jwst_flat'   # onecat: the JWST bands, one flat f_nu template (a
                                                             # linear stack); 'sed': every band, the SED template bank
+DETECTION_GROUPS['ACS+WEBB']['onecat_kron_image'] = True   # onecat also writes the Kron image (KRON_COMBINED_BANDS)
 DETECTION_GROUPS['ACS+WEBB']['n_regions'] = 3
 DETECTION_GROUPS['ACS+WEBB']['positive_only'] = True
 
