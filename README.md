@@ -37,9 +37,12 @@ seg = oc.segment(det.g, det.thresh_sigma)                    # SEP, no filter, M
 cols = oc.detection_columns(seg.segmap, det, minarea=3)      # det_peak, det_snr, det_template, det_flag, use_det
 ```
 
-With aperpy, set `DETECTION_GROUPS[<group>]['method'] = 'onecat'` and run aperpy as usual: `build_detection.py` calls
-`onecat.adapters.aperpy.build` (or run `onecat aperpy <config dir> <nickname>`), and `source_extract.py` runs SEP on
-the onecat image (no filter, threshold from the header) and adds the `det_*` columns.
+With aperpy (an aperpy with `src/onecat_detection.py`), set `DETECTION_GROUPS[<group>]['method'] = 'onecat'` and run
+aperpy as usual: `build_detection.py` calls `onecat.adapters.aperpy.build`, or run `onecat aperpy <config dir>
+<nickname>` first and `build_detection.py` uses its products. onecat runs SEP once with the config's
+`DETECTION_PARAMS` (its threshold from the negated data replaces `thresh`); `source_extract.py` reads onecat's
+segmentation and objects in place of its own SEP call and adds the `det_*` columns. Both ways, worked on a mock with
+identical results: `examples/aperpy`.
 
 Only the noise model, as images for another package (sky-subtracted science, weights or rms at the pixel and the
 kernel scale per exposure region; `examples/noise_maps`):
