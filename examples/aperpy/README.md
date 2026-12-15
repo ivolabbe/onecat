@@ -1,12 +1,14 @@
 # onecat with aperpy
 
-onecat detects, aperpy measures. Two ways to run them together, on the end-to-end mock (512 x 512 px, ten bands, F606W
-to F444W; `../end_to_end/make_mock.py`):
+onecat detects, aperpy measures. Two ways to run them together, and aperpy's own detection for comparison, on a mock
+field (1024 x 1024 px at 0.04"/px, ten bands from F606W to F444W, 1000 galaxies and 16 stars with known positions;
+`../end_to_end/make_mock.py --size 1024`):
 
 | way | detection | photometry |
 |---|---|---|
 | separate | `onecat aperpy <config> ALL`, then aperpy's `build_detection.py` finds onecat's products | `source_extract.py`, `combine_catalogs_kronlike.py` |
 | inside | aperpy's `build_detection.py` calls onecat (detection method `'onecat'`) | the same |
+| chi-mean | aperpy's own detection (method `'chi-mean'`, `thresh` 1.2) | the same |
 
 The aperpy config is `config/config.py` (the end-to-end example's, without ABC-Kron), with
 
@@ -17,9 +19,12 @@ DETECTION_GROUPS = {'ALL': {'filters': tuple(FILTERS), 'method': 'onecat'}}
 ## Run
 
 ```bash
-APERPY=~/code/aperpy python run.py            # both ways, into work/separate and work/inside, then compared
+APERPY=~/code/aperpy python run.py            # the three ways into work/<way>/, separate vs inside compared,
+                                              # work/detections.png
 python run.py separate                        # one way
 python run.py --data DIR --work OUT           # another cutout (uds_<band>_{sci,wht}.fits, psfs/<band>_psf.fits)
+python cost.py DATA [--regions DIR]           # time and memory of the detection step alone, aperpy and onecat
+python region_figure.py SECTION GEOJSON BAND OUT.png   # overlap regions and onecat's noise factor per region
 ```
 
 One Python environment needs onecat and aperpy's requirements (the end-to-end environment has them). `APERPY` is an
@@ -35,11 +40,13 @@ sbatch --export=ALL,STEPS="apdetect phot" code/onecat/examples/uds/run_catalog.s
 
 ## What it writes
 
-Per way, under `work/<way>/`: `output/` (PSF-matched images), `kernels/`, `catalogs/ALL_onecat/`: onecat's G
-(`ALL_onecat.fits`, header `DETTHR`: the threshold on G), `_meta.json`, `_segmap.fits`, `_objects.fits`, `_cat.fits`
-(`det_peak`, `det_snr`, `det_template`, `det_flag`, `use_det`), `_flags.fits`, `_purity.ecsv`; `catalogs/ALL_onecat/f444w/`:
-aperpy's per-band photometry and the combined catalog (`ALL_Kf444w_COMBINED_CATALOG_small.fits`, with onecat's
-`det_*` columns). Logs: `log_*.txt`, `onecat.log`.
+Per way, under `work/<way>/`: `output/` (PSF-matched images), `kernels/`, `catalogs/ALL_onecat/` (or `ALL_chi-mean/`):
+onecat's G (`ALL_onecat.fits`, header `DETTHR`: the threshold on G), `_meta.json`, `_segmap.fits`, `_objects.fits`,
+`_cat.fits` (`det_peak`, `det_snr`, `det_template`, `det_flag`, `use_det`), `_flags.fits`, `_purity.ecsv`;
+`catalogs/ALL_onecat/f444w/`: aperpy's per-band photometry and the combined catalog
+(`ALL_Kf444w_COMBINED_CATALOG_small.fits`, with onecat's `det_*` columns). Logs: `log_*.txt`, `onecat.log`.
+`work/detections.png`: the detections of onecat and chi-mean on the F444W image and their completeness against the
+mock's sources (`figure.py`).
 
 onecat options in the detection group (optional): `'onecat_bank'`: `'sed'` (default) or `'jwst_flat'` (the JWST bands,
 one flat f_nu template); `'onecat_kron_image': True` (onecat also writes aperpy's Kron image of `KRON_COMBINED_BANDS`,
@@ -47,14 +54,29 @@ with its noise per overlap region; `source_extract.py` then uses it).
 
 ## Result
 
-onecat 822be67 with aperpy 6089bc4 (`feat/onecat-connector`), 2026-12-16, laptop, four threads per step:
+onecat 179bf37 with aperpy 6089bc4 (`feat/onecat-connector`), 2026-12-16, laptop, four threads per step:
 
-| | separate | inside |
-|---|---|---|
-| sources | 106 | 106 |
-| threshold on G (sigma) | 4.559 | 4.559 |
-| detection | onecat 3 s, `build_detection.py` 1 s | `build_detection.py` 3 s |
-| `source_extract.py` | 95 s | 96 s |
+| | separate | inside | chi-mean |
+|---|---|---|---|
+| detections | 519 | 519 | 367 |
+| threshold | 4.264 sigma on G | 4.264 sigma on G | `thresh` 1.2 |
+| mock sources found (of 1016, within 3 px) | 501 | 501 | 373 |
+| detections without a mock source | 33 | 33 | 5 |
+| detection | onecat 5 s, `build_detection.py` 1 s | `build_detection.py` 6 s | `build_detection.py` 6 s |
+| `source_extract.py` | 98 s | 97 s | 96 s |
 
-The two ways write the same 41 FITS files (detection products, per-band and combined catalogs), identical in every pixel
-and column.
+Separate and inside write the same 41 FITS files (detection products, per-band and combined catalogs), identical in
+every pixel and column.
+
+Detection step alone (`cost.py`), 4 bands of a 4096 x 4096 px UDS window (F250M, F277W, F356W, F444W, with their
+overlap region maps), laptop, one process per run; the last two columns scale by the pixel count to 200 Mpx per band
+(an 800 MB float32 image):
+
+| | cores | wall | CPU | peak memory | detections | 200 Mpx: time | 200 Mpx: memory |
+|---|---|---|---|---|---|---|---|
+| aperpy (chi-mean, SEP twice) | 1 | 17.3 s | 16.0 s | 56 B/px | 14644 | 3.4 min | 11 GB |
+| onecat | 1 | 73.3 s | 72.4 s | 85 B/px | 8056 | 15 min | 17 GB |
+| onecat | 8 | 35.7 s | 86.4 s | 213 B/px | 8056 | 7 min | 43 GB |
+
+Memory: the traced arrays (tracemalloc), input bands included. onecat at 8 cores had all 4 bands in flight at once
+(about 45 B/px each); by default it runs as many bands at once as fit 80% of the memory limit.

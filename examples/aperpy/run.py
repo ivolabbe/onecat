@@ -1,13 +1,16 @@
-"""onecat with aperpy, the two ways, on the end-to-end mock (512 x 512 px, ten bands):
+"""onecat with aperpy, the two ways, on a mock field (1024 x 1024 px, ten bands, 1000 galaxies and 16 stars; the
+end-to-end example's make_mock.py --size 1024):
 
     separate   onecat detects on its own (onecat aperpy <config> ALL); aperpy's build_detection.py finds onecat's products
                and source_extract.py measures on onecat's segmentation
     inside     aperpy's build_detection.py calls onecat itself (detection method 'onecat'); source_extract.py measures
+    chi-mean   aperpy's own detection (method 'chi-mean'), for comparison
 
-Both then run combine_catalogs_kronlike.py. The script compares the two runs: the same detection image, segmentation
-and catalogs are expected.
+Each then runs combine_catalogs_kronlike.py. The script compares separate with inside (the same detection image,
+segmentation and catalogs are expected) and draws the detections and completeness of onecat and chi-mean against the
+mock's truth (figure.py) into work/detections.png.
 
-usage: python run.py [separate|inside|both] [--work DIR] [--data DIR]
+usage: python run.py [separate|inside|chi-mean|all] [--work DIR] [--data DIR]
 
 Needs one Python environment with onecat and aperpy's requirements, and an aperpy checkout with src/onecat_detection.py
 in APERPY (default ~/code/aperpy).
@@ -52,7 +55,9 @@ def run(mode: str, data: Path, work: Path) -> None:
 
     for d in ("output", "kernels", "catalogs"):
         (work / d).mkdir(parents=True, exist_ok=True)
-    env = os.environ | THREADS | {"ONECAT_E2E_DATA": str(data), "ONECAT_E2E_WORK": str(work), "APERPY": str(APERPY)}
+    method = "chi-mean" if mode == "chi-mean" else "onecat"
+    env = os.environ | THREADS | {"ONECAT_E2E_DATA": str(data), "ONECAT_E2E_WORK": str(work), "APERPY": str(APERPY),
+                                  "APERPY_EXAMPLE_METHOD": method}
     cfg = str(HERE / "config")
     aperpy = lambda script, *args: [sys.executable, str(APERPY / "src" / script), cfg, *args]
     e2e.kernels(data, work, sorted({p.name.split("_")[1] for p in data.glob("uds_*_sci.fits")}))
@@ -63,10 +68,11 @@ def run(mode: str, data: Path, work: Path) -> None:
     step(aperpy("build_detection.py", "ALL"), env, work / "log_2_detect.txt")      # inside: calls onecat
     step(aperpy("source_extract.py", "ALL", "f444w"), env, work / "log_3_extract.txt")
     step(aperpy("combine_catalogs_kronlike.py", "ALL", "f444w"), env, work / "log_4_combine.txt")
-    det = work / "catalogs" / "ALL_onecat"
-    cat = Table.read(det / "ALL_onecat_cat.fits")
-    log.info("%s: %d sources at %.3f sigma on G (%s)", mode, len(cat), fits.getheader(det / "ALL_onecat.fits")["DETTHR"],
-             det)
+    det = work / "catalogs" / f"ALL_{method}"
+    cat = Table.read(next(det.glob("f444w/*_DET_CATALOG.fits")))
+    thresh = (f"{fits.getheader(det / 'ALL_onecat.fits')['DETTHR']:.3f} sigma on G" if method == "onecat"
+              else "thresh 1.2 on the chi-mean image")
+    log.info("%s: %d detections at %s (%s)", mode, len(cat), thresh, det)
 
 
 def compare(a: Path, b: Path) -> list[str]:
@@ -92,24 +98,29 @@ def compare(a: Path, b: Path) -> list[str]:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mode", nargs="?", default="both", choices=("separate", "inside", "both"))
+    ap.add_argument("mode", nargs="?", default="all", choices=("separate", "inside", "chi-mean", "all"))
     ap.add_argument("--work", type=Path, default=HERE / "work", help="output directory (default work/)")
-    ap.add_argument("--data", type=Path, default=E2E / "mock_data", help="input cutout (default: the mock, made once)")
+    ap.add_argument("--data", type=Path, default=HERE / "mock_data", help="input cutout (default: the mock, made once)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     if not (APERPY / "src" / "onecat_detection.py").exists():
         raise SystemExit(f"{APERPY}: no src/onecat_detection.py; set APERPY to an aperpy with detection method 'onecat'")
     data, work = args.data.resolve(), args.work.resolve()
     if not any(data.glob("uds_*_sci.fits")):
-        subprocess.run([sys.executable, str(E2E / "make_mock.py"), str(data)], check=True)
-    modes = ("separate", "inside") if args.mode == "both" else (args.mode,)
+        subprocess.run([sys.executable, str(E2E / "make_mock.py"), str(data), "--size", "1024"], check=True)
+    modes = ("separate", "inside", "chi-mean") if args.mode == "all" else (args.mode,)
     for mode in modes:
         run(mode, data, work / mode)
-    if len(modes) == 2:
+    if {"separate", "inside"} <= set(modes):
         differ = compare(work / "separate", work / "inside")
         n = len(list((work / "separate" / "catalogs").rglob("*.fits")))
         log.info("separate vs inside: %d of %d FITS files identical%s", n - len(differ), n,
                  "" if not differ else "; different: " + ", ".join(differ))
+    if {"inside", "chi-mean"} <= set(modes) and (data / "truth.fits").exists():
+        sys.path.insert(0, str(HERE))
+        from figure import main as figure
+
+        figure(data, work / "chi-mean", work / "inside", work / "detections.png")
 
 
 if __name__ == "__main__":
