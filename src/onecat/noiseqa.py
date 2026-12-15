@@ -198,10 +198,11 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
         n_cov += cov
         total += z
         rel_w += rel
-        no_region |= lab < 0
-        with np.errstate(over="ignore"):
-            joint_code *= np.int64(1_000_003)
-            joint_code += np.maximum(lab, 0).astype(np.int64) + 1
+        if has[i]:                                      # a band without data does not split the joint regions
+            no_region |= lab < 0
+            with np.errstate(over="ignore"):
+                joint_code *= np.int64(1_000_003)
+                joint_code += np.maximum(lab, 0).astype(np.int64) + 1
         del lab
     rel_w = np.where(n_cov > 0, rel_w / np.maximum(n_cov, 1), np.nan).astype(np.float32)
     stack = np.where(n_cov > 0, total / np.sqrt(np.maximum(n_cov, 1)), 0.0).astype(np.float32)

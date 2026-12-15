@@ -84,3 +84,4 @@ def test_noise_qa_leaves_out_a_band_without_data():
     noise = [*det.noise, NoiseFactors(np.array([]), np.array([1.0]))]
     qa = noise_qa(empty, noise, [*det.kernels, det.kernels[0]], det.g, tile=64, min_pixels=3000)
     assert [r.name for r in qa.rows] == [*NAMES, "stack", "G"]
+    assert qa.row("stack").summary()["regions"]["width_median"] is not None    # joint regions without the empty band
