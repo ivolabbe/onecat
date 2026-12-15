@@ -162,3 +162,21 @@ def test_group_order_matches_lexsort(n_labels: int) -> None:
     np.testing.assert_array_equal(v[o], v[ref])
     np.testing.assert_array_equal(lab[group_order(lab)], np.sort(lab))
     assert len(group_order(lab[:0], v[:0])) == 0
+
+
+def test_group_runs_and_order_statistics() -> None:
+    """group_runs = np.unique on sorted labels; _lower_half_order = the picks from the sorted values."""
+    from onecat.noise import LOWER, _lower_half_order, group_runs
+
+    rng = np.random.default_rng(2)
+    lab = np.sort(rng.integers(0, 50, 100_000))
+    ids, start, n = group_runs(lab)
+    ref = np.unique(lab, return_index=True, return_counts=True)
+    for a, b in zip((ids, start, n), ref, strict=True):
+        np.testing.assert_array_equal(a, b)
+    assert all(len(a) == 0 for a in group_runs(lab[:0]))
+    for size in (101, 5000, 5001):
+        x = rng.normal(size=size).astype(np.float32)
+        xs = np.sort(x)
+        med = float(xs[size // 2])
+        assert _lower_half_order(x) == (med, med - float(xs[int(LOWER * size)]))

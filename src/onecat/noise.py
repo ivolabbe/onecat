@@ -20,6 +20,7 @@ from scipy.optimize import curve_fit
 from skimage.filters import threshold_multiotsu
 
 from onecat.logs import check
+from onecat.parallel import thread_map, threads_for
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +73,16 @@ def group_order(labels: np.ndarray, values: np.ndarray | None = None) -> np.ndar
     if len(lab) and lab.min() >= 0 and lab.max() < 65536:
         lab = lab.astype(np.uint16)
     return order[np.argsort(lab, kind="stable")]
+
+
+def group_runs(sorted_labels: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(ids, start, count) of the runs of equal values in sorted labels: np.unique(..., return_index=True,
+    return_counts=True) without sorting again."""
+    lab = np.asarray(sorted_labels)
+    if not len(lab):
+        return lab[:0], np.zeros(0, np.int64), np.zeros(0, np.int64)
+    start = np.r_[0, np.flatnonzero(lab[1:] != lab[:-1]) + 1]
+    return lab[start], start, np.diff(np.r_[start, len(lab)])
 
 
 @dataclass(frozen=True)
@@ -342,9 +353,8 @@ def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, 
     lab, v, fl = regions[blank].astype(np.int32), z[blank], flux[blank]
     if len(v) < 1000:
         raise ValueError(f"only {len(v)} blank pixels: too few to measure the noise")
-    order = group_order(lab, v)
-    lab_s, v_s = lab[order], v[order]
-    fl_s = fl[group_order(lab, fl)]                             # the same regions, each sorted by flux
+    order = group_order(lab)                                    # grouped by region (radix sort of the labels)
+    lab_s, v_s, fl_s = lab[order], v[order], fl[order]
     start = np.searchsorted(lab_s, np.arange(n_reg))
     stop = np.searchsorted(lab_s, np.arange(n_reg), side="right")
     n_blank = stop - start
@@ -355,11 +365,15 @@ def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, 
     levels = np.full(n_reg, np.nan)
     level_all = float(np.median(fl))
     measured = n_blank >= min_pixels
-    for r in np.nonzero(measured)[0]:
-        med, factors[r] = _lower_half_sorted(v_s[start[r]:stop[r]])
-        offsets[r] = med / factors[r]
+
+    def one(r: int) -> tuple[float, float, float]:              # regions are independent: in threads
+        med, width = _lower_half_order(v_s[start[r]:stop[r]])
         f = fl_s[start[r]:stop[r]]
-        levels[r] = float(f[len(f) // 2])
+        return med, width, float(np.partition(f, len(f) // 2)[len(f) // 2])
+
+    todo = np.nonzero(measured)[0]
+    for r, (med, factors[r], levels[r]) in zip(todo, thread_map(one, todo, threads_for(len(v))), strict=True):
+        offsets[r] = med / factors[r]
     neighbor = nearest_measured(regions, measured)
     fill = ~measured & (neighbor >= 0)
     factors[fill] = factors[neighbor[fill]]
@@ -560,11 +574,14 @@ def background_corrected(sci: np.ndarray, nf: NoiseFactors, regions: np.ndarray 
     return sci if bg is None else (sci - bg).astype(np.float32)
 
 
-def _lower_half_sorted(x_sorted: np.ndarray) -> tuple[float, float]:
-    """lower_half_sigma of sorted values, without sorting again."""
-    n = len(x_sorted)
-    med = float(x_sorted[n // 2])
-    return med, med - float(x_sorted[int(LOWER * n)])
+def _lower_half_order(x: np.ndarray) -> tuple[float, float]:
+    """(median, sigma) from the order statistics n // 2 and int(LOWER n) of x (np.partition, O(n); the values of the
+    sorted x at those positions)."""
+    n = len(x)
+    lo, mid = int(LOWER * n), n // 2
+    p = np.partition(x, [lo, mid])
+    med = float(p[mid])
+    return med, med - float(p[lo])
 
 
 def _negative_half_sigma(x: np.ndarray, fix_mean: bool = True) -> float:

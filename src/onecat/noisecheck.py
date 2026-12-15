@@ -58,6 +58,7 @@ from onecat.noise import (
     blank_sky,
     footprint_inner,
     group_order,
+    group_runs,
     lower_half_sigma,
     matched_snr,
     region_noise_factors,
@@ -65,6 +66,7 @@ from onecat.noise import (
     rescaled_rms,
     weight_classes,
 )
+from onecat.parallel import thread_map, threads_for
 
 log = logging.getLogger(__name__)
 
@@ -185,9 +187,10 @@ def region_stats(values: np.ndarray, labels: np.ndarray, blank: np.ndarray, min_
     lab, v = labels[use], values[use]
     order = group_order(lab)                    # by label only: lower_half_sigma takes percentiles
     lab, v = lab[order], v[order]
-    ids, start, n = np.unique(lab, return_index=True, return_counts=True)
+    ids, start, n = group_runs(lab)
     keep = n >= min_pixels
-    stats = [lower_half_sigma(v[s:s + k]) for s, k in zip(start[keep], n[keep], strict=True)]
+    stats = list(thread_map(lambda sk: lower_half_sigma(v[sk[0]:sk[0] + sk[1]]), zip(start[keep], n[keep]),
+                            threads_for(len(v))))                          # regions are independent: in threads
     med = np.array([s[0] for s in stats], float)
     wid = np.array([s[1] for s in stats], float)
     return RegionStats(ids=ids[keep], n=n[keep], median=med, width=wid)

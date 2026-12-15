@@ -32,7 +32,7 @@ import numpy as np
 
 from onecat.bands import Bands
 from onecat.logs import check_range
-from onecat.noise import NoiseFactors, background_map, blank_sky, footprint_inner, group_order, rescaled_rms
+from onecat.noise import NoiseFactors, background_map, blank_sky, footprint_inner, group_order, group_runs, rescaled_rms
 from onecat.noisecheck import (
     EDGE,
     MASK_SIGMA,
@@ -43,7 +43,7 @@ from onecat.noisecheck import (
     smoothed_snr,
     tile_labels,
 )
-from onecat.parallel import thread_map
+from onecat.parallel import thread_map, threads_for
 
 log = logging.getLogger(__name__)
 
@@ -113,10 +113,12 @@ def _medians(values: np.ndarray, labels: np.ndarray, use: np.ndarray, ids: np.nd
     """Median of `values` on the pixels `use` of every label in ids (NaN where none)."""
     ok = use & (labels >= 0) & np.isfinite(values)
     lab, v = labels[ok], values[ok]
-    order = group_order(lab, v)
+    order = group_order(lab)
     lab, v = lab[order], v[order]
-    u, start, n = np.unique(lab, return_index=True, return_counts=True)
-    med = dict(zip(u.tolist(), [float(v[s + k // 2]) for s, k in zip(start, n, strict=True)], strict=True))
+    u, start, n = group_runs(lab)
+    meds = thread_map(lambda sk: float(np.partition(v[sk[0]:sk[0] + sk[1]], sk[1] // 2)[sk[1] // 2]),
+                      zip(start, n), threads_for(len(v)))              # order statistic n // 2 of every label
+    med = dict(zip(u.tolist(), meds, strict=True))
     return np.array([med.get(int(i), np.nan) for i in ids], float)
 
 
