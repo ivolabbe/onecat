@@ -63,6 +63,17 @@ def lower_half_sigma(values: np.ndarray) -> tuple[float, float]:
     return float(med), float(med - q)
 
 
+def group_order(labels: np.ndarray, values: np.ndarray | None = None) -> np.ndarray:
+    """Indices that sort `labels` (>= 0) ascending and, with `values`, each label's values ascending: the sorted
+    labels and values of np.lexsort((values, labels)), 5-100 times faster (one sort of the values, then a stable radix
+    sort of labels below 65536 as uint16)."""
+    order = np.argsort(values) if values is not None else np.arange(len(labels))
+    lab = np.asarray(labels)[order]
+    if len(lab) and lab.min() >= 0 and lab.max() < 65536:
+        lab = lab.astype(np.uint16)
+    return order[np.argsort(lab, kind="stable")]
+
+
 @dataclass(frozen=True)
 class BlankSky:
     """The blank sky of an image (blank_sky).
@@ -328,12 +339,12 @@ def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, 
     if mask is not None:
         blank &= ~np.asarray(mask, bool)
     n_reg = int(regions.max()) + 1 if (regions >= 0).any() else 0
-    lab, v, fl = regions[blank].astype(np.int64), z[blank], flux[blank]
+    lab, v, fl = regions[blank].astype(np.int32), z[blank], flux[blank]
     if len(v) < 1000:
         raise ValueError(f"only {len(v)} blank pixels: too few to measure the noise")
-    order = np.lexsort((v, lab))
+    order = group_order(lab, v)
     lab_s, v_s = lab[order], v[order]
-    fl_s = fl[np.lexsort((fl, lab))]                            # the same regions, each sorted by flux
+    fl_s = fl[group_order(lab, fl)]                             # the same regions, each sorted by flux
     start = np.searchsorted(lab_s, np.arange(n_reg))
     stop = np.searchsorted(lab_s, np.arange(n_reg), side="right")
     n_blank = stop - start

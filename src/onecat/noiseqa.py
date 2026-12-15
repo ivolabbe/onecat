@@ -32,7 +32,7 @@ import numpy as np
 
 from onecat.bands import Bands
 from onecat.logs import check_range
-from onecat.noise import NoiseFactors, background_map, blank_sky, footprint_inner, rescaled_rms
+from onecat.noise import NoiseFactors, background_map, blank_sky, footprint_inner, group_order, rescaled_rms
 from onecat.noisecheck import (
     EDGE,
     MASK_SIGMA,
@@ -111,8 +111,8 @@ class NoiseQA:
 def _medians(values: np.ndarray, labels: np.ndarray, use: np.ndarray, ids: np.ndarray) -> np.ndarray:
     """Median of `values` on the pixels `use` of every label in ids (NaN where none)."""
     ok = use & (labels >= 0) & np.isfinite(values)
-    lab, v = labels[ok].astype(np.int64), values[ok]
-    order = np.lexsort((v, lab))
+    lab, v = labels[ok], values[ok]
+    order = group_order(lab, v)
     lab, v = lab[order], v[order]
     u, start, n = np.unique(lab, return_index=True, return_counts=True)
     med = dict(zip(u.tolist(), [float(v[s + k // 2]) for s, k in zip(start, n, strict=True)], strict=True))

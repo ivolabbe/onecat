@@ -57,6 +57,7 @@ from onecat.noise import (
     aperpy_factors,
     blank_sky,
     footprint_inner,
+    group_order,
     lower_half_sigma,
     matched_snr,
     region_noise_factors,
@@ -181,8 +182,8 @@ def region_stats(values: np.ndarray, labels: np.ndarray, blank: np.ndarray, min_
     """Median and lower-half width of `values` on the blank pixels of every region (labels >= 0) that has at least
     min_pixels of them."""
     use = blank & (labels >= 0) & np.isfinite(values)
-    lab, v = labels[use].astype(np.int64), values[use]
-    order = np.lexsort((v, lab))
+    lab, v = labels[use], values[use]
+    order = group_order(lab)                    # by label only: lower_half_sigma takes percentiles
     lab, v = lab[order], v[order]
     ids, start, n = np.unique(lab, return_index=True, return_counts=True)
     keep = n >= min_pixels

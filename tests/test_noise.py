@@ -146,3 +146,19 @@ def test_region_rms_applies_the_factor_of_each_pixel():
     wht0 = wht.copy()
     wht0[0, 0] = 0
     assert np.isinf(region_rms(wht0, regions, rn)[0, 0])
+
+
+@pytest.mark.parametrize("n_labels", [1, 30, 70000])
+def test_group_order_matches_lexsort(n_labels: int) -> None:
+    """Same sorted labels and values as np.lexsort, for 16-bit labels (radix sort) and wider ones."""
+    from onecat.noise import group_order
+
+    rng = np.random.default_rng(1)
+    lab = rng.integers(0, n_labels, 200_000).astype(np.int32)
+    v = rng.normal(size=lab.size).astype(np.float32)
+    ref = np.lexsort((v, lab))
+    o = group_order(lab, v)
+    np.testing.assert_array_equal(lab[o], lab[ref])
+    np.testing.assert_array_equal(v[o], v[ref])
+    np.testing.assert_array_equal(lab[group_order(lab)], np.sort(lab))
+    assert len(group_order(lab[:0], v[:0])) == 0
