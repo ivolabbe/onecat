@@ -132,3 +132,26 @@ def test_jwst_flat_bank_stacks_the_jwst_bands_with_one_template(tmp_path):
                           "jwst_flat"], capture_output=True, check=False, text=True)
     assert run.returncode == 0, run.stderr
     assert json.loads(meta.read_text())["bands"] == list(BANDS[2:])
+
+
+def test_noise_qa_on_its_own_equals_the_pipelines(tmp_path):
+    """onecat noise-qa after a run without the QA writes the same QA as the run with it (from G and its meta)."""
+    import json
+
+    from onecat.adapters.aperpy import noise_qa
+    from onecat.pipeline import CatalogConfig
+
+    write_aperpy_field(tmp_path)
+    qa_dir = tmp_path / "catalogs" / "ALL_onecat" / "ALL_onecat_noise_qa"
+    build(tmp_path, "ALL", cat_cfg=CatalogConfig(noise_qa="full"))
+    inline = json.loads((qa_dir / "noise_qa.json").read_text())
+    (qa_dir / "noise_qa.json").unlink()
+    build(tmp_path, "ALL", cat_cfg=CatalogConfig(noise_qa="off"))
+    assert not (qa_dir / "noise_qa.json").exists()
+    paths = noise_qa(tmp_path, "ALL", mode="full")
+    assert qa_dir / "noise_qa.json" in paths
+    assert json.loads((qa_dir / "noise_qa.json").read_text()) == inline
+    run = subprocess.run([sys.executable, "-m", "onecat.cli", "noise-qa", str(tmp_path), "ALL", "--out",
+                          str(tmp_path / "qa_cli")], capture_output=True, check=False, text=True)
+    assert run.returncode == 0, run.stderr
+    assert json.loads((tmp_path / "qa_cli" / "noise_qa.json").read_text()) == inline

@@ -7,7 +7,7 @@
 #SBATCH --output=%x_%j.log
 # The MINERVA-UDS catalog with onecat detection and aperpy's photometry (latest aperpy with the onecat connector), from
 # the aperpy config alone: STEPS=detect (build_detection.py: onecat G, threshold, segmentation, objects; the native
-# noise-equal stack for ABC-Kron) or STEPS=phot (source_extract.py, combine_catalogs_kronlike.py, make_supercatalog.py),
+# noise-equal stack for ABC-Kron), STEPS=qa (onecat's noise QA of that detection, on its own) or STEPS=phot (source_extract.py, combine_catalogs_kronlike.py, make_supercatalog.py),
 # or both (default). Run from the version directory, e.g. /fred/oz030/ilabbe/minerva/UDS/onecat-v01:
 #   sbatch --export=ALL,STEPS=detect code/onecat/examples/uds/run_catalog.sbatch
 #   sbatch --dependency=afterok:<detect job> --export=ALL,STEPS=phot code/onecat/examples/uds/run_catalog.sbatch
@@ -35,6 +35,10 @@ STRIP_ROWS=${STRIP_ROWS:-1024}
 # BANK: onecat templates, sed (default: every band of the group, the SED bank) or jwst_flat (the JWST bands, one
 # flat f_nu template: a linear stack)
 BANK=${BANK:-sed}
+# NOISE_QA: the detect step's noise QA, sample (default: two 4096 px windows), full or off; STEPS=qa runs it on its own
+# afterwards (QA_MODE full, the default: the whole mosaic; or sample), e.g. NOISE_QA=off STEPS="detect qa"
+NOISE_QA=${NOISE_QA:-sample}
+QA_MODE=${QA_MODE:-full}
 export MPLBACKEND=Agg
 echo "$(date -u +%FT%TZ) job $SLURM_JOB_ID on $(hostname), steps: $STEPS, config $CONFIG_DIR, bank $BANK"
 cat $CODE/CODE_VERSIONS.txt
@@ -53,12 +57,14 @@ for s in $STEPS; do
     detect) # onecat's own CLI first (the same build as build_detection.py's method 'onecat', with onecat's log:
             # INFO lines in this job log, DEBUG in the file); build_detection.py then finds G and its products and
             # builds the rest (the native noise-equal stack)
-            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --strip-rows $STRIP_ROWS --bank $BANK --log $V/onecat_detect_$SLURM_JOB_ID.log
+            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --strip-rows $STRIP_ROWS --bank $BANK --noise-qa $NOISE_QA --log $V/onecat_detect_$SLURM_JOB_ID.log
             step $APERPY/src/build_detection.py $CONFIG_DIR ACS+WEBB ;;
     bench)  # onecat bench on one 4096 px window: bands at once, threads, strip rows, peak and hours per node type
             step -m onecat.cli bench $CONFIG_DIR ACS+WEBB --bank $BANK --out $V/bench_$SLURM_JOB_ID \
                  --nodes milan:64:256 milan-c:64:514 largemem1t:64:1030 turin:128:770 \
                  --log $V/onecat_bench_$SLURM_JOB_ID.log ;;
+    qa)     # the noise QA of the detection already written (G and its meta), on its own: nothing downstream reads it
+            step -m onecat.cli noise-qa $CONFIG_DIR ACS+WEBB --mode $QA_MODE --log $V/onecat_qa_$SLURM_JOB_ID.log ;;
     phot)   step $APERPY/src/source_extract.py $CONFIG_DIR ACS+WEBB f444w
             step $APERPY/src/combine_catalogs_kronlike.py $CONFIG_DIR ACS+WEBB f444w
             step $APERPY/src/make_supercatalog.py $CONFIG_DIR ACS+WEBB f444w ;;

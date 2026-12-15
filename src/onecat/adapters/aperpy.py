@@ -16,6 +16,10 @@ which overrides it; without either, onecat's default of 4 px), or, with kernels 
 "psf", the band's PSF (DIR_PSFS/<band>_psf.fits) convolved with an exponential source of half-light radius
 re_arcsec. Stack filter: the PSF-matched images (<sci>_<KERNEL>-matched.fits, <wht>_<KERNEL>-matched.fits).
 
+The noise QA can also run on its own after the detection, on the products already written (`noise_qa`):
+
+    onecat noise-qa <aperpy config dir> <detection nickname> [--mode full|sample]
+
 The bank (`bank`, --bank): "sed" (default), every band of the group with onecat's SED bank (templates.default_bank);
 "jwst_flat", only the group's JWST bands (the config's WEBB_FILTERS) with one template, flat f_nu: G is then the
 linear inverse-variance stack of the JWST bands' matched-filter S/N.
@@ -195,6 +199,30 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
         det = make_catalog(b, templates, cfg, seg_cfg, cat_cfg, path=out, header=header, kernels=kern).det
     log.info("wrote %s (%s filter, threshold %.3f sigma)", out, det.filter, det.thresh_sigma)
     return out
+
+
+def noise_qa(config_dir: str | Path, nickname: str, mode: str = "full", regions: str | None = "auto",
+             out: str | Path | None = None) -> list[Path]:
+    """The noise QA of a detection already written by `build` (exact filter), on its own: G and its meta (noise
+    factors, kernels) from DIR_CATALOGS/<nickname>_onecat/, the bands of G from the config, with their region maps
+    and bad pixels removed as in `build`. mode: "full" (default: the whole mosaic) or "sample" (noiseqa.qa_windows).
+    out: default <G>_noise_qa next to G, as the pipeline writes it. Returns the paths written."""
+    from onecat.io import read_detection, sibling
+    from onecat.noisemaps import load_bands
+    from onecat.noiseqa import detection_qa
+
+    acfg = load_config(config_dir)
+    _, files, g_path = group_inputs(acfg, nickname, None)
+    if not g_path.exists():
+        raise FileNotFoundError(f"{g_path}: no detection image; run onecat aperpy first")
+    det = read_detection(g_path)
+    if det.filter != "exact":
+        raise ValueError(f"{g_path}: the noise QA needs the exact filter, not {det.filter!r}")
+    missing = [b for b in det.bands if b not in files]
+    if missing:
+        raise ValueError(f"{g_path}: bands {missing} of G are not in the group {nickname} of the config")
+    b, _ = load_bands({k: files[k] for k in det.bands}, {k: k for k in det.bands}, regions, g_path.parent)
+    return detection_qa(b, det, out if out is not None else sibling(g_path, "_noise_qa"), mode=mode)
 
 
 def bench(config_dir: str | Path, nickname: str, out: str | Path | None = None, size: int = 4096,

@@ -3,6 +3,8 @@
 [--noise-qa sample|full|off] [--strip-rows 1024] [--bank sed|jwst_flat];
 onecat bench <config dir> <nickname> [--size 4096] [--nodes NAME:CORES:GB ...] [--threads N ...] [--out DIR]
 [--bank sed|jwst_flat];
+onecat noise-qa <config dir> <nickname> [--mode full|sample] [--out DIR] [--regions auto|PATTERN|none]: the noise QA
+of a detection already written (e.g. after onecat aperpy --noise-qa off), over the whole mosaic by default;
 onecat strategy <config.toml> [prepare|inject|summarize|all] [--sed CLASS];
 onecat noise-maps <config.toml | aperpy config dir> [nickname] [--out DIR] [--products ...] [--regions auto|PATTERN|none]
 [--region X0 Y0 W H] [--kernel-fwhm F] [--no-sky]: onecat's noise model as images for other packages (onecat.noisemaps).
@@ -50,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--image-only", action="store_true", help="write G only, at --thresh (no purity threshold, no catalog)")
     a.add_argument("--noise-qa", choices=("sample", "full", "off"), default=CatalogConfig.noise_qa,
                    help="noise QA next to G: two 4096 px windows with the most overlap regions (default), the whole "
-                        "image, or none (a check; nothing downstream reads it)")
+                        "image, or none (a check; nothing downstream reads it; onecat noise-qa runs it later on its own)")
     a.add_argument("--regions", help="overlap region maps (exact filter): auto (from each mosaic's <root>_wcs.csv, needs "
                                      "regionmap; default), a GeoJSON pattern with {band}, or none (one region per band)")
     a.add_argument("--strip-rows", type=int, default=DetectConfig.strip_rows,
@@ -71,6 +73,14 @@ def main(argv: list[str] | None = None) -> int:
     bn.add_argument("--out", help="output directory (default <catalog dir>/bench)")
     bn.add_argument("--bank", choices=("sed", "jwst_flat"), default="sed",
                     help="templates, as onecat aperpy --bank: sed (default) or jwst_flat")
+    qa = sub.add_parser("noise-qa", parents=[common],
+                        help="noise QA of an aperpy detection group's onecat detection, on its own after the run")
+    qa.add_argument("config_dir", help="directory of the aperpy config.py")
+    qa.add_argument("nickname", help="detection nickname, as for onecat aperpy")
+    qa.add_argument("--mode", choices=("full", "sample"), default="full",
+                    help="full: the whole mosaic (default); sample: two 4096 px windows, as the pipeline's default")
+    qa.add_argument("--out", help="output directory (default <G>_noise_qa next to G)")
+    qa.add_argument("--regions", help="overlap region maps: auto (default), a GeoJSON pattern with {band}, or none")
     st = sub.add_parser("strategy", parents=[common],
                         help="detection-strategy test of a section, from a TOML file (onecat.strategy)")
     st.add_argument("config", help="TOML file (examples/detection_strategies/configs)")
@@ -134,6 +144,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.nodes:
             nodes = [(n.split(":")[0], int(n.split(":")[1]), float(n.split(":")[2])) for n in args.nodes]
         bench(args.config_dir, args.nickname, args.out, args.size, nodes, args.threads, bank=args.bank)
+    if args.cmd == "noise-qa":
+        setup_logging(args.log or Path(args.config_dir) / f"onecat_noise_qa_{args.nickname}.log", args.verbose, args.quiet)
+        from onecat.adapters.aperpy import noise_qa
+
+        noise_qa(args.config_dir, args.nickname, args.mode, {"none": None, None: "auto"}.get(args.regions, args.regions),
+                 args.out)
     if args.cmd == "strategy":
         from onecat.strategy import StrategyConfig, run
 
