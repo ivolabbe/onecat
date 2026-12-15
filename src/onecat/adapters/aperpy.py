@@ -144,7 +144,7 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
           cat_cfg: CatalogConfig | None = CatalogConfig(), seg_cfg: SegmentConfig = SegmentConfig(),
           kernels: str = "gauss", re_arcsec: float = 0.07, kernel_fwhm: float | None = None,
           regions: str | None = "auto", bank: str | None = None, region: tuple[int, int, int, int] | None = None,
-          total_image: bool = False, kron_image: bool | None = None) -> Path:
+          total_image: bool = False, kron_image: bool | None = None, p_astro: float | None = None) -> Path:
     """Build and write the detection products of an aperpy detection group; returns the path of G.
 
     Args:
@@ -152,6 +152,8 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
             None: the group's 'onecat_bank' in the config, else "sed".
         region: (x0, y0, width, height) in mosaic pixels: a section (exact filter), written into its own directory.
         total_image: also write the flux stack F and its error next to G (onecat.totals.write_total_image).
+        p_astro: the catalog threshold's probability that the faintest detections are real (cat_cfg.p_astro). None:
+            the group's 'onecat_p_astro' in the config, else cat_cfg's (0.8).
         kron_image: also write aperpy's combined Kron image (write_kron_image), PSF-matched to `kernel` (default the
             config's MATCH_BAND); whole mosaics only. None: the group's 'onecat_kron_image' in the config, else False
             (so that an aperpy run, which calls build with the config alone, writes it too).
@@ -206,6 +208,9 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
     else:
         b = Bands.from_fits(files).remove_bad_pixels()              # every build leaves out the same pixels
     templates = covered_bank(templates, b.coverage(), cfg.min_coverage)
+    p_astro = p_astro if p_astro is not None else group_option(acfg, nickname, "onecat_p_astro", None)
+    if cat_cfg is not None and p_astro is not None:
+        cat_cfg = replace(cat_cfg, p_astro=float(p_astro))
     out.parent.mkdir(parents=True, exist_ok=True)
     if cat_cfg is None:
         det = DetectionImage.build(b, templates, cfg, kernels=kern)

@@ -23,6 +23,7 @@ APERPY=~/code/aperpy python run.py            # the three ways into work/<way>/,
                                               # work/detections.png
 python run.py separate                        # one way
 python run.py --data DIR --work OUT           # another cutout (uds_<band>_{sci,wht}.fits, psfs/<band>_psf.fits)
+python run.py --p-astro 0.9                   # onecat's purity of the faintest detections (default 0.8)
 python cost.py DATA [--regions DIR]           # time and memory of the detection step alone, aperpy and onecat
 python region_figure.py SECTION GEOJSON BAND OUT.png   # overlap regions and onecat's noise factor per region
 ```
@@ -46,15 +47,15 @@ onecat's G (`ALL_onecat.fits`, header `DETTHR`: the threshold on G), `_meta.json
 `catalogs/ALL_onecat/f444w/`: aperpy's per-band photometry and the combined catalog
 (`ALL_Kf444w_COMBINED_CATALOG_small.fits`, with onecat's `det_*` columns). Logs: `log_*.txt`, `onecat.log`.
 `work/detections.png`: the detections of onecat and chi-mean on the F444W image and their completeness against the
-mock's sources (`figure.py`).
+mock's sources, with onecat also cut to chi-mean's number of detections without a source (`figure.py`).
 
 onecat options in the detection group (optional): `'onecat_bank'`: `'sed'` (default) or `'jwst_flat'` (the JWST bands,
-one flat f_nu template); `'onecat_kron_image': True` (onecat also writes aperpy's Kron image of `KRON_COMBINED_BANDS`,
+one flat f_nu template); `'onecat_p_astro'` (default 0.8); `'onecat_kron_image': True` (onecat also writes aperpy's Kron image of `KRON_COMBINED_BANDS`,
 with its noise per overlap region; `source_extract.py` then uses it).
 
 ## Result
 
-onecat 179bf37 with aperpy 6089bc4 (`feat/onecat-connector`), 2026-12-16, laptop, four threads per step:
+onecat c4c786e with aperpy 6089bc4 (`feat/onecat-connector`), 2026-12-16, laptop, four threads per step:
 
 | | separate | inside | chi-mean |
 |---|---|---|---|
@@ -66,7 +67,11 @@ onecat 179bf37 with aperpy 6089bc4 (`feat/onecat-connector`), 2026-12-16, laptop
 | `source_extract.py` | 98 s | 97 s | 96 s |
 
 Separate and inside write the same 41 FITS files (detection products, per-band and combined catalogs), identical in
-every pixel and column.
+every pixel and column. Of onecat's 33 detections without a mock source, 28 are isolated (noise peaks), so the two
+detections compare at an equal number of false detections: onecat's catalog cut at G >= 5.33 has chi-mean's 5 and
+finds 453 of the 1016 mock sources, 21% more than chi-mean's 373 (29-30 mag: 78% against 50%). `--p-astro 0.9`
+raises onecat's threshold to 4.324 sigma (510 detections, 495 found, 30 without a source): on a 1 Mpx field the negated
+image has few detections near the threshold, so the purity curve is coarse.
 
 Detection step alone (`cost.py`), 4 bands of a 4096 x 4096 px UDS window (F250M, F277W, F356W, F444W, with their
 overlap region maps), laptop, one process per run; the last two columns scale by the pixel count to 200 Mpx per band

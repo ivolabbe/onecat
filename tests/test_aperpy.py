@@ -215,3 +215,20 @@ def test_kron_image_from_the_group_config(tmp_path):
     (tmp_path / "config.py").write_text(cfg + f"KRON_COMBINED_BANDS = {{'ALL': {tuple(BANDS[6:])!r}}}\n")
     build(tmp_path, "ALL", cat_cfg=None, regions=None)
     assert (tmp_path / "catalogs" / "ALL_onecat" / "f444w" / "ALL_KRON_Kf444w_optavg.fits").exists()
+
+
+def test_p_astro_from_the_group_config(tmp_path):
+    """DETECTION_GROUPS[...]['onecat_p_astro']: a stricter purity gives a higher threshold; an explicit p_astro wins."""
+    from astropy.table import Table
+
+    write_aperpy_field(tmp_path)
+    meta = tmp_path / "catalogs" / "ALL_onecat" / "ALL_onecat_purity.ecsv"
+    build(tmp_path, "ALL")
+    t08 = Table.read(meta).meta["threshold_sigma"]
+    cfg = (tmp_path / "config.py").read_text().replace("'method': 'onecat'}", "'method': 'onecat', 'onecat_p_astro': 0.99}")
+    (tmp_path / "config.py").write_text(cfg)
+    build(tmp_path, "ALL")
+    t099 = Table.read(meta)
+    assert t099.meta["p_astro"] == 0.99 and t099.meta["threshold_sigma"] >= t08
+    build(tmp_path, "ALL", p_astro=0.8)
+    assert Table.read(meta).meta["p_astro"] == 0.8

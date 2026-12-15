@@ -44,8 +44,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--kernel-fwhm", type=float, default=None,
                    help="Gaussian kernel FWHM (px); overrides the aperpy config's DETECTION_PARAMS kernelfwhm "
                         f"(default: the config's value, else {DetectConfig.kernel_fwhm:g})")
-    a.add_argument("--p-astro", type=float, default=CatalogConfig.p_astro,
-                   help="threshold: probability that the faintest entries are real, from the negated data (default 0.8)")
+    a.add_argument("--p-astro", type=float, default=None,
+                   help="threshold: probability that the faintest entries are real, from the negated data (default: the "
+                        "group's 'onecat_p_astro' in the config, else 0.8)")
     a.add_argument("--max-false", type=float, default=None,
                    help="use the older rule instead: largest negated/data fraction in the faintest x2 of det_snr")
     a.add_argument("--aper-diam", type=float, default=CatalogConfig.aper_diam_pix, help="aperture diameter (px)")
@@ -139,14 +140,14 @@ def main(argv: list[str] | None = None) -> int:
                            combine=args.combine, null="mc" if args.filter == "exact" else "keff")
         build(args.config_dir, args.nickname, args.kernel, cfg,
               None if args.image_only else (
-                  CatalogConfig(p_astro=args.p_astro, aper_diam_pix=args.aper_diam, noise_qa=args.noise_qa)
+                  CatalogConfig(aper_diam_pix=args.aper_diam, noise_qa=args.noise_qa)
                   if args.max_false is None
                   else CatalogConfig(rule="faint_fraction", max_false=args.max_false, aper_diam_pix=args.aper_diam,
                                      noise_qa=args.noise_qa)),
               kernels=args.kernels, re_arcsec=args.re_arcsec, kernel_fwhm=args.kernel_fwhm,
               regions={"none": None, None: "auto"}.get(args.regions, args.regions), bank=args.bank,
               region=tuple(args.region) if args.region else None, total_image=args.total_image,
-              kron_image=args.kron_image)
+              kron_image=args.kron_image, p_astro=args.p_astro)
     if args.cmd == "bench":
         setup_logging(args.log or Path(args.config_dir) / f"onecat_bench_{args.nickname}.log", args.verbose, args.quiet)
         from onecat.adapters.aperpy import bench

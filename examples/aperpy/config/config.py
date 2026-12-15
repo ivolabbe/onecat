@@ -14,8 +14,10 @@ globals().update({k: v for k, v in vars(_base).items() if not k.startswith('_')}
 USE_ABCKRON = False
 METHOD = os.environ.get('APERPY_EXAMPLE_METHOD', 'onecat')   # run.py sets it: 'onecat', or 'chi-mean' to compare
 DETECTION_GROUPS = {'ALL': {'filters': tuple(_base.FILTERS), 'method': METHOD}}
+if os.environ.get('APERPY_EXAMPLE_P_ASTRO'):     # run.py --p-astro: onecat's purity of the faintest detections
+    DETECTION_GROUPS['ALL']['onecat_p_astro'] = float(os.environ['APERPY_EXAMPLE_P_ASTRO'])
 if METHOD == 'chi-mean':                        # aperpy's own detection: two weight classes (the mock has two depths)
     DETECTION_GROUPS['ALL'].update(n_regions=2, positive_only=True)
 # onecat options read from the group (both optional): 'onecat_bank': 'sed' (default: every band, the SED template bank)
 # or 'jwst_flat' (the JWST bands, one flat f_nu template); 'onecat_kron_image': True (onecat also writes the Kron image
-# of KRON_COMBINED_BANDS, which source_extract.py then uses)
+# of KRON_COMBINED_BANDS, which source_extract.py then uses); 'onecat_p_astro' (default 0.8)
