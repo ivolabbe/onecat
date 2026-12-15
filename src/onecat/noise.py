@@ -213,12 +213,12 @@ def rescaled_rms(wht: np.ndarray, nf: NoiseFactors, regions: np.ndarray | None =
     rms = 1.0 / np.sqrt(np.where(good, wht, 1.0))
     if nf.region_factors is None:
         region = np.clip(np.digitize(wht, nf.thresholds), 0, len(nf.factors) - 1)
-        return np.where(good, rms * nf.factors[region], np.inf).astype(np.float32)
+        return np.where(good, rms * np.asarray(nf.factors, np.float32)[region], np.inf).astype(np.float32)
     if regions is None or np.shape(regions) != np.shape(wht):
         raise ValueError("noise factors per exposure region need the band's region map on the same pixels as the weights")
-    rf = np.asarray(nf.region_factors, float)
+    rf = np.asarray(nf.region_factors, np.float32)
     inside = (regions >= 0) & (regions < len(rf))
-    f = np.where(inside, rf[np.where(inside, regions, 0)], nf.factors[0])
+    f = np.where(inside, rf[np.where(inside, regions, 0)], np.float32(nf.factors[0]))
     return np.where(good, rms * f, np.inf).astype(np.float32)
 
 

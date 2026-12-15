@@ -94,9 +94,9 @@ def band_maps(scis: Sequence[np.ndarray], rmss: Sequence[np.ndarray], kernels: S
 def template_snr(n_maps: Sequence[np.ndarray], w_maps: Sequence[np.ndarray], oks: Sequence[np.ndarray],
                  t: np.ndarray, corr: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(S, F, sigma_F) of one template: its S/N (-inf where no band of the template has data at the pixel), its
-    maximum-likelihood flux and the flux error (NaN there), float64. corr: band correlation matrix R or None."""
-    t = np.asarray(t, float)
-    a = np.zeros(np.shape(n_maps[0]), np.float64)
+    maximum-likelihood flux and the flux error (NaN there), float32. corr: band correlation matrix R or None."""
+    t = np.asarray(t, np.float32)
+    a = np.zeros(np.shape(n_maps[0]), np.float32)
     b = np.zeros_like(a)
     has = np.zeros(a.shape, bool)
     use = np.flatnonzero(t != 0)
@@ -109,7 +109,7 @@ def template_snr(n_maps: Sequence[np.ndarray], w_maps: Sequence[np.ndarray], oks
         for ii, i in enumerate(use):
             for j in use[ii + 1:]:
                 if corr[i, j] != 0:
-                    v += 2.0 * t[i] * t[j] * corr[i, j] * np.sqrt(w_maps[i].astype(np.float64) * w_maps[j])
+                    v += np.float32(2.0 * t[i] * t[j] * corr[i, j]) * np.sqrt(w_maps[i] * w_maps[j])
     good = has & (v > 0) & (b > 0)
     with np.errstate(divide="ignore", invalid="ignore"):
         s = np.where(good, a / np.sqrt(np.where(good, v, 1.0)), -np.inf)
@@ -131,10 +131,11 @@ def log_bayes_factor(s: np.ndarray, beta: np.ndarray) -> np.ndarray:
 
 def template_term(s: np.ndarray, combine: str, logw: float | np.ndarray = 0.0,
                   beta: np.ndarray | None = None) -> np.ndarray:
-    """term_k of one template (see the module docstring); -inf where s is -inf."""
-    s = np.asarray(s, np.float64)
+    """term_k of one template (see the module docstring); -inf where s is -inf. union: s as given; weighted and
+    bayes: float64."""
     if combine == "union":
-        return s
+        return np.asarray(s)
+    s = np.asarray(s, np.float64)
     fin = np.isfinite(s)
     if combine == "weighted":
         sf = np.where(fin, s, 0.0)
@@ -296,7 +297,8 @@ def statistic(n_maps: Sequence[np.ndarray], w_maps: Sequence[np.ndarray], oks: S
         inner: the part of the maps to return (strips drop their margins).
 
     Returns:
-        (stat float64 (-inf without data), kmax int16 (-1), smax float32 (-inf), bits int32 or int64).
+        (stat float32 for union, float64 otherwise (-inf without data), kmax int16 (-1), smax float32 (-inf), bits
+        int32 or int64).
     """
     weights = np.atleast_2d(np.asarray(weights, float))
     n_t = len(weights)
@@ -309,8 +311,8 @@ def statistic(n_maps: Sequence[np.ndarray], w_maps: Sequence[np.ndarray], oks: S
     wm = [m[inner] for m in w_maps]
     om = [m[inner] for m in oks]
     shape = nm[0].shape
-    stat = np.full(shape, -np.inf)
-    best = np.full(shape, -np.inf)
+    stat = np.full(shape, -np.inf, np.float32)          # union: float32; weighted, bayes: float64 from their terms
+    best = np.full(shape, -np.inf, np.float32)
     kmax = np.full(shape, -1, np.int16)
     smax = np.full(shape, -np.inf, np.float32)
     dtype = np.int32 if n_t <= 32 else np.int64

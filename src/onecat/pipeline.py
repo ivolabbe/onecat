@@ -118,8 +118,8 @@ def aperture_photometry(bands: Bands, noise: list[NoiseFactors], x: np.ndarray, 
         sci, wht = bands.read_band(i)                                   # the sky subtraction is for detection only
         rms = rescaled_rms(wht, noise[i], bands.region_window(i))      # bad pixels (Bands.bad): inf, masked
         bad = ~np.isfinite(rms)
-        f, e, _ = sep.sum_circle(np.ascontiguousarray(sci, np.float64), x, y, diam_pix / 2,
-                                 err=np.ascontiguousarray(np.where(bad, 0.0, rms), np.float64), mask=bad, subpix=5)
+        f, e, _ = sep.sum_circle(np.ascontiguousarray(sci, np.float32), x, y, diam_pix / 2,     # sums in float64
+                                 err=np.ascontiguousarray(np.where(bad, 0.0, rms), np.float32), mask=bad, subpix=5)
         iy = np.clip(np.round(y).astype(int), 0, bad.shape[0] - 1)
         ix = np.clip(np.round(x).astype(int), 0, bad.shape[1] - 1)
         out[f"f_{b}"] = np.where(bad[iy, ix], np.nan, f)

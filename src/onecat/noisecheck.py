@@ -246,10 +246,11 @@ def joint_regions(maps: Sequence[np.ndarray]) -> np.ndarray:
 
 
 def tile_labels(shape: tuple[int, int], tile: int) -> np.ndarray:
-    """Label of the tile x tile px square of every pixel (int64)."""
+    """Label of the tile x tile px square of every pixel (int32)."""
     ny, nx = shape
     ntx = -(-nx // tile)
-    return (np.arange(ny)[:, None] // tile) * ntx + np.arange(nx)[None, :] // tile
+    return ((np.arange(ny, dtype=np.int32)[:, None] // tile) * ntx
+            + np.arange(nx, dtype=np.int32)[None, :] // tile).astype(np.int32)
 
 
 def checkerboard(shape: tuple[int, int], cell: int = 64) -> np.ndarray:

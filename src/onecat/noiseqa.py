@@ -195,7 +195,7 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
     del total
     valid = footprint_inner(cov_any, EDGE)
     sky_mask = blank_sky(stack if g is None else g, valid, high=mask_sigma).mask
-    joint = np.full(shape, -1, np.int64)               # one label per distinct combination (noisecheck.joint_regions)
+    joint = np.full(shape, -1, np.int32)               # one label per distinct combination (noisecheck.joint_regions)
     joint[~no_region] = np.unique(joint_code[~no_region], return_inverse=True)[1]
     del joint_code
     rows = []

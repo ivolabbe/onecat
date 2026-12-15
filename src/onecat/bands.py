@@ -168,12 +168,12 @@ class Bands:
 
     def region_window(self, i: int, r0: int = 0, r1: int | None = None, c0: int = 0,
                       c1: int | None = None) -> np.ndarray | None:
-        """The exposure region map of band i in rows r0:r1 and columns c0:c1 (int64), or None without a map."""
+        """The exposure region map of band i in rows r0:r1 and columns c0:c1 (int32), or None without a map."""
         reg = self.regions.get(self.names[i])
         if reg is None:
             return None
         ny, nx = self.shape
-        return np.array(reg[r0:ny if r1 is None else r1, c0:nx if c1 is None else c1], dtype=np.int64)
+        return np.array(reg[r0:ny if r1 is None else r1, c0:nx if c1 is None else c1], dtype=np.int32)
 
 
 def _rms_to_weight(rms: np.ndarray) -> np.ndarray:
