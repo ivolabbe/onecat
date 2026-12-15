@@ -25,6 +25,7 @@ if [ "$STEP" = download ]; then
   module load gcc/12.3.0 python/3.11.3
   mkdir -p $WHEELS
   export PIP_REQUIRE_VIRTUALENV=false
+  export PIP_EXISTS_ACTION=i                            # a rerun keeps files already in $WHEELS (pip asks otherwise)
   WHL="--only-binary=:all: --implementation cp --python-version 3.12 --abi cp312 --abi abi3 --abi none
        --platform manylinux_2_28_x86_64 --platform manylinux_2_17_x86_64 --platform manylinux2014_x86_64 --platform any"
   # per package: wheels for CPython 3.12 with their dependencies; a package (or dependency) without such a wheel
