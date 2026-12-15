@@ -7,6 +7,7 @@
 #   intermediate/PSF/<band>_psf.fits, intermediate/kernels/<band>_kernel.fits   v1.3 empirical PSFs and matching kernels
 #   output/star_masks/<PROJECT>_<VERSION>_<band>_starmask_dilated.fits.gz        v1.3 star masks, reused by aperpy
 set -euo pipefail
+shopt -s nullglob                                 # an empty folder (not fetched yet) adds no links
 UDS_ROOT=${UDS_ROOT:-/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0}
 VERSION=${UDS_VERSION:-onecat-v01}
 W=${UDS_RUNS:-/fred/oz030/ilabbe/minerva/}UDS/$VERSION

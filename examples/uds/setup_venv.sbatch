@@ -19,7 +19,7 @@ WHEELS=${UDS_WHEELS:-$ROOT/wheels-py312}
 VENV=${UDS_VENV:-$ROOT/venv-onecat}
 PKGS="numpy==2.5.5 scipy==1.18.1 astropy==8.0.3 matplotlib tqdm==4.67.1 alive-progress==3.2.0 astroquery==0.4.9.post1
       photutils==3.0.0 regions==0.10 sep==1.4.1 astro-sedpy==0.3.2 extinction==0.4.7 sfdmap2==0.2.2.post3
-      scikit-image==0.25.2 opencv-python-headless==4.10.0.84 shapely==2.2.0 pyia"
+      scikit-image==0.25.2 opencv-python-headless==4.10.0.84 shapely==2.2.0 pyia about-time==4.2.1"
 module purge >/dev/null 2>&1
 if [ "$STEP" = download ]; then
   module load gcc/12.3.0 python/3.11.3
