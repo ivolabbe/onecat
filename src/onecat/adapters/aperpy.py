@@ -15,6 +15,10 @@ convolve_images.py), every band with its own kernel: one Gaussian (DETECTION_PAR
 which overrides it; without either, onecat's default of 4 px), or, with kernels =
 "psf", the band's PSF (DIR_PSFS/<band>_psf.fits) convolved with an exponential source of half-light radius
 re_arcsec. Stack filter: the PSF-matched images (<sci>_<KERNEL>-matched.fits, <wht>_<KERNEL>-matched.fits).
+
+The bank (`bank`, --bank): "sed" (default), every band of the group with onecat's SED bank (templates.default_bank);
+"jwst_flat", only the group's JWST bands (the config's WEBB_FILTERS) with one template, flat f_nu: G is then the
+linear inverse-variance stack of the JWST bands' matched-filter S/N.
 """
 from __future__ import annotations
 
@@ -24,6 +28,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 
+import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
 
@@ -33,10 +38,27 @@ from onecat.detimage import DetectionImage
 from onecat.io import write_detection
 from onecat.matched import effective_fwhm, source_kernels
 from onecat.pipeline import CatalogConfig, make_catalog
-from onecat.templates import covered_bank, default_bank
+from onecat.templates import Template, covered_bank, default_bank
 
 log = logging.getLogger(__name__)
 METHOD = "onecat"
+BANKS = ("sed", "jwst_flat")
+
+
+def group_bank(acfg: ModuleType, bands: list[str], bank: str) -> tuple[list[str], list[Template]]:
+    """(bands of the detection, templates): "sed", every band and the default SED bank; "jwst_flat", the bands in
+    the config's WEBB_FILTERS and one flat f_nu template."""
+    if bank == "sed":
+        return bands, default_bank(bands)
+    if bank != "jwst_flat":
+        raise ValueError(f"bank must be one of {BANKS}, not {bank!r}")
+    webb = {b.lower() for b in getattr(acfg, "WEBB_FILTERS", ())}
+    jwst = [b for b in bands if b in webb]
+    if not jwst:
+        raise ValueError("bank 'jwst_flat': no band of the group is in the config's WEBB_FILTERS")
+    log.info("bank jwst_flat: one flat f_nu template on the %d JWST bands of the group (%d other bands left out: %s)",
+             len(jwst), len(bands) - len(jwst), ", ".join(b for b in bands if b not in webb) or "none")
+    return jwst, [Template("jwst_flat", np.ones(len(jwst)))]
 
 
 def load_config(config_dir: str | Path) -> ModuleType:
@@ -113,10 +135,11 @@ def band_kernels(acfg: ModuleType, bands: list[str], re_arcsec: float) -> list:
 def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg: DetectConfig = DetectConfig(),
           cat_cfg: CatalogConfig | None = CatalogConfig(), seg_cfg: SegmentConfig = SegmentConfig(),
           kernels: str = "gauss", re_arcsec: float = 0.07, kernel_fwhm: float | None = None,
-          regions: str | None = "auto") -> Path:
+          regions: str | None = "auto", bank: str = "sed") -> Path:
     """Build and write the detection products of an aperpy detection group; returns the path of G.
 
     Args:
+        bank: "sed" (every band, the SED bank) or "jwst_flat" (the JWST bands, one flat f_nu template): group_bank.
         kernel: stack filter: the band the images are PSF-matched to (default the config's MATCH_BAND).
         cfg: cfg.filter "exact" (default) reads the native images, "stack" the PSF-matched ones.
         cat_cfg: the full run (onecat.pipeline.make_catalog): threshold from the negated data (p_astro), SEP once,
@@ -145,6 +168,8 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
             raise ValueError("pass kernel= (the band the images are PSF-matched to): the aperpy config has no MATCH_BAND")
         bands, files, out = group_inputs(acfg, nickname, kernel.lower())
         what = "PSF-matched images (run aperpy's convolve_images.py first)"
+    bands, templates = group_bank(acfg, bands, bank)
+    files = {b: files[b] for b in bands}
     missing = [f for pair in files.values() for f in pair if not Path(f).exists()]
     if missing:
         raise FileNotFoundError(f"{what} not found: {missing}")
@@ -155,11 +180,11 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
         b, _ = load_bands(files, {k: k for k in files}, regions, out.parent)
     else:
         b = Bands.from_fits(files).remove_bad_pixels()              # every build leaves out the same pixels
-    bank = covered_bank(default_bank(bands), b.coverage(), cfg.min_coverage)
+    templates = covered_bank(templates, b.coverage(), cfg.min_coverage)
     header = WCS(fits.getheader(files[bands[0]][0])).to_header()
     out.parent.mkdir(parents=True, exist_ok=True)
     if cat_cfg is None:
-        det = DetectionImage.build(b, bank, cfg, kernels=kern)
+        det = DetectionImage.build(b, templates, cfg, kernels=kern)
         write_detection(det, out, header=header)
         from onecat.io import sibling
         from onecat.noiseqa import detection_qa
@@ -167,27 +192,30 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
         detection_qa(b, det, sibling(out, "_noise_qa"))
     else:
         b.wcs = WCS(header)
-        det = make_catalog(b, bank, cfg, seg_cfg, cat_cfg, path=out, header=header, kernels=kern).det
+        det = make_catalog(b, templates, cfg, seg_cfg, cat_cfg, path=out, header=header, kernels=kern).det
     log.info("wrote %s (%s filter, threshold %.3f sigma)", out, det.filter, det.thresh_sigma)
     return out
 
 
 def bench(config_dir: str | Path, nickname: str, out: str | Path | None = None, size: int = 4096,
           nodes: list[tuple[str, int, float]] | None = None, threads: list[int] | None = None,
-          regions: str | None = "auto") -> Path:
-    """onecat.bench on one window of an aperpy detection group (exact filter, as `build`): the threads and strip_rows
-    for the whole mosaic on each node. Default output: <catalog dir>/bench/; returns the path of bench.json."""
+          regions: str | None = "auto", bank: str = "sed") -> Path:
+    """onecat.bench on one window of an aperpy detection group (exact filter, as `build`, with its `bank`): the
+    threads and strip_rows for the whole mosaic on each node. Default output: <catalog dir>/bench/; returns the path
+    of bench.json."""
     from onecat.bench import run_bench, write_bench
     from onecat.noisemaps import load_bands
 
     acfg = load_config(config_dir)
     cfg, seg_cfg = detection_params(acfg, DetectConfig(), SegmentConfig())
     bands, files, g_path = group_inputs(acfg, nickname, None)
+    bands, templates = group_bank(acfg, bands, bank)
+    files = {b: files[b] for b in bands}
     missing = [f for pair in files.values() for f in pair if not Path(f).exists()]
     if missing:
         raise FileNotFoundError(f"native images and weights not found: {missing}")
     b, _ = load_bands(files, {k: k for k in files}, regions, g_path.parent)
-    res = run_bench(b, default_bank(bands), cfg, seg_cfg, size=size, nodes=nodes, threads=threads)
+    res = run_bench(b, templates, cfg, seg_cfg, size=size, nodes=nodes, threads=threads)
     paths = write_bench(res, Path(out) if out is not None else g_path.parent / "bench")
     log.info("wrote %s", ", ".join(str(p) for p in paths))
     return paths[0]

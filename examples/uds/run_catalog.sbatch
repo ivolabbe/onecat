@@ -27,12 +27,16 @@ export APERPY=$CODE/aperpy/
 export UDS_VERSION=$(basename $V) UDS_RUNS=$(dirname $(dirname $V))/
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK MKL_NUM_THREADS=$SLURM_CPUS_PER_TASK OPENBLAS_NUM_THREADS=$SLURM_CPUS_PER_TASK
 # onecat's threads (onecat.parallel): ONECAT_THREADS on strips, regions and templates (default the job's CPUs);
-# ONECAT_BAND_THREADS whole bands at once, set by the memory (STEPS=bench recommends it per node); STRIP_ROWS likewise
+# ONECAT_BAND_THREADS whole bands at once (default: as many as fit the job's memory, or ONECAT_MEMORY_GB if set;
+# STEPS=bench measures the bytes per band and recommends it per node); STRIP_ROWS likewise
 export ONECAT_THREADS=${ONECAT_THREADS:-$SLURM_CPUS_PER_TASK}
 [ -n "${ONECAT_BAND_THREADS:-}" ] && export ONECAT_BAND_THREADS
 STRIP_ROWS=${STRIP_ROWS:-1024}
+# BANK: onecat templates, sed (default: every band of the group, the SED bank) or jwst_flat (the JWST bands, one
+# flat f_nu template: a linear stack)
+BANK=${BANK:-sed}
 export MPLBACKEND=Agg
-echo "$(date -u +%FT%TZ) job $SLURM_JOB_ID on $(hostname), steps: $STEPS, config $CONFIG_DIR"
+echo "$(date -u +%FT%TZ) job $SLURM_JOB_ID on $(hostname), steps: $STEPS, config $CONFIG_DIR, bank $BANK"
 cat $CODE/CODE_VERSIONS.txt
 $PY -c "import numpy, astropy, photutils, sep, onecat; print('numpy', numpy.__version__, 'astropy', astropy.__version__, 'photutils', photutils.__version__, 'sep', sep.__version__, 'onecat', onecat.__file__)"
 bash $CODE/onecat/examples/uds/prep_uds.sh
@@ -49,10 +53,10 @@ for s in $STEPS; do
     detect) # onecat's own CLI first (the same build as build_detection.py's method 'onecat', with onecat's log:
             # INFO lines in this job log, DEBUG in the file); build_detection.py then finds G and its products and
             # builds the rest (the native noise-equal stack)
-            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --strip-rows $STRIP_ROWS --log $V/onecat_detect_$SLURM_JOB_ID.log
+            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --strip-rows $STRIP_ROWS --bank $BANK --log $V/onecat_detect_$SLURM_JOB_ID.log
             step $APERPY/src/build_detection.py $CONFIG_DIR ACS+WEBB ;;
     bench)  # onecat bench on one 4096 px window: bands at once, threads, strip rows, peak and hours per node type
-            step -m onecat.cli bench $CONFIG_DIR ACS+WEBB --out $V/bench_$SLURM_JOB_ID \
+            step -m onecat.cli bench $CONFIG_DIR ACS+WEBB --bank $BANK --out $V/bench_$SLURM_JOB_ID \
                  --nodes milan:64:256 milan-c:64:514 largemem1t:64:1030 turin:128:770 \
                  --log $V/onecat_bench_$SLURM_JOB_ID.log ;;
     phot)   step $APERPY/src/source_extract.py $CONFIG_DIR ACS+WEBB f444w

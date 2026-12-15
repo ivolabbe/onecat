@@ -110,3 +110,25 @@ def test_cli(tmp_path):
     assert run.returncode == 0, run.stderr
     assert (tmp_path / "catalogs" / "ALL_onecat" / "ALL_onecat_meta.json").exists()
 
+
+
+def test_jwst_flat_bank_stacks_the_jwst_bands_with_one_template(tmp_path):
+    """--bank jwst_flat: only the bands in the config's WEBB_FILTERS, one flat f_nu template; the default bank keeps
+    every band and the SED bank."""
+    import json
+
+    write_aperpy_field(tmp_path)
+    with (tmp_path / "config.py").open("a") as f:
+        f.write(f"WEBB_FILTERS = {[b.upper() for b in BANDS[2:]]!r}\n")
+    meta = tmp_path / "catalogs" / "ALL_onecat" / "ALL_onecat_meta.json"
+    build(tmp_path, "ALL", cat_cfg=None)
+    sed = json.loads(meta.read_text())
+    build(tmp_path, "ALL", cat_cfg=None, bank="jwst_flat")
+    flat = json.loads(meta.read_text())
+    assert sed["bands"] == list(BANDS) and len(sed["templates"]) > 1
+    assert flat["bands"] == list(BANDS[2:])
+    assert [t["name"] for t in flat["templates"]] == ["jwst_flat"]
+    run = subprocess.run([sys.executable, "-m", "onecat.cli", "aperpy", str(tmp_path), "ALL", "--image-only", "--bank",
+                          "jwst_flat"], capture_output=True, check=False, text=True)
+    assert run.returncode == 0, run.stderr
+    assert json.loads(meta.read_text())["bands"] == list(BANDS[2:])

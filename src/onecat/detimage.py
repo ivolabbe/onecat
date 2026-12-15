@@ -21,6 +21,7 @@ template (det_snr in the catalog).
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
@@ -28,7 +29,7 @@ import numpy as np
 
 from onecat.bands import Bands
 from onecat.config import DetectConfig
-from onecat.logs import check, check_range
+from onecat.logs import check, check_range, step
 from onecat.matched import (
     NullTable,
     band_maps,
@@ -193,7 +194,7 @@ class DetectionImage:
         if self.filter != "exact" or self.kernels is None:
             raise ValueError("pixel noise needs an exact-filter detection image (its kernels)")
         foot = np.zeros(bands.shape, bool)
-        for has in thread_map(lambda i: bands.read_band(i)[1] > 0, range(len(bands.names)), n_band_threads()):
+        for has in thread_map(lambda i: bands.read_band(i)[1] > 0, range(len(bands.names)), n_band_threads(bands.npix)):
             foot |= has
         blank = blank_sky(self.g, footprint_inner(foot, EDGE)).mask
         sl = central(bands.shape, ACF_SIZE)
@@ -252,16 +253,19 @@ class DetectionImage:
                     else [np.asarray(k, float) / np.sum(k) for k in kernels])
             if len(kern) != n_b:
                 raise ValueError(f"{len(kern)} kernels for {n_b} bands")
-            noise = band_noise_factors(bands, bank, kern, cfg)
-            a = _sample_vectors(bands, weights, noise, kern, cfg)
+            with step(log, "noise of the bands (first pass, overlap regions)"):
+                noise = band_noise_factors(bands, bank, kern, cfg)
             combine, thresh_sigma, fwhm = cfg.combine, cfg.thresh_sigma, cfg.kernel_fwhm
-            fscale = flux_scales(a, corr, cfg.flux_snr) if combine == "bayes" else None
-            null_union = None
-            if cfg.null == "mc":
-                null, k_eff = null_table(a, combine, logw, fscale, corr, cfg.null_draws), float("nan")
-                null_union = null if combine == "union" else null_table(a, "union", logw, None, corr, cfg.null_draws)
-            else:
-                null, k_eff = None, effective_templates_vectors(a, corr)
+            with step(log, "sample pass and null table"):
+                a = _sample_vectors(bands, weights, noise, kern, cfg)
+                fscale = flux_scales(a, corr, cfg.flux_snr) if combine == "bayes" else None
+                null_union = None
+                if cfg.null == "mc":
+                    null, k_eff = null_table(a, combine, logw, fscale, corr, cfg.null_draws), float("nan")
+                    null_union = (null if combine == "union"
+                                  else null_table(a, "union", logw, None, corr, cfg.null_draws))
+                else:
+                    null, k_eff = None, effective_templates_vectors(a, corr)
         else:
             kern, corr, null, fscale = like.kernels, like.corr, like.null, like.flux_scale
             noise, k_eff, combine, thresh_sigma, fwhm = (like.noise, like.k_eff, like.combine, like.thresh_sigma,
@@ -274,16 +278,27 @@ class DetectionImage:
         kmax = np.full((ny, nx), -1, np.int16)
         smax = np.full((ny, nx), -np.inf, np.float32)
         bits = np.zeros((ny, nx), np.int32 if len(bank) <= 32 else np.int64)
+        t_read = t_maps = t_stat = 0.0                  # the strip pass: reading and rescaling, matched filters, templates
+        t = time.perf_counter()
         for out, inner, scis, rmss in strips(bands, noise, cfg.strip_rows, _largest(kern), -1.0 if negate else 1.0):
+            t_read += time.perf_counter() - t
+            t = time.perf_counter()
             nm, wm, om = band_maps(scis, rmss, kern)
+            t_maps += time.perf_counter() - t
+            t = time.perf_counter()
             st, kmax[out], smax[out], bits[out] = statistic(nm, wm, om, weights, combine, logw, fscale, corr, thresh,
                                                              inner)
             g[out] = null.to_sigma(st) if null is not None else gaussianize(st.astype(np.float32), k_eff)
+            t_stat += time.perf_counter() - t
+            t = time.perf_counter()
+        log.info("strip pass%s: done in %.1f s (reading and noise %.1f s, matched filters %.1f s, %d templates %.1f s)",
+                 " (negated)" if negate else "", t_read + t_maps + t_stat, t_read, t_maps, len(bank), t_stat)
         (log.info if like is None else log.debug)(
             "detection image %s(exact filter, %s): %d templates, threshold %.3f sigma, flag bits at S_k >= %.3f",
             "(negated) " if negate else "", combine, len(bank), thresh_sigma, thresh)
         if like is None and not negate and cfg.noise in MEASURED:
-            _check_center(g, bands, cfg.subtract_sky)
+            with step(log, "center check of G"):
+                _check_center(g, bands, cfg.subtract_sky)
         return cls(g=g, kmax=kmax, bits=bits, bank=list(bank), bands=list(bands.names), noise=noise,
                    sigmas=np.ones(len(bank)), k_eff=float(k_eff), thresh_sigma=float(thresh_sigma),
                    thresh_flag=float(thresh), kernel_fwhm=float(fwhm), filter="exact", combine=combine,
@@ -296,7 +311,7 @@ def _check_center(g: np.ndarray, bands: Bands, subtract_sky: bool) -> float:
     bands share adds up in G (n bands with offset e each: about e sqrt(n) for a flat template), and the false
     detections counted on the negated image then miss the false detections of the data image."""
     foot = np.zeros(g.shape, bool)
-    for has in thread_map(lambda i: bands.read_band(i)[1] > 0, range(len(bands.names)), n_band_threads()):
+    for has in thread_map(lambda i: bands.read_band(i)[1] > 0, range(len(bands.names)), n_band_threads(bands.npix)):
         foot |= has
     valid = footprint_inner(foot, EDGE)
     bs = blank_sky(g, valid)
@@ -504,7 +519,7 @@ def measure_region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequen
                     why="sources grown by 3 px cover up to 30% of deep JWST fields")
         return good, bs
 
-    for good, bs in thread_map(band_first, range(len(bands.names)), n_band_threads()):
+    for good, bs in thread_map(band_first, range(len(bands.names)), n_band_threads(bands.npix)):
         foot_any |= good
         first.append(NoiseFactors(thresholds=np.array([]), factors=np.array([1.0 if bs is None else bs.width])))
         band_blank.append(None if bs is None else np.packbits(bs.mask))   # 1 bit per pixel until the second loop
@@ -578,4 +593,4 @@ def measure_region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequen
                  float(np.std(off)) if len(off) else 0.0, float(np.abs(off).max()) if len(off) else 0.0)
         return BandRegionNoise(nf, rn if on_kernel else None, pix, ids)
 
-    return list(thread_map(band_regions, range(len(bands.names)), n_band_threads()))
+    return list(thread_map(band_regions, range(len(bands.names)), n_band_threads(bands.npix)))

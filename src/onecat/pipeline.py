@@ -30,8 +30,9 @@ from onecat.catalog import detection_columns
 from onecat.config import DetectConfig, SegmentConfig
 from onecat.detimage import DetectionImage
 from onecat.io import sibling, write_detection
+from onecat.logs import step
 from onecat.noise import NoiseFactors, rescaled_rms
-from onecat.parallel import n_band_threads, thread_map
+from onecat.parallel import describe, n_band_threads, thread_map
 from onecat.purity import negated_snr, purity_table, threshold_for_pastro, threshold_for_purity
 from onecat.segment import segment
 from onecat.significance import gaussianize
@@ -86,8 +87,9 @@ def purity_threshold(bands: Bands, bank: list[Template], cfg: DetectConfig = Det
         # the statistic of a weighted or Bayesian combination is not a function of det_snr alone: the purity bins and
         # the threshold are on G (det_peak), whose scale is unit normal on noise
         neg = DetectionImage.build(bands, bank, negate=True, like=scan)
-        snr_data, snr_neg = (np.asarray(detection_columns(segment(img.g, scan.thresh_sigma, seg_cfg).segmap, img,
-                                                          seg_cfg.minarea)["det_peak"]) for img in (scan, neg))
+        with step(log, "SEP on the data and the negated data, purity"):
+            snr_data, snr_neg = (np.asarray(detection_columns(segment(img.g, scan.thresh_sigma, seg_cfg).segmap, img,
+                                                              seg_cfg.minarea)["det_peak"]) for img in (scan, neg))
         t_g = _threshold(snr_data, snr_neg, scan.thresh_sigma, cat_cfg)
         t_snr = t_g
     else:
@@ -129,7 +131,7 @@ def aperture_photometry(bands: Bands, noise: list[NoiseFactors], x: np.ndarray, 
         ix = np.clip(np.round(x).astype(int), 0, bad.shape[1] - 1)
         return np.where(bad[iy, ix], np.nan, f), np.where(bad[iy, ix], np.nan, e)
 
-    for b, (f, e) in zip(bands.names, thread_map(band_fluxes, range(len(bands.names)), n_band_threads()), strict=True):
+    for b, (f, e) in zip(bands.names, thread_map(band_fluxes, range(len(bands.names)), n_band_threads(bands.npix)), strict=True):
         out[f"f_{b}"], out[f"e_{b}"] = f, e
     return out
 
@@ -141,18 +143,21 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
     """Detection image, purity threshold, SEP once, detection columns and aperture fluxes; written next to `path` (G)
     if given (header: e.g. the WCS), with the noise QA in <name>_noise_qa/ (onecat.noiseqa). kernels, corr: exact
     filter (DetectionImage.build)."""
+    log.info("compute: %s", describe(bands.npix, len(bands.names)))
     scan, t_g, pur = purity_threshold(bands, bank, cfg, seg_cfg, cat_cfg, kernels, corr)
     like = replace(scan, thresh_sigma=t_g, g=None, kmax=None, smax=None, bits=None)   # its meta: frees the scan's
     del scan                                                                           # images before the build
     det = DetectionImage.build(bands, bank, like=like)
-    seg = segment(det.g, det.thresh_sigma, seg_cfg)
+    with step(log, "SEP at the threshold"):
+        seg = segment(det.g, det.thresh_sigma, seg_cfg)
     o = seg.objects
     cat = Table({"id": np.arange(1, len(o) + 1, dtype=np.int32), "x": o["x"], "y": o["y"], "a": o["a"], "b": o["b"],
                  "theta": o["theta"], "npix": o["npix"]})
     if bands.wcs is not None and bands.wcs.has_celestial:
         cat["ra"], cat["dec"] = bands.wcs.celestial.all_pix2world(np.asarray(o["x"]), np.asarray(o["y"]), 0)
-    cat = hstack([cat, detection_columns(seg.segmap, det, seg_cfg.minarea, cfg.use_snr),
-                  aperture_photometry(bands, det.noise, o["x"], o["y"], cat_cfg.aper_diam_pix)], join_type="exact")
+    with step(log, "detection columns and aperture photometry"):
+        cat = hstack([cat, detection_columns(seg.segmap, det, seg_cfg.minarea, cfg.use_snr),
+                      aperture_photometry(bands, det.noise, o["x"], o["y"], cat_cfg.aper_diam_pix)], join_type="exact")
     cat.meta.update(THRESH=round(det.thresh_sigma, 4), SNRTHR=round(float(det.thresh_flag), 4), FILTER=det.filter,
                     COMBINE=det.combine, THRRULE=cat_cfg.rule, PASTRO=cat_cfg.p_astro, MAXFALSE=cat_cfg.max_false, APERDIAM=cat_cfg.aper_diam_pix,
                     NTEMPL=len(det.bank), TEMPLS=",".join(det.names))
@@ -169,5 +174,6 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
         log.info("wrote %s and its segmap, catalog and purity table", path)
         from onecat.noiseqa import detection_qa
 
-        detection_qa(bands, det, sibling(path, "_noise_qa"), mode=cat_cfg.noise_qa)
+        with step(log, f"noise QA ({cat_cfg.noise_qa})"):
+            detection_qa(bands, det, sibling(path, "_noise_qa"), mode=cat_cfg.noise_qa)
     return CatalogRun(det=det, segmap=seg.segmap, catalog=cat, purity=pur)

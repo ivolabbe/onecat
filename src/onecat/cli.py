@@ -1,7 +1,8 @@
 """Command line: onecat aperpy <config dir> <nickname> [--filter exact|stack] [--combine union|weighted|bayes]
 [--kernels gauss|psf] [--re-arcsec 0.07] [--kernel BAND] [--p-astro 0.8] [--aper-diam 8] [--image-only]
-[--noise-qa sample|full|off] [--strip-rows 1024];
-onecat bench <config dir> <nickname> [--size 4096] [--nodes NAME:CORES:GB ...] [--threads N ...] [--out DIR];
+[--noise-qa sample|full|off] [--strip-rows 1024] [--bank sed|jwst_flat];
+onecat bench <config dir> <nickname> [--size 4096] [--nodes NAME:CORES:GB ...] [--threads N ...] [--out DIR]
+[--bank sed|jwst_flat];
 onecat strategy <config.toml> [prepare|inject|summarize|all] [--sed CLASS];
 onecat noise-maps <config.toml | aperpy config dir> [nickname] [--out DIR] [--products ...] [--regions auto|PATTERN|none]
 [--region X0 Y0 W H] [--kernel-fwhm F] [--no-sky]: onecat's noise model as images for other packages (onecat.noisemaps).
@@ -54,6 +55,9 @@ def main(argv: list[str] | None = None) -> int:
                                      "regionmap; default), a GeoJSON pattern with {band}, or none (one region per band)")
     a.add_argument("--strip-rows", type=int, default=DetectConfig.strip_rows,
                    help="rows per strip of the build (memory and speed; not the result): see onecat bench")
+    a.add_argument("--bank", choices=("sed", "jwst_flat"), default="sed",
+                   help="templates: sed, every band of the group with the SED bank (default); jwst_flat, the JWST "
+                        "bands (config WEBB_FILTERS) with one flat f_nu template (a linear stack)")
     bn = sub.add_parser("bench", parents=[common],
                         help="time an aperpy detection group's onecat run on one window and recommend ONECAT_THREADS and "
                              "--strip-rows for the whole mosaic on each node (onecat.bench)")
@@ -65,6 +69,8 @@ def main(argv: list[str] | None = None) -> int:
                          "machine, or the job's SLURM_CPUS_PER_TASK and SLURM_MEM_PER_NODE)")
     bn.add_argument("--threads", nargs="+", type=int, help="threads to time (default 1, 2, 4, ... up to the CPUs)")
     bn.add_argument("--out", help="output directory (default <catalog dir>/bench)")
+    bn.add_argument("--bank", choices=("sed", "jwst_flat"), default="sed",
+                    help="templates, as onecat aperpy --bank: sed (default) or jwst_flat")
     st = sub.add_parser("strategy", parents=[common],
                         help="detection-strategy test of a section, from a TOML file (onecat.strategy)")
     st.add_argument("config", help="TOML file (examples/detection_strategies/configs)")
@@ -119,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
                   else CatalogConfig(rule="faint_fraction", max_false=args.max_false, aper_diam_pix=args.aper_diam,
                                      noise_qa=args.noise_qa)),
               kernels=args.kernels, re_arcsec=args.re_arcsec, kernel_fwhm=args.kernel_fwhm,
-              regions={"none": None, None: "auto"}.get(args.regions, args.regions))
+              regions={"none": None, None: "auto"}.get(args.regions, args.regions), bank=args.bank)
     if args.cmd == "bench":
         setup_logging(args.log or Path(args.config_dir) / f"onecat_bench_{args.nickname}.log", args.verbose, args.quiet)
         from onecat.adapters.aperpy import bench
@@ -127,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
         nodes = None
         if args.nodes:
             nodes = [(n.split(":")[0], int(n.split(":")[1]), float(n.split(":")[2])) for n in args.nodes]
-        bench(args.config_dir, args.nickname, args.out, args.size, nodes, args.threads)
+        bench(args.config_dir, args.nickname, args.out, args.size, nodes, args.threads, bank=args.bank)
     if args.cmd == "strategy":
         from onecat.strategy import StrategyConfig, run
 

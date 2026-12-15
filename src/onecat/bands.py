@@ -82,7 +82,7 @@ class Bands:
                      len(flat), cut, sigma, 100 * len(flat) / good.sum())
             return flat
 
-        found = zip(self.names, thread_map(band_bad, range(len(self.names)), n_band_threads()), strict=True)
+        found = zip(self.names, thread_map(band_bad, range(len(self.names)), n_band_threads(self.npix)), strict=True)
         bad = {name: flat for name, flat in found if flat is not None}
         if self.bad is not None:                         # keep what was removed before
             none = np.zeros(0, np.int64)
@@ -128,6 +128,11 @@ class Bands:
     def shape(self) -> tuple[int, int]:
         """(rows, columns) of every band."""
         return tuple(np.shape(self._scis[0]))
+
+    @property
+    def npix(self) -> int:
+        """Pixels of every band."""
+        return int(self.shape[0]) * int(self.shape[1])
 
     def coverage(self, strip_rows: int = 1024) -> np.ndarray:
         """Fraction of the footprint (pixels where any band has weight > 0) that each band covers."""

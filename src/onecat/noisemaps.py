@@ -288,7 +288,7 @@ def load_bands(files: Mapping[str, tuple[str, str]], keys: Mapping[str, str], re
                 log.info("%s: region map rasterized onto %d x %d px: %s", b, nx, ny, npy)
             return np.load(npy, mmap_mode="r")
 
-        maps = dict(zip(geos, thread_map(raster, list(geos), n_band_threads()), strict=True))
+        maps = dict(zip(geos, thread_map(raster, list(geos), n_band_threads(ny * nx)), strict=True))
         bands = Bands.from_fits(files, regions=maps or None)
         header = wcs.to_header()
     return bands.remove_bad_pixels(), header
