@@ -14,9 +14,12 @@ Manual with the data flow of onecat, aperpy and ABC-Kron: [docs/manual/index.htm
 
 ## Install
 
+From the repository (onecat is not on PyPI):
+
 ```bash
-pip install -e .            # numpy, scipy, astropy, scikit-image, sep 1.4.1
-pip install -e ".[test]"    # + pytest, ruff
+pip install git+https://github.com/ivolabbe/onecat.git      # numpy, scipy, astropy, scikit-image, sep 1.4.1, regionmap
+git clone https://github.com/ivolabbe/onecat.git && cd onecat
+pip install -e ".[test]"                                    # a checkout, + pytest, ruff
 ```
 
 ## Input

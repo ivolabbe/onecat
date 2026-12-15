@@ -15,13 +15,13 @@ dependencies = [
     "astropy>=5.3",
     "scikit-image>=0.21",
     "sep==1.4.1",            # as aperpy
+    "regionmap @ git+https://github.com/ivolabbe/regionmap.git",   # overlap region maps (background.build_region_map)
 ]
 
 [project.optional-dependencies]
 test = ["pytest>=7", "ruff", "matplotlib>=3.7", "photutils>=2"]
 plots = ["matplotlib>=3.7"]
 strategy = ["photutils>=2"]        # matching kernels of onecat.psfmatch (detection-strategy test)
-regions = ["regionmap @ git+https://github.com/ivolabbe/regionmap.git"]   # build_region_map (onecat region-map)
 
 [project.scripts]
 onecat = "onecat.cli:main"

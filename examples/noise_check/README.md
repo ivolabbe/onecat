@@ -38,7 +38,7 @@ The config names the section (`[data]`, as in the strategy configs: mosaics, wei
 region), the cache of its cuts and the output directory. A cache that holds `<band>_sci.npy`, `<band>_wht.npy` and
 `<band>_regions.npy` needs no mosaics.
 
-Region maps (regionmap region maps, GeoJSON) come from the exposures' WCS (`pip install onecat[regions]`):
+Region maps (regionmap region maps, GeoJSON) come from the exposures' WCS:
 
 ```bash
 onecat region-map <root>_wcs.csv <band>_regions.geojson [--section <mosaic.fits> X0 Y0 W H] [--area-min 100]

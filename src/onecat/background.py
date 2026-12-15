@@ -265,7 +265,7 @@ def build_region_map(wcs_csv: str | Path, out: str | Path, area_min: float = 100
     of overlapping exposures, written as GeoJSON (rasterize_regions reads it onto a section).
 
     Needs regionmap (github.com/ivolabbe/regionmap, factored out of mophongo on 2026-12-13, with the iterative sliver
-    merge; `pip install onecat[regions]`).
+    merge; a dependency of onecat).
 
     Args:
         wcs_csv: the exposures' WCS table.
@@ -278,7 +278,8 @@ def build_region_map(wcs_csv: str | Path, out: str | Path, area_min: float = 100
     try:
         from regionmap import RegionMap, read_wcs_csv
     except ImportError as e:
-        raise ImportError("build_region_map needs regionmap: pip install 'onecat[regions]'") from e
+        raise ImportError("build_region_map needs regionmap (a dependency of onecat): "
+                          "pip install git+https://github.com/ivolabbe/regionmap.git") from e
     wcs_csv = Path(wcs_csv)
     footprints = read_wcs_csv(wcs_csv).footprints
     n_all = len(footprints)

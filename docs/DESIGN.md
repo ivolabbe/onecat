@@ -185,8 +185,8 @@ t = oc.threshold_for_purity(table, max_false=0.1)
   they are. A region with fewer than `region_min_pixels` blank pixels takes the factor and sky of its nearest measured
   region (`noise.nearest_measured`), not the band's. Estimator: the median; lower-half fits were 1.4-4x more biased by
   faint sources on the noise mock. `detimage._check_center` warns when G's median on blank sky exceeds 0.02 sigma.
-  Region maps come from the regionmap package (factored out of mophongo, 2026-12-13; `onecat region-map`,
-  `pip install onecat[regions]`).
+  Region maps come from the regionmap package (factored out of mophongo, 2026-12-13; `onecat region-map`;
+  a dependency of onecat).
 - **Noise maps as a product (2026-12-15).** `onecat noise-maps` (`onecat.noisemaps`) runs the noise measurement alone
   (`detimage.measure_region_noise`, the same as detection's, plus the pixel-scale factors on the same blank sky) and
   writes per band the sky-subtracted science, weights or rms at the pixel and the kernel scale, and the region table,

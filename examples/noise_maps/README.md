@@ -39,7 +39,7 @@ onecat noise-maps <aperpy config dir> <nickname> [--regions auto|<pattern with {
 ```
 
 `--regions auto` (default) builds each band's region map from the grizli exposure table next to its mosaic
-(`<root>_wcs.csv`; needs `pip install onecat[regions]`) and keeps it in `<out>/regions`; without a table the band is
+(`<root>_wcs.csv`, with regionmap) and keeps it in `<out>/regions`; without a table the band is
 one region (warning).
 
 From Python: `onecat.noisemaps.noise_maps(bands, cfg)` returns the maps, `write_noise_maps` writes them.
