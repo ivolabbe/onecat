@@ -265,12 +265,12 @@ def load_bands(files: Mapping[str, tuple[str, str]], keys: Mapping[str, str], re
     """The bands (bad native pixels removed) with their region maps, and the WCS header of the maps: a section
     (cut_section, cached) or the whole mosaics."""
     from onecat.background import rasterize_regions
-    from onecat.parallel import thread_map
+    from onecat.parallel import n_band_threads, thread_map
     from onecat.section import cut_section
 
     names = list(files)
-    geos = dict(zip(names, thread_map(lambda b: region_geojson(b, files[b][0], regions, keys[b], out), names),
-                    strict=True))
+    geos = dict(zip(names, thread_map(lambda b: region_geojson(b, files[b][0], regions, keys[b], out), names,
+                                      n_band_threads()), strict=True))
     geos = {b: g for b, g in geos.items() if g is not None}
     wcs = WCS(fits.getheader(next(iter(files.values()))[0]))
     if region is not None:
@@ -288,7 +288,7 @@ def load_bands(files: Mapping[str, tuple[str, str]], keys: Mapping[str, str], re
                 log.info("%s: region map rasterized onto %d x %d px: %s", b, nx, ny, npy)
             return np.load(npy, mmap_mode="r")
 
-        maps = dict(zip(geos, thread_map(raster, list(geos)), strict=True))
+        maps = dict(zip(geos, thread_map(raster, list(geos), n_band_threads()), strict=True))
         bands = Bands.from_fits(files, regions=maps or None)
         header = wcs.to_header()
     return bands.remove_bad_pixels(), header

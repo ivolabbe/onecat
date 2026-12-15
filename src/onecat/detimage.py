@@ -57,7 +57,7 @@ from onecat.noise import (
     rescaled_rms,
     weight_classes,
 )
-from onecat.parallel import thread_map, threads_for
+from onecat.parallel import n_band_threads, thread_map, threads_for
 from onecat.significance import (
     effective_templates_weights,
     flag_threshold,
@@ -193,7 +193,7 @@ class DetectionImage:
         if self.filter != "exact" or self.kernels is None:
             raise ValueError("pixel noise needs an exact-filter detection image (its kernels)")
         foot = np.zeros(bands.shape, bool)
-        for has in thread_map(lambda i: bands.read_band(i)[1] > 0, range(len(bands.names))):
+        for has in thread_map(lambda i: bands.read_band(i)[1] > 0, range(len(bands.names)), n_band_threads()):
             foot |= has
         blank = blank_sky(self.g, footprint_inner(foot, EDGE)).mask
         sl = central(bands.shape, ACF_SIZE)
@@ -296,7 +296,7 @@ def _check_center(g: np.ndarray, bands: Bands, subtract_sky: bool) -> float:
     bands share adds up in G (n bands with offset e each: about e sqrt(n) for a flat template), and the false
     detections counted on the negated image then miss the false detections of the data image."""
     foot = np.zeros(g.shape, bool)
-    for has in thread_map(lambda i: bands.read_band(i)[1] > 0, range(len(bands.names))):
+    for has in thread_map(lambda i: bands.read_band(i)[1] > 0, range(len(bands.names)), n_band_threads()):
         foot |= has
     valid = footprint_inner(foot, EDGE)
     bs = blank_sky(g, valid)
@@ -504,10 +504,10 @@ def measure_region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequen
                     why="sources grown by 3 px cover up to 30% of deep JWST fields")
         return good, bs
 
-    for good, bs in thread_map(band_first, range(len(bands.names))):
+    for good, bs in thread_map(band_first, range(len(bands.names)), n_band_threads()):
         foot_any |= good
         first.append(NoiseFactors(thresholds=np.array([]), factors=np.array([1.0 if bs is None else bs.width])))
-        band_blank.append(None if bs is None else bs.mask)
+        band_blank.append(None if bs is None else np.packbits(bs.mask))   # 1 bit per pixel until the second loop
         usable.append(bs is not None)
     a = _sample_vectors(bands, weights, first, kernels, cfg)
     k_eff = effective_templates_vectors(a)
@@ -540,7 +540,8 @@ def measure_region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequen
                   "which misses the noise steps between exposure sets", name)
             thresholds, labels = np.array([]), np.where(wht > 0, 0, -1) if reg is None else reg
             what = "overlap regions"
-        sources = ~bg.mask | ~band_blank[i]               # the union's sources and the band's own clipped pixels
+        own = np.unpackbits(band_blank[i], count=bg.mask.size).reshape(bg.mask.shape).view(bool)
+        sources = ~bg.mask | ~own                         # the union's sources and the band's own clipped pixels
         try:
             rn = region_noise_factors(sci, wht, labels, mask=sources, kernel=kern if on_kernel else None,
                                       min_pixels=cfg.region_min_pixels, edge=EDGE)
@@ -577,4 +578,4 @@ def measure_region_noise(bands: Bands, bank: Sequence[Template], kernels: Sequen
                  float(np.std(off)) if len(off) else 0.0, float(np.abs(off).max()) if len(off) else 0.0)
         return BandRegionNoise(nf, rn if on_kernel else None, pix, ids)
 
-    return list(thread_map(band_regions, range(len(bands.names))))
+    return list(thread_map(band_regions, range(len(bands.names)), n_band_threads()))

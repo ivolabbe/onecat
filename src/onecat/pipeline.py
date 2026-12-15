@@ -31,7 +31,7 @@ from onecat.config import DetectConfig, SegmentConfig
 from onecat.detimage import DetectionImage
 from onecat.io import sibling, write_detection
 from onecat.noise import NoiseFactors, rescaled_rms
-from onecat.parallel import thread_map
+from onecat.parallel import n_band_threads, thread_map
 from onecat.purity import negated_snr, purity_table, threshold_for_pastro, threshold_for_purity
 from onecat.segment import segment
 from onecat.significance import gaussianize
@@ -129,7 +129,7 @@ def aperture_photometry(bands: Bands, noise: list[NoiseFactors], x: np.ndarray, 
         ix = np.clip(np.round(x).astype(int), 0, bad.shape[1] - 1)
         return np.where(bad[iy, ix], np.nan, f), np.where(bad[iy, ix], np.nan, e)
 
-    for b, (f, e) in zip(bands.names, thread_map(band_fluxes, range(len(bands.names))), strict=True):
+    for b, (f, e) in zip(bands.names, thread_map(band_fluxes, range(len(bands.names)), n_band_threads()), strict=True):
         out[f"f_{b}"], out[f"e_{b}"] = f, e
     return out
 
@@ -142,7 +142,9 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
     if given (header: e.g. the WCS), with the noise QA in <name>_noise_qa/ (onecat.noiseqa). kernels, corr: exact
     filter (DetectionImage.build)."""
     scan, t_g, pur = purity_threshold(bands, bank, cfg, seg_cfg, cat_cfg, kernels, corr)
-    det = DetectionImage.build(bands, bank, like=replace(scan, thresh_sigma=t_g))
+    like = replace(scan, thresh_sigma=t_g, g=None, kmax=None, smax=None, bits=None)   # its meta: frees the scan's
+    del scan                                                                           # images before the build
+    det = DetectionImage.build(bands, bank, like=like)
     seg = segment(det.g, det.thresh_sigma, seg_cfg)
     o = seg.objects
     cat = Table({"id": np.arange(1, len(o) + 1, dtype=np.int32), "x": o["x"], "y": o["y"], "a": o["a"], "b": o["b"],

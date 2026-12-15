@@ -12,6 +12,7 @@ the negative half of the pixel histogram per weight class, at the pixel scale; d
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -136,8 +137,8 @@ def blank_sky(image: np.ndarray, valid: np.ndarray, low: float = CLIP_LOW, high:
     mask, converged, n_pass = valid, False, 0
     for n_pass in range(1, max_pass + 1):
         out = (image > med + high * width) | (image < med - low * width)
-        if grow:
-            out = ndimage.binary_dilation(out, iterations=grow)
+        if grow:                                       # in strips: each iteration reaches one row further
+            out = _by_strips(lambda o: ndimage.binary_dilation(o, iterations=grow), [out], grow, bool)
         mask = valid & ~out
         if mask.sum() < 1000:
             raise ValueError(f"pass {n_pass}: only {int(mask.sum())} blank pixels left")
@@ -351,12 +352,16 @@ def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, 
         blank &= ~np.asarray(mask, bool)
     n_reg = int(regions.max()) + 1 if (regions >= 0).any() else 0
     lab, v, fl = regions[blank].astype(np.int32), z[blank], flux[blank]
+    del cov, z, flux, blank                                     # from here on the blank pixels' values only
     if len(v) < 1000:
         raise ValueError(f"only {len(v)} blank pixels: too few to measure the noise")
-    order = group_order(lab)                                    # grouped by region (radix sort of the labels)
-    lab_s, v_s, fl_s = lab[order], v[order], fl[order]
-    start = np.searchsorted(lab_s, np.arange(n_reg))
-    stop = np.searchsorted(lab_s, np.arange(n_reg), side="right")
+    order = group_order(lab)                                    # grouped by region (radix sort of the labels);
+    lab = lab[order]                                            # each array replaced in turn, so that one copy of
+    v = v[order]                                                # the values is held at a time
+    fl = fl[order]
+    del order
+    start = np.searchsorted(lab, np.arange(n_reg))
+    stop = np.searchsorted(lab, np.arange(n_reg), side="right")
     n_blank = stop - start
     med_all, fallback = lower_half_sigma(v)
     offset_all = med_all / fallback
@@ -367,8 +372,8 @@ def region_noise_factors(sci: np.ndarray, wht: np.ndarray, regions: np.ndarray, 
     measured = n_blank >= min_pixels
 
     def one(r: int) -> tuple[float, float, float]:              # regions are independent: in threads
-        med, width = _lower_half_order(v_s[start[r]:stop[r]])
-        f = fl_s[start[r]:stop[r]]
+        med, width = _lower_half_order(v[start[r]:stop[r]])
+        f = fl[start[r]:stop[r]]
         return med, width, float(np.partition(f, len(f) // 2)[len(f) // 2])
 
     todo = np.nonzero(measured)[0]
@@ -500,49 +505,87 @@ def colored_noise(rng: np.random.Generator, rmss: list[np.ndarray], kernels: lis
     return out
 
 
+STRIP_ROWS = 2048    # rows per strip of the local image operations below (memory: one strip at a time)
+
+
+def _by_strips(fn: Callable[..., np.ndarray], arrays: Sequence[np.ndarray], margin: int, dtype: type = np.float32,
+               strip_rows: int | None = None) -> np.ndarray:
+    """fn(*arrays) computed in strips of rows, each read with `margin` more rows on both sides: the same result as
+    fn on the whole arrays when fn looks at most `margin` rows away (a correlation with a kernel of half-height
+    margin, a distance up to margin), in the memory of a few strips. Strips run in threads (onecat.parallel), each
+    writing its own rows."""
+    ny = np.shape(arrays[0])[0]
+    strip_rows = strip_rows or STRIP_ROWS
+    out = np.empty(np.shape(arrays[0]), dtype)
+
+    def one(y0: int) -> None:
+        y1 = min(ny, y0 + strip_rows)
+        r0, r1 = max(0, y0 - margin), min(ny, y1 + margin)
+        out[y0:y1] = fn(*(a[r0:r1] for a in arrays))[y0 - r0:y1 - r0]
+
+    for _ in thread_map(one, range(0, ny, strip_rows), threads_for(np.shape(arrays[0]))):
+        pass
+    return out
+
+
 def footprint_inner(footprint: np.ndarray, edge: int) -> np.ndarray:
     """Pixels of the footprint farther than `edge` px from its outer border: holes inside it (bad pixels, small gaps)
-    are filled first, so they remove no area around them."""
+    are filled first, so they remove no area around them. The distances are computed in strips (_by_strips); a strip
+    with no pixel outside the filled footprint within edge rows is inner everywhere."""
     from scipy import ndimage
 
+    def inner(filled: np.ndarray) -> np.ndarray:
+        if filled.all():                       # scipy's distance transform has no background to measure from here
+            return np.ones(filled.shape, bool)
+        return ndimage.distance_transform_edt(filled) > edge
+
     filled = ndimage.binary_fill_holes(footprint)
-    return np.asarray(footprint, bool) & (ndimage.distance_transform_edt(filled) > edge)
+    return np.asarray(footprint, bool) & _by_strips(inner, [filled], edge + 1, bool)
 
 
 def matched_snr(sci: np.ndarray, wht: np.ndarray, kernel: np.ndarray | None = None) -> np.ndarray:
     """S/N of one band for rms = 1 / sqrt(wht): without a kernel sci sqrt(wht); with one the matched filter
-    K * (sci wht) / sqrt(K^2 * wht) (onecat.matched.band_maps: N / sqrt(W)); 0 without data (float32).
+    K * (sci wht) / sqrt(K^2 * wht) (onecat.matched.band_maps: N / sqrt(W)); 0 without data (float32). In strips
+    (_by_strips).
 
     For correlated noise its width on blank sky is kappa = sqrt(sum_d A(d) rho(d) / A(0)), A the autocorrelation of
     the kernel and rho that of the noise (constant wht): the data's autocorrelation weighted by the filter's, at every
     lag. Detection measures this width directly and never computes rho (docs/method.md, "K, kappa and the pixel
     correlation C")."""
-    cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
-    w = np.where(cov, wht, 0.0).astype(np.float32)
-    if kernel is None:
-        return (np.where(cov, sci, 0.0) * np.sqrt(w)).astype(np.float32)
     from onecat.matched import correlate
 
-    k = np.asarray(kernel, np.float64)
-    n = correlate((np.where(cov, sci, 0.0) * w).astype(np.float32), k)
-    var = np.maximum(correlate(w, np.square(k)), 0.0)
-    return np.where(var > 0, n / np.sqrt(np.where(var > 0, var, 1.0)), 0.0).astype(np.float32)
+    k = None if kernel is None else np.asarray(kernel, np.float64)
+
+    def snr(sci: np.ndarray, wht: np.ndarray) -> np.ndarray:
+        cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
+        w = np.where(cov, wht, 0.0).astype(np.float32)
+        if k is None:
+            return (np.where(cov, sci, 0.0) * np.sqrt(w)).astype(np.float32)
+        n = correlate((np.where(cov, sci, 0.0) * w).astype(np.float32), k)
+        var = np.maximum(correlate(w, np.square(k)), 0.0)
+        return np.where(var > 0, n / np.sqrt(np.where(var > 0, var, 1.0)), 0.0).astype(np.float32)
+
+    return _by_strips(snr, [sci, wht], 0 if k is None else k.shape[0] // 2)
 
 
 def matched_flux(sci: np.ndarray, wht: np.ndarray, kernel: np.ndarray | None = None) -> np.ndarray:
     """The kernel's flux estimate at every pixel for rms = 1 / sqrt(wht), K * (sci wht) / (K * wht): the
     inverse-variance weighted local mean of the science pixels (a background level in science units); without a
-    kernel the science pixels; 0 without data (float32)."""
-    cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
-    w = np.where(cov, wht, 0.0).astype(np.float32)
-    if kernel is None:
-        return np.where(cov, sci, 0.0).astype(np.float32)
+    kernel the science pixels; 0 without data (float32). In strips (_by_strips)."""
     from onecat.matched import correlate
 
-    k = np.asarray(kernel, np.float64)
-    n = correlate((np.where(cov, sci, 0.0) * w).astype(np.float32), k)
-    d = correlate(w, k)
-    return np.where(d > 0, n / np.where(d > 0, d, 1.0), 0.0).astype(np.float32)
+    k = None if kernel is None else np.asarray(kernel, np.float64)
+
+    def flux(sci: np.ndarray, wht: np.ndarray) -> np.ndarray:
+        cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
+        w = np.where(cov, wht, 0.0).astype(np.float32)
+        if k is None:
+            return np.where(cov, sci, 0.0).astype(np.float32)
+        n = correlate((np.where(cov, sci, 0.0) * w).astype(np.float32), k)
+        d = correlate(w, k)
+        return np.where(d > 0, n / np.where(d > 0, d, 1.0), 0.0).astype(np.float32)
+
+    return _by_strips(flux, [sci, wht], 0 if k is None else k.shape[0] // 2)
 
 
 def background_map(nf: NoiseFactors, regions: np.ndarray | None, shape: tuple[int, int],

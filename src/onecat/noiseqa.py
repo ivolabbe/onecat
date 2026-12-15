@@ -46,7 +46,7 @@ from onecat.noisecheck import (
     smoothed_snr,
     tile_labels,
 )
-from onecat.parallel import thread_map, threads_for
+from onecat.parallel import n_band_threads, thread_map, threads_for
 
 log = logging.getLogger(__name__)
 
@@ -190,7 +190,7 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
         return (cov, np.where(cov, z_after(i, sci, wht), 0.0).astype(np.float32),
                 np.where(cov, wht / np.median(wht[cov]), 0.0).astype(np.float32), band_labels(i, cov, wht))
 
-    for cov, z, rel, lab in thread_map(band_stack, range(n)):    # the stack: bands in threads, added in order
+    for cov, z, rel, lab in thread_map(band_stack, range(n), n_band_threads()):    # the stack: bands in threads, added in order
         cov_any |= cov
         n_cov += cov
         total += z
@@ -225,7 +225,7 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
         sky = None if bg is None else smoothed_snr(np.where(cov, bg, 0.0), rms, kernels[i])
         return _row(name, z, z0, band_labels(i, cov, wht), blank, tiles, wht, min_pixels, tile_min, factor, sky)
 
-    rows = list(thread_map(band_row, range(n)))
+    rows = list(thread_map(band_row, range(n), n_band_threads()))
     stack_valid = sky_mask & (n_cov == n)
     rows.append(_row("stack", stack, None, joint, stack_valid, tiles, rel_w, min_pixels, tile_min))
     if g is not None:

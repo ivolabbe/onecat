@@ -65,7 +65,7 @@ class Bands:
         below its median - sigma x its lower-half width (onecat.noise.bad_pixel_cut, default 5), on native pixels,
         before any smoothing spreads them into kernel-sized dips. Reads one band at a time."""
         from onecat.noise import BAD_PIXEL_SIGMA, bad_pixel_cut
-        from onecat.parallel import thread_map
+        from onecat.parallel import n_band_threads, thread_map
 
         sigma = BAD_PIXEL_SIGMA if sigma is None else sigma
 
@@ -82,7 +82,7 @@ class Bands:
                      len(flat), cut, sigma, 100 * len(flat) / good.sum())
             return flat
 
-        found = zip(self.names, thread_map(band_bad, range(len(self.names))), strict=True)
+        found = zip(self.names, thread_map(band_bad, range(len(self.names)), n_band_threads()), strict=True)
         bad = {name: flat for name, flat in found if flat is not None}
         if self.bad is not None:                         # keep what was removed before
             none = np.zeros(0, np.int64)

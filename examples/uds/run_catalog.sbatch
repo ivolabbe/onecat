@@ -26,6 +26,11 @@ export PYTHONPATH=$CODE/onecat/src:$CODE/aperpy/src:$CODE/abckron/src PYTHONNOUS
 export APERPY=$CODE/aperpy/
 export UDS_VERSION=$(basename $V) UDS_RUNS=$(dirname $(dirname $V))/
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK MKL_NUM_THREADS=$SLURM_CPUS_PER_TASK OPENBLAS_NUM_THREADS=$SLURM_CPUS_PER_TASK
+# onecat's threads (onecat.parallel): ONECAT_THREADS on strips, regions and templates (default the job's CPUs);
+# ONECAT_BAND_THREADS whole bands at once, set by the memory (STEPS=bench recommends it per node); STRIP_ROWS likewise
+export ONECAT_THREADS=${ONECAT_THREADS:-$SLURM_CPUS_PER_TASK}
+[ -n "${ONECAT_BAND_THREADS:-}" ] && export ONECAT_BAND_THREADS
+STRIP_ROWS=${STRIP_ROWS:-1024}
 export MPLBACKEND=Agg
 echo "$(date -u +%FT%TZ) job $SLURM_JOB_ID on $(hostname), steps: $STEPS, config $CONFIG_DIR"
 cat $CODE/CODE_VERSIONS.txt
@@ -44,8 +49,12 @@ for s in $STEPS; do
     detect) # onecat's own CLI first (the same build as build_detection.py's method 'onecat', with onecat's log:
             # INFO lines in this job log, DEBUG in the file); build_detection.py then finds G and its products and
             # builds the rest (the native noise-equal stack)
-            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --log $V/onecat_detect_$SLURM_JOB_ID.log
+            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --strip-rows $STRIP_ROWS --log $V/onecat_detect_$SLURM_JOB_ID.log
             step $APERPY/src/build_detection.py $CONFIG_DIR ACS+WEBB ;;
+    bench)  # onecat bench on one 4096 px window: bands at once, threads, strip rows, peak and hours per node type
+            step -m onecat.cli bench $CONFIG_DIR ACS+WEBB --out $V/bench_$SLURM_JOB_ID \
+                 --nodes milan:64:256 milan-c:64:514 largemem1t:64:1030 turin:128:770 \
+                 --log $V/onecat_bench_$SLURM_JOB_ID.log ;;
     phot)   step $APERPY/src/source_extract.py $CONFIG_DIR ACS+WEBB f444w
             step $APERPY/src/combine_catalogs_kronlike.py $CONFIG_DIR ACS+WEBB f444w
             step $APERPY/src/make_supercatalog.py $CONFIG_DIR ACS+WEBB f444w ;;

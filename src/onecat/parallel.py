@@ -27,11 +27,19 @@ def threads_for(shape: tuple[int, ...] | int) -> int | None:
 
 
 def n_threads() -> int:
-    """Threads for per-band work: ONECAT_THREADS, else SLURM_CPUS_PER_TASK, else at most 8 (the CPUs)."""
+    """Threads for work on parts of an image (strips, regions, templates; little memory each): ONECAT_THREADS, else
+    SLURM_CPUS_PER_TASK, else at most 8 (the CPUs)."""
     for key in ("ONECAT_THREADS", "SLURM_CPUS_PER_TASK"):
         if os.environ.get(key):
             return max(1, int(os.environ[key]))
     return max(1, min(8, os.cpu_count() or 1))
+
+
+def n_band_threads() -> int:
+    """Whole bands worked on at once (each holds its band-sized arrays: the memory, see onecat bench):
+    ONECAT_BAND_THREADS, else n_threads(). Each band's own strips and regions run in n_threads() threads."""
+    value = os.environ.get("ONECAT_BAND_THREADS")
+    return max(1, int(value)) if value else n_threads()
 
 
 def thread_map(fn: Callable[[T], R], items: Iterable[T], threads: int | None = None) -> Iterator[R]:

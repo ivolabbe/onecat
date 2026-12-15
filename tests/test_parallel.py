@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from onecat.parallel import THREAD_PIXELS, n_threads, thread_map, threads_for
+from onecat.parallel import THREAD_PIXELS, n_band_threads, n_threads, thread_map, threads_for
 
 
 def test_thread_map_keeps_order_and_bounds_items_in_flight() -> None:
@@ -41,5 +41,8 @@ def test_thread_counts(monkeypatch: pytest.MonkeyPatch) -> None:
     assert n_threads() == 3
     monkeypatch.delenv("ONECAT_THREADS")
     assert n_threads() == 32
+    assert n_band_threads() == 32                                  # default: as many as the threads
+    monkeypatch.setenv("ONECAT_BAND_THREADS", "4")
+    assert n_band_threads() == 4 and n_threads() == 32
     assert threads_for((100, 100)) == 1
     assert threads_for(THREAD_PIXELS) is None

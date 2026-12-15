@@ -180,3 +180,47 @@ def test_group_runs_and_order_statistics() -> None:
         xs = np.sort(x)
         med = float(xs[size // 2])
         assert _lower_half_order(x) == (med, med - float(xs[int(LOWER * size)]))
+
+
+def test_strip_versions_equal_the_whole_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    """footprint_inner, matched_snr and matched_flux in strips of 37 rows give the result on the whole image."""
+    from scipy import ndimage
+
+    from onecat import noise
+    from onecat.noise import footprint_inner, matched_flux, matched_snr
+
+    rng = np.random.default_rng(3)
+    n = 200
+    foot = np.zeros((n, n), bool)
+    foot[20:180, 10:190] = True
+    foot[rng.integers(0, n, 300), rng.integers(0, n, 300)] = False          # holes inside, outside unchanged
+    sci = rng.normal(size=(n, n)).astype(np.float32)
+    wht = np.where(foot, rng.uniform(0.5, 2.0, (n, n)), 0.0).astype(np.float32)
+    k = np.outer(*(2 * [np.exp(-0.5 * (np.arange(-7, 8) / 1.7) ** 2)]))
+    whole = ndimage.distance_transform_edt(ndimage.binary_fill_holes(foot)) > 20
+    monkeypatch.setattr(noise, "STRIP_ROWS", 37)
+    np.testing.assert_array_equal(footprint_inner(foot, 20), foot & whole)
+    assert footprint_inner(np.ones((n, n), bool), 20).all()                 # no pixel outside: all inner
+    strips = matched_snr(sci, wht, k), matched_flux(sci, wht, k)
+    monkeypatch.setattr(noise, "STRIP_ROWS", 10_000)
+    np.testing.assert_array_equal(strips[0], matched_snr(sci, wht, k))
+    np.testing.assert_array_equal(strips[1], matched_flux(sci, wht, k))
+
+
+def test_blank_sky_dilation_in_strips(monkeypatch: pytest.MonkeyPatch) -> None:
+    """blank_sky grows its clips in strips (with threads): the same mask as on the whole image."""
+    from onecat import noise
+    from onecat.noise import blank_sky
+
+    rng = np.random.default_rng(4)
+    img = rng.normal(size=(300, 120)).astype(np.float32)
+    img[rng.integers(0, 300, 40), rng.integers(0, 120, 40)] += 8.0           # sources to clip and grow
+    valid = np.ones(img.shape, bool)
+    monkeypatch.setattr(noise, "STRIP_ROWS", 23)
+    monkeypatch.setenv("ONECAT_THREADS", "4")
+    monkeypatch.setattr(noise, "threads_for", lambda shape: None)           # threads even on this small image
+    a = blank_sky(img, valid)
+    monkeypatch.setattr(noise, "STRIP_ROWS", 10_000)
+    b = blank_sky(img, valid)
+    np.testing.assert_array_equal(a.mask, b.mask)
+    assert (a.median, a.width, a.n_pass) == (b.median, b.width, b.n_pass)
