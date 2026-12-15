@@ -1,23 +1,62 @@
-# MINERVA-UDS with onecat (OzStar)
+# MINERVA-UDS catalogs with onecat detection and aperpy photometry (OzStar)
 
-aperpy config for the MINERVA-UDS n3.0 mosaics (24 ACS + NIRCam bands, 40 mas) with onecat detection and ABC-Kron
-totals: `config.py` (aperpy's MINERVA-UDS config with the onecat changes marked `# onecat:`).
+Two catalogs of the MINERVA-UDS n3.0 mosaics in the format of the n3.0_v1.3 catalog, made from aperpy configs alone:
+onecat detects (exact filter on the 24 native ACS + NIRCam bands, noise per overlap region at the detection kernel's
+scale, threshold at p_astro 0.8 from the negated data), and the latest aperpy (upstream ff13c26 with the onecat
+connector, branch `feat/onecat-connector`) measures, on the v1.2 PSF-matched mosaics the v1.3 catalog used.
 
-Needs: aperpy branch `feat/onecat-detection` (`APERPY`), onecat branch `wren` and ABC-Kron branch `onecat-injection`
-installed in the Python environment.
+| catalog | config | version directory | totals |
+|---|---|---|---|
+| 1 | `config.py` | `onecat-v01` | aperpy's Kron rule; Kron image = noise-equal stack of the 24 detection bands (as v1.3) |
+| 2 | `abckron/config.py` | `onecat-abckron-v01` | ABC-Kron (`'rescale'`); Kron image = noise-equal stack of the 19 NIRCam bands; detection shared with catalog 1 |
+
+Both keep onecat's IDs, length and order; `id_v1p3` and `match_radius_v1p3` give the v1.3 source within 0.1"
+(aperpy's `XCAT_FILENAME`). ABC-Kron is calibrated on the field with injections that are detected as the catalog
+was: every injection is rendered in each native band with that band's PSF and onecat's G is rebuilt in its stamp
+(abckron `[detection] image = "onecat"`, branch `onecat-injection`), so completeness, the transfer of measured to
+true flux and the calibration share the catalog's detection.
+
+## Inputs (`/fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0`)
+
+| directory | content | from |
+|---|---|---|
+| `mosaics/` | native background-subtracted sci, wht (uncompressed), exposure tables `*_wcs.csv`, exposure maps `*_exp.fits.gz` | grizli v8.0 (S3), CANFAR |
+| `psf_matched_v1.2/` | the 29 bands PSF-matched to F444W (gzipped and unzipped) | CANFAR `uds/mosaics/nircam/n3.0/psf_matched/v1.2` |
+| `release_v1.3/` | v1.3 SUPER catalog, segmentation map, star masks, empirical PSFs, kernels | CANFAR `uds/catalogs/n3.0_v1.3` |
+| `sfddata-master/` | SFD dust maps | github.com/kbarbary/sfddata |
+
+## Run
 
 ```bash
-bash prep_uds.sh                                         # links mosaics and PSFs into the run directory
-python $APERPY/src/make_psfs.py   $PWD                   # matching kernels to F444W from the linked PSFs
-python $APERPY/src/convolve_images.py $PWD f444w         # PSF-matched bands
-python $APERPY/src/build_detection.py $PWD ACS+WEBB      # onecat: G, threshold, SEP, segmap, bit map, catalog
-python $APERPY/src/source_extract.py  $PWD ACS+WEBB f444w
-python $APERPY/src/combine_catalogs_kronlike.py $PWD ACS+WEBB f444w
-python $APERPY/src/make_supercatalog.py $PWD ACS+WEBB f444w   # + ABC-Kron (USE_ABCKRON = True)
+# once: inputs and the Python environment (the login environment sets SBATCH_PARTITION=milan: internet jobs get -p)
+cd /fred/oz030/ilabbe/abckron_example/minerva-uds-n3.0
+sbatch -p datamover fetch_uds_v1p3.sbatch                   # ~91 GB from CANFAR, 4 vcp streams
+sbatch gunzip_matched.sbatch                                # after the fetch
+cd /fred/oz030/ilabbe/minerva/UDS
+sbatch -p datamover --mem=1500M --export=ALL,STEP=download onecat-v01/code/onecat/examples/uds/setup_venv.sbatch
+sbatch -p milan --mem=8G --dependency=afterok:<id> --export=ALL,STEP=build onecat-v01/code/onecat/examples/uds/setup_venv.sbatch
+
+# code: onecat, aperpy and abckron in <version>/code/ (rsync; CODE_VERSIONS.txt records the commits)
+cd onecat-v01
+bash code/onecat/examples/uds/prep_uds.sh                   # links (also run by every job)
+../venv-onecat/bin/python code/onecat/examples/uds/fetch_gaia.py code/onecat/examples/uds   # login node: Gaia for aperpy
+sbatch -p milan-c --mem=480G --export=ALL,STEPS=detect code/onecat/examples/uds/run_catalog.sbatch
+sbatch -p milan-c --mem=480G --dependency=afterok:<detect> --export=ALL,STEPS=phot code/onecat/examples/uds/run_catalog.sbatch
+cd ../onecat-abckron-v01
+sbatch -p milan-c --mem=480G --dependency=afterok:<detect> \
+  --export=ALL,STEPS=phot,SHARE_DETECTION=/fred/oz030/ilabbe/minerva/UDS/onecat-v01,CONFIG_DIR=$PWD/code/onecat/examples/uds/abckron \
+  code/onecat/examples/uds/run_catalog.sbatch
 ```
 
-Writes to `$UDS_RUNS/UDS/onecat-v01/` (default `/fred/oz030/ilabbe/minerva/UDS/onecat-v01/`): onecat's products in
-`catalogs/ACS+WEBB_onecat/` (detection image, `_segmap`, `_flags`, `_objects`, `_cat`, `_purity`), aperpy's catalogs
-in `catalogs/ACS+WEBB_onecat/f444w/`. Run the heavy steps as SLURM jobs, not on a login node.
+`run_catalog.sbatch`: `STEPS=detect` runs aperpy's `build_detection.py` (method `'onecat'`: G, threshold, segmentation,
+objects, flags, catalog, noise QA, overlap region maps), `STEPS=phot` runs `source_extract.py`,
+`combine_catalogs_kronlike.py` and `make_supercatalog.py` (with ABC-Kron for catalog 2).
 
-Not yet run end to end on UDS; the onecat example `examples/end_to_end` runs the same chain on a mock field.
+## Output
+
+`<version>/catalogs/ACS+WEBB_onecat/`: onecat's G (`ACS+WEBB_onecat.fits`) and meta, `_segmap`, `_objects`, `_flags`,
+`_cat`, `_purity`, `_noise_qa/`, `regions/`; `f444w/`: aperpy's SUPER and single-aperture catalogs
+(`MINERVA-UDS_<version>_ACS+WEBB_Kf444w_*_CATALOG.fits`), the KRON images and, for catalog 2, the ABC-Kron catalog
+and its calibration.
+
+Not run yet end to end on UDS: the onecat example `examples/end_to_end` runs the chain on a mock field.
