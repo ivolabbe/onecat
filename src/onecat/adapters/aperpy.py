@@ -171,3 +171,24 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
     log.info("wrote %s (%s filter, threshold %.3f sigma)", out, det.filter, det.thresh_sigma)
     return out
 
+
+def bench(config_dir: str | Path, nickname: str, out: str | Path | None = None, size: int = 4096,
+          nodes: list[tuple[str, int, float]] | None = None, threads: list[int] | None = None,
+          regions: str | None = "auto") -> Path:
+    """onecat.bench on one window of an aperpy detection group (exact filter, as `build`): the threads and strip_rows
+    for the whole mosaic on each node. Default output: <catalog dir>/bench/; returns the path of bench.json."""
+    from onecat.bench import run_bench, write_bench
+    from onecat.noisemaps import load_bands
+
+    acfg = load_config(config_dir)
+    cfg, seg_cfg = detection_params(acfg, DetectConfig(), SegmentConfig())
+    bands, files, g_path = group_inputs(acfg, nickname, None)
+    missing = [f for pair in files.values() for f in pair if not Path(f).exists()]
+    if missing:
+        raise FileNotFoundError(f"native images and weights not found: {missing}")
+    b, _ = load_bands(files, {k: k for k in files}, regions, g_path.parent)
+    res = run_bench(b, default_bank(bands), cfg, seg_cfg, size=size, nodes=nodes, threads=threads)
+    paths = write_bench(res, Path(out) if out is not None else g_path.parent / "bench")
+    log.info("wrote %s", ", ".join(str(p) for p in paths))
+    return paths[0]
+

@@ -41,7 +41,11 @@ fi
 step() { echo "$(date -u +%FT%TZ) === $*"; /usr/bin/time -v $PY "$@"; }
 for s in $STEPS; do
   case $s in
-    detect) step $APERPY/src/build_detection.py $CONFIG_DIR ACS+WEBB ;;
+    detect) # onecat's own CLI first (the same build as build_detection.py's method 'onecat', with onecat's log:
+            # INFO lines in this job log, DEBUG in the file); build_detection.py then finds G and its products and
+            # builds the rest (the native noise-equal stack)
+            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --log $V/onecat_detect_$SLURM_JOB_ID.log
+            step $APERPY/src/build_detection.py $CONFIG_DIR ACS+WEBB ;;
     phot)   step $APERPY/src/source_extract.py $CONFIG_DIR ACS+WEBB f444w
             step $APERPY/src/combine_catalogs_kronlike.py $CONFIG_DIR ACS+WEBB f444w
             step $APERPY/src/make_supercatalog.py $CONFIG_DIR ACS+WEBB f444w ;;
