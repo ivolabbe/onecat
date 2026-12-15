@@ -5,8 +5,8 @@ from onecat.inject.completeness import InjectConfig, completeness, logistic_fit
 from onecat.inject.design import block_ids, empty_positions, n_block_columns, train_test_split, uniform_positions
 from onecat.inject.outskirts import induced_detections, outskirt_fraction
 from onecat.inject.population import PopulationMix
-from onecat.inject.render import render_angular_source, render_source, render_unit_pair
+from onecat.inject.render import render_angular_source, render_source, render_unit_bands, render_unit_pair
 
-__all__ = ["InjectConfig", "PopulationMix", "block_ids", "completeness", "empty_positions", "induced_detections", "logistic_fit",
-           "n_block_columns", "outskirt_fraction", "render_angular_source", "render_source", "render_unit_pair",
-           "train_test_split", "uniform_positions"]
+__all__ = ["InjectConfig", "PopulationMix", "block_ids", "completeness", "empty_positions", "induced_detections",
+           "logistic_fit", "n_block_columns", "outskirt_fraction", "render_angular_source", "render_source",
+           "render_unit_bands", "render_unit_pair", "train_test_split", "uniform_positions"]

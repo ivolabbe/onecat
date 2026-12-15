@@ -12,7 +12,8 @@
 #   sbatch --export=ALL,STEPS=detect code/onecat/examples/uds/run_catalog.sbatch
 #   sbatch --dependency=afterok:<detect job> --export=ALL,STEPS=phot code/onecat/examples/uds/run_catalog.sbatch
 # CONFIG_DIR (default code/onecat/examples/uds) selects the config: examples/uds (aperpy's Kron rule) or
-# examples/uds/abckron (ABC-Kron totals on the NIRCam Kron stack).
+# examples/uds/abckron (ABC-Kron totals on the NIRCam Kron stack; its version directory onecat-abckron-v01 shares the
+# detection of onecat-v01: SHARE_DETECTION=/fred/oz030/ilabbe/minerva/UDS/onecat-v01, STEPS=phot).
 set -euo pipefail
 STEPS=${STEPS:-"detect phot"}
 V=$PWD
@@ -21,7 +22,7 @@ CONFIG_DIR=${CONFIG_DIR:-$CODE/onecat/examples/uds}
 module purge >/dev/null 2>&1
 module load gcccore/13.3.0 python/3.12.3
 PY=${UDS_VENV:-/fred/oz030/ilabbe/minerva/UDS/venv-onecat}/bin/python
-export PYTHONPATH=$CODE/onecat/src:$CODE/aperpy/src
+export PYTHONPATH=$CODE/onecat/src:$CODE/aperpy/src:$CODE/abckron/src
 export APERPY=$CODE/aperpy/
 export UDS_VERSION=$(basename $V) UDS_RUNS=$(dirname $(dirname $V))/
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK MKL_NUM_THREADS=$SLURM_CPUS_PER_TASK OPENBLAS_NUM_THREADS=$SLURM_CPUS_PER_TASK
@@ -30,6 +31,13 @@ echo "$(date -u +%FT%TZ) job $SLURM_JOB_ID on $(hostname), steps: $STEPS, config
 cat $CODE/CODE_VERSIONS.txt
 $PY -c "import numpy, astropy, photutils, sep, onecat; print('numpy', numpy.__version__, 'astropy', astropy.__version__, 'photutils', photutils.__version__, 'sep', sep.__version__, 'onecat', onecat.__file__)"
 bash $CODE/onecat/examples/uds/prep_uds.sh
+if [ -n "${SHARE_DETECTION:-}" ]; then           # catalog 2: link catalog 1's onecat detection products (files only, so
+  src=$SHARE_DETECTION/catalogs/ACS+WEBB_onecat  # that aperpy writes this version's photometry here)
+  dst=$V/catalogs/ACS+WEBB_onecat
+  mkdir -p $dst
+  for f in $src/ACS+WEBB_onecat* $src/regions; do ln -sfn $f $dst/$(basename $f); done
+  echo "linked the detection of $SHARE_DETECTION: $(ls $dst | wc -l) entries"
+fi
 step() { echo "$(date -u +%FT%TZ) === $*"; /usr/bin/time -v $PY "$@"; }
 for s in $STEPS; do
   case $s in

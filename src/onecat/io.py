@@ -72,9 +72,21 @@ def write_detection(det: DetectionImage, path: str | Path, header: fits.Header |
     sibling(path, "_meta.json").write_text(json.dumps(meta, indent=1))
 
 
-def read_detection(path: str | Path) -> DetectionImage:
-    """The DetectionImage written by write_detection (images memory-mapped where possible)."""
+def read_detection(path: str | Path, images: bool = True) -> DetectionImage:
+    """The DetectionImage written by write_detection (images memory-mapped where possible).
+
+    Args:
+        images: False: the meta only (noise factors, kernels, null table, thresholds, templates), with empty images,
+            for windowed rebuilds (DetectionImage.build(..., like=)) that do not need G of the field.
+    """
     gz = str(path).endswith(".gz")
+    empty = np.zeros((0, 0), np.float32)
+
+    def image(suffix: str) -> np.ndarray:
+        if not images:
+            return empty
+        return fits.getdata(path) if suffix == "" else fits.getdata(sibling(path, suffix + (".gz" if gz else "")))
+
     meta = json.loads(sibling(path, "_meta.json").read_text())
     exact = meta.get("filter", "stack") == "exact"
     extra = {}
@@ -88,11 +100,11 @@ def read_detection(path: str | Path) -> DetectionImage:
                      "null_union": ((null if meta["combine"] == "union" else None) if nu is None
                                     else NullTable(np.array(nu["stat"]), np.array(nu["g"]))),
                      "flux_scale": None if meta.get("flux_scale") is None else np.array(meta["flux_scale"]),
-                     "smax": fits.getdata(sibling(path, "_snr.fits" + (".gz" if gz else "")))}
+                     "smax": image("_snr.fits")}
     return DetectionImage(
-        g=fits.getdata(path),
-        kmax=fits.getdata(sibling(path, "_template.fits" + (".gz" if gz else ""))),
-        bits=fits.getdata(sibling(path, "_flags.fits" + (".gz" if gz else ""))),
+        g=image(""),
+        kmax=image("_template.fits"),
+        bits=image("_flags.fits"),
         bank=[Template(t["name"], np.array(t["weights"]), t.get("prior", 1.0)) for t in meta["templates"]],
         bands=meta["bands"],
         noise=[NoiseFactors(np.array(n["thresholds"]), np.array(n["factors"]),

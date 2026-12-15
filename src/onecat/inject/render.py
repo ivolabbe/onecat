@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import warnings
+from collections.abc import Sequence
 
 import astropy.units as u
 import numpy as np
@@ -359,18 +360,31 @@ def render_unit_pair(kind: str, re_pix: float, n: float, q: float, theta: float,
     Returns:
         (model on the detection image, model on the Kron image), per unit total flux.
     """
+    return tuple(render_unit_bands(kind, re_pix, n, q, theta, x, y, shape, (psf_native, psf_matched)))
+
+
+def render_unit_bands(kind: str, re_pix: float, n: float, q: float, theta: float, x: float, y: float,
+                      shape: tuple[int, int], psfs: Sequence[np.ndarray]) -> list[np.ndarray]:
+    """Unit-total model of one injection convolved with each of several PSFs (e.g. every native band's for a
+    multi-band detection image, then the matched one for the Kron image): render_unit_pair for any number of PSFs,
+    with the Sersic profile rendered once.
+
+    Returns:
+        One stamp per PSF, per unit total flux, in the order of psfs.
+    """
     if kind == "point":
-        return (render_source(psf_native, shape, x, y, 0.0), render_source(psf_matched, shape, x, y, 0.0))
+        return [render_source(p, shape, x, y, 0.0) for p in psfs]
     if kind != "sersic":
         raise ValueError(f"kind must be 'point' or 'sersic', got {kind!r}")
     _check_source(x, y, re_pix, n, q, theta)
     if re_pix == 0:
         raise ValueError("a Sersic injection needs re_pix > 0")
     intrinsic = _intrinsic(shape[0], shape[1], x, y, re_pix, n, q, theta, 3)
-    return tuple(_convolve_same(intrinsic, (psf_native, psf_matched)))
+    return _convolve_same(intrinsic, tuple(psfs))
 
 
 _PSF_FFT: dict[tuple, np.ndarray] = {}
+PSF_FFT_CACHE = 64      # kernel transforms kept: every band's PSF of a multi-band image (24 at MINERVA-UDS) and more
 
 
 def _convolve_same(image: np.ndarray, kernels: tuple[np.ndarray, ...]) -> list[np.ndarray]:
@@ -383,7 +397,7 @@ def _convolve_same(image: np.ndarray, kernels: tuple[np.ndarray, ...]) -> list[n
         key = (hashlib.blake2b(np.ascontiguousarray(k, np.float64).tobytes(), digest_size=16).digest(), k.shape,
                tuple(fshape))
         if key not in _PSF_FFT:
-            if len(_PSF_FFT) > 16:
+            if len(_PSF_FFT) > PSF_FFT_CACHE:
                 _PSF_FFT.clear()
             _PSF_FFT[key] = sp_fft.rfftn(np.asarray(k, np.float64), fshape)
         out.append(key)

@@ -2,8 +2,8 @@
 # Links the MINERVA-UDS n3.0 inputs into the aperpy layout of config.py (OzStar). Usage: bash prep_uds.sh
 #   external/uds_<band>_sci.fits, _wht.fits    native background-subtracted mosaics (uncompressed: memory-mapped by onecat)
 #   external/uds_<band>_exp.fits.gz            grizli exposure-time maps (aperpy USE_EXPTIME)
-#   output/uds_<band>_{sci,wht}_f444w-matched.fits.gz   the v1.2 PSF-matched mosaics the v1.3 catalog was photometered
-#                                              on (aperpy's convolve_images.py is not run)
+#   output/uds_<band>_{sci,wht}_f444w-matched.fits   the v1.2 PSF-matched mosaics the v1.3 catalog was photometered on,
+#                                              unzipped by gunzip_matched.sbatch (aperpy's convolve_images.py is not run)
 #   intermediate/PSF/<band>_psf.fits, intermediate/kernels/<band>_kernel.fits   v1.3 empirical PSFs and matching kernels
 #   output/star_masks/<PROJECT>_<VERSION>_<band>_starmask_dilated.fits.gz        v1.3 star masks, reused by aperpy
 set -euo pipefail
@@ -21,8 +21,9 @@ for f in $M/uds-grizli-v8.0-minerva-v3.0-40mas-*_sci_bkgsub.fits; do
   ln -sf $f $W/external/uds_${band}_sci.fits
   ln -sf $M/${root}_wht.fits $W/external/uds_${band}_wht.fits
   ln -sf $M/${root}_exp.fits.gz $W/external/uds_${band}_exp.fits.gz
-  ln -sf $UDS_ROOT/psf_matched_v1.2/${root}_sci_f444w-matched.fits.gz $W/output/uds_${band}_sci_f444w-matched.fits.gz
-  ln -sf $UDS_ROOT/psf_matched_v1.2/${root}_wht_f444w-matched.fits.gz $W/output/uds_${band}_wht_f444w-matched.fits.gz
+  mroot=$(echo $root | sed 's/f150w2-//')                          # matched F162M: ...-f162m_drc (no f150w2-)
+  ln -sf $UDS_ROOT/psf_matched_v1.2/${mroot}_sci_f444w-matched.fits $W/output/uds_${band}_sci_f444w-matched.fits
+  ln -sf $UDS_ROOT/psf_matched_v1.2/${mroot}_wht_f444w-matched.fits $W/output/uds_${band}_wht_f444w-matched.fits
   ln -sf $R/star_masks/MINERVA-UDS_n3.0_v1.3_${band}_starmask_dilated.fits.gz \
          $W/output/star_masks/MINERVA-UDS_${VERSION}_${band}_starmask_dilated.fits.gz
   n=$((n + 1))

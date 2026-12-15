@@ -63,7 +63,7 @@ DIR_PSFS = os.path.join(WORKING_DIR, 'intermediate/PSF/')
 DIR_KERNELS = os.path.join(WORKING_DIR, 'intermediate/kernels/')
 DIR_CATALOGS = os.path.join(WORKING_DIR, 'catalogs/')
 DIR_CONFIG = os.path.dirname(os.path.abspath(__file__))   # onecat
-IS_COMPRESSED = True # outputs files as .gz
+IS_COMPRESSED = False # outputs files as .gz   # onecat: uncompressed, memory-mapped by onecat and ABC-Kron's workers
 
 USE_EXPTIME = True # use exposure time maps to get median exposure time for each source
 

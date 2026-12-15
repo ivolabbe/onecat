@@ -22,12 +22,22 @@ PKGS="numpy==2.5.5 scipy==1.18.1 astropy==8.0.3 matplotlib tqdm==4.67.1 alive-pr
       scikit-image==0.25.2 opencv-python-headless==4.10.0.84 shapely==2.2.0 pyia"
 module purge >/dev/null 2>&1
 if [ "$STEP" = download ]; then
-  module load python/3.11.3
+  module load gcc/12.3.0 python/3.11.3
   mkdir -p $WHEELS
-  python3 -m pip download -d $WHEELS --only-binary=:all: --implementation cp --python-version 3.12 --abi cp312 --abi abi3 --abi none \
-    --platform manylinux_2_28_x86_64 --platform manylinux_2_17_x86_64 --platform manylinux2014_x86_64 \
-    --platform any $PKGS pip setuptools wheel
-  python3 -m pip download -d $WHEELS --no-deps "regionmap @ git+https://github.com/ivolabbe/regionmap.git"
+  export PIP_REQUIRE_VIRTUALENV=false
+  WHL="--only-binary=:all: --implementation cp --python-version 3.12 --abi cp312 --abi abi3 --abi none
+       --platform manylinux_2_28_x86_64 --platform manylinux_2_17_x86_64 --platform manylinux2014_x86_64 --platform any"
+  # per package: wheels for CPython 3.12 with their dependencies; a package (or dependency) without such a wheel
+  # falls back to its source distribution (no dependencies), which the build step compiles
+  for pkg in $PKGS pip setuptools wheel cython; do
+    python3 -m pip download -q -d $WHEELS $WHL "$pkg" && continue
+    echo "no wheel for $pkg or a dependency: wheel without dependencies, then the missing ones as source"
+    python3 -m pip download -q -d $WHEELS $WHL --no-deps "$pkg" || python3 -m pip download -q -d $WHEELS --no-deps --no-binary=:all: "$pkg"
+  done
+  for sdist in grapheme==0.6.0; do                      # dependencies published as source only (alive-progress)
+    python3 -m pip download -q -d $WHEELS --no-deps --no-binary=:all: "$sdist"
+  done
+  python3 -m pip download -q -d $WHEELS --no-deps "regionmap @ git+https://github.com/ivolabbe/regionmap.git"
   ls $WHEELS | wc -l
 elif [ "$STEP" = build ]; then
   module load gcccore/13.3.0 python/3.12.3
