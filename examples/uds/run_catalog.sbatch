@@ -1,0 +1,43 @@
+#!/bin/bash
+#SBATCH --job-name=uds-onecat
+#SBATCH --partition=milan
+#SBATCH --time=2-00:00:00
+#SBATCH --cpus-per-task=32
+#SBATCH --mem=250G
+#SBATCH --output=%x_%j.log
+# The MINERVA-UDS catalog with onecat detection and aperpy's photometry (latest aperpy with the onecat connector), from
+# the aperpy config alone: STEPS=detect (build_detection.py: onecat G, threshold, segmentation, objects; the native
+# noise-equal stack for ABC-Kron) or STEPS=phot (source_extract.py, combine_catalogs_kronlike.py, make_supercatalog.py),
+# or both (default). Run from the version directory, e.g. /fred/oz030/ilabbe/minerva/UDS/onecat-v01:
+#   sbatch --export=ALL,STEPS=detect code/onecat/examples/uds/run_catalog.sbatch
+#   sbatch --dependency=afterok:<detect job> --export=ALL,STEPS=phot code/onecat/examples/uds/run_catalog.sbatch
+# CONFIG_DIR (default code/onecat/examples/uds) selects the config: examples/uds (aperpy's Kron rule) or
+# examples/uds/abckron (ABC-Kron totals on the NIRCam Kron stack).
+set -euo pipefail
+STEPS=${STEPS:-"detect phot"}
+V=$PWD
+CODE=$V/code
+CONFIG_DIR=${CONFIG_DIR:-$CODE/onecat/examples/uds}
+module purge >/dev/null 2>&1
+module load gcccore/13.3.0 python/3.12.3
+PY=${UDS_VENV:-/fred/oz030/ilabbe/minerva/UDS/venv-onecat}/bin/python
+export PYTHONPATH=$CODE/onecat/src:$CODE/aperpy/src
+export APERPY=$CODE/aperpy/
+export UDS_VERSION=$(basename $V) UDS_RUNS=$(dirname $(dirname $V))/
+export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK MKL_NUM_THREADS=$SLURM_CPUS_PER_TASK OPENBLAS_NUM_THREADS=$SLURM_CPUS_PER_TASK
+export MPLBACKEND=Agg
+echo "$(date -u +%FT%TZ) job $SLURM_JOB_ID on $(hostname), steps: $STEPS, config $CONFIG_DIR"
+cat $CODE/CODE_VERSIONS.txt
+$PY -c "import numpy, astropy, photutils, sep, onecat; print('numpy', numpy.__version__, 'astropy', astropy.__version__, 'photutils', photutils.__version__, 'sep', sep.__version__, 'onecat', onecat.__file__)"
+bash $CODE/onecat/examples/uds/prep_uds.sh
+step() { echo "$(date -u +%FT%TZ) === $*"; /usr/bin/time -v $PY "$@"; }
+for s in $STEPS; do
+  case $s in
+    detect) step $APERPY/src/build_detection.py $CONFIG_DIR ACS+WEBB ;;
+    phot)   step $APERPY/src/source_extract.py $CONFIG_DIR ACS+WEBB f444w
+            step $APERPY/src/combine_catalogs_kronlike.py $CONFIG_DIR ACS+WEBB f444w
+            step $APERPY/src/make_supercatalog.py $CONFIG_DIR ACS+WEBB f444w ;;
+    *) echo "unknown step $s"; exit 1 ;;
+  esac
+done
+echo "$(date -u +%FT%TZ) done"

@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=uds-fetch-v1p3
-#SBATCH --partition=datamover
-#SBATCH --nodelist=data-mover04   # dave2 (also in datamover) cannot resolve ws-uv.canfar.net (2026-12-15)
+#SBATCH --partition=datamover   # the login environment sets SBATCH_PARTITION=milan, which overrides this line:
+#                                 submit with sbatch -p datamover (milan nodes have no internet)
 #SBATCH --time=23:00:00
 #SBATCH --mem=2G
 #SBATCH --cpus-per-task=2
@@ -10,7 +10,7 @@
 #   psf_matched_v1.2/   the 29 bands PSF-matched to F444W, sci and wht (minerva/uds/mosaics/nircam/n3.0/psf_matched/v1.2)
 #   release_v1.3/       the n3.0_v1.3 ACS+WEBB SUPER catalog, segmentation map, star masks, PSFs and README
 #   mosaics/            grizli's exposure-time maps (*_exp.fits.gz) next to the native mosaics (aperpy USE_EXPTIME)
-# Run from minerva-uds-n3.0/ on OzStar: sbatch fetch_uds_v1p3.sbatch
+# Run from minerva-uds-n3.0/ on OzStar: sbatch -p datamover fetch_uds_v1p3.sbatch
 set -u
 V=/fred/oz030/ilabbe/mophongo/bin/venv-vos/bin
 M=arc:projects/minerva/uds/mosaics/nircam/n3.0/psf_matched/v1.2
@@ -45,8 +45,13 @@ fetch() {   # fetch <source> <destination directory>: skip a file already copied
   $V/vcp "$src" "$dst/" || echo "FAILED $name"
 }
 
+NPAR=${NPAR:-4}   # parallel vcp streams: one stream from CANFAR runs at about 2 MB/s
 cd $ROOT/psf_matched_v1.2
-for f in $($V/vls $M 2>/dev/null | grep -v WARNING | grep 'f444w-matched.fits.gz$'); do fetch "$M/$f" .; done
+for f in $($V/vls $M 2>/dev/null | grep -v WARNING | grep 'f444w-matched.fits.gz$'); do
+  while [ $(jobs -rp | wc -l) -ge $NPAR ]; do wait -n; done
+  fetch "$M/$f" . &
+done
+wait
 
 cd $ROOT/release_v1.3
 fetch $C/README_n3.0_v1.3.txt .

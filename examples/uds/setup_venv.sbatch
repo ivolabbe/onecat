@@ -1,25 +1,39 @@
 #!/bin/bash
 #SBATCH --job-name=uds-venv
-#SBATCH --partition=datamover
-#SBATCH --nodelist=data-mover04   # dave2 (also in datamover) cannot resolve ws-uv.canfar.net (2026-12-15)
 #SBATCH --time=02:00:00
-#SBATCH --mem=4G
 #SBATCH --cpus-per-task=2
 #SBATCH --output=venv_%j.log
-# The Python environment of the onecat UDS run (datamover: the only partition with internet). Third-party packages only:
-# onecat and aperpy come from the run version's code/ directory (PYTHONPATH in the job scripts).
-# Versions: onecat's tested stack (numpy, scipy, astropy) and aperpy's requirements.txt pins at ff13c26 otherwise.
-# Run from /fred/oz030/ilabbe/minerva/UDS: sbatch onecat-v01/code/onecat/examples/uds/setup_venv.sbatch
+# The Python environment of the onecat UDS run, in two steps, because only the datamover nodes have internet and they
+# lack the compute nodes' Python 3.12 module:
+#   STEP=download (datamover, Python 3.11 with pip): wheels for CPython 3.12 / manylinux into $WHEELS
+#   STEP=build    (milan, module python/3.12.3, no internet): the venv from $WHEELS only
+# Third-party packages only: onecat and aperpy come from the run version's code/ directory (PYTHONPATH in the job
+# scripts). Versions: onecat's tested stack (numpy, scipy, astropy) and aperpy's requirements.txt pins at ff13c26.
+# Run from /fred/oz030/ilabbe/minerva/UDS (the login environment sets SBATCH_PARTITION=milan, so give -p):
+#   sbatch -p datamover --mem=1500M --export=ALL,STEP=download onecat-v01/code/onecat/examples/uds/setup_venv.sbatch
+#   sbatch -p milan --mem=8G --dependency=afterok:<id> --export=ALL,STEP=build onecat-v01/code/onecat/examples/uds/setup_venv.sbatch
 set -euo pipefail
+STEP=${STEP:?STEP=download or STEP=build}
+ROOT=/fred/oz030/ilabbe/minerva/UDS
+WHEELS=${UDS_WHEELS:-$ROOT/wheels-py312}
+VENV=${UDS_VENV:-$ROOT/venv-onecat}
+PKGS="numpy==2.5.5 scipy==1.18.1 astropy==8.0.3 matplotlib tqdm==4.67.1 alive-progress==3.2.0 astroquery==0.4.9.post1
+      photutils==3.0.0 regions==0.10 sep==1.4.1 astro-sedpy==0.3.2 extinction==0.4.7 sfdmap2==0.2.2.post3
+      scikit-image==0.25.2 opencv-python-headless==4.10.0.84 shapely==2.2.0 pyia"
 module purge >/dev/null 2>&1
-module load gcccore/13.3.0 python/3.12.3
-VENV=${UDS_VENV:-/fred/oz030/ilabbe/minerva/UDS/venv-onecat}
-[ -x $VENV/bin/python ] || python -m venv $VENV
-$VENV/bin/python -m pip install --upgrade pip wheel
-$VENV/bin/python -m pip install \
-  numpy==2.5.5 scipy==1.18.1 astropy==8.0.3 matplotlib tqdm==4.67.1 alive-progress==3.2.0 \
-  astroquery==0.4.9.post1 photutils==3.0.0 regions==0.10 sep==1.4.1 astro-sedpy==0.3.2 extinction==0.4.7 \
-  sfdmap2==0.2.2.post3 scikit-image==0.25.2 opencv-python-headless==4.10.0.84 shapely==2.2.0 pyia \
-  "regionmap @ git+https://github.com/ivolabbe/regionmap.git"
-$VENV/bin/python -m pip freeze > $VENV/requirements_frozen.txt
-$VENV/bin/python -c "import numpy, astropy, photutils, sep, regions, sfdmap2, extinction, astroquery, shapely, regionmap; print('imports ok')"
+if [ "$STEP" = download ]; then
+  module load python/3.11.3
+  mkdir -p $WHEELS
+  python3 -m pip download -d $WHEELS --only-binary=:all: --implementation cp --python-version 3.12 --abi cp312 --abi abi3 --abi none \
+    --platform manylinux_2_28_x86_64 --platform manylinux_2_17_x86_64 --platform manylinux2014_x86_64 \
+    --platform any $PKGS pip setuptools wheel
+  python3 -m pip download -d $WHEELS --no-deps "regionmap @ git+https://github.com/ivolabbe/regionmap.git"
+  ls $WHEELS | wc -l
+elif [ "$STEP" = build ]; then
+  module load gcccore/13.3.0 python/3.12.3
+  [ -x $VENV/bin/python ] || python -m venv $VENV
+  $VENV/bin/python -m pip install --no-index --find-links $WHEELS --upgrade pip wheel setuptools
+  $VENV/bin/python -m pip install --no-index --find-links $WHEELS $PKGS regionmap
+  $VENV/bin/python -m pip freeze > $VENV/requirements_frozen.txt
+  $VENV/bin/python -c "import numpy, astropy, photutils, sep, regions, sfdmap2, extinction, astroquery, shapely, regionmap; print('imports ok')"
+fi

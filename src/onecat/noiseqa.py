@@ -39,7 +39,6 @@ from onecat.noisecheck import (
     RegionStats,
     checkerboard,
     half_errors,
-    joint_regions,
     region_stats,
     smoothed_snr,
     tile_labels,
@@ -48,6 +47,12 @@ from onecat.noisecheck import (
 log = logging.getLogger(__name__)
 
 TILE = 128            # px: tile of the residual maps
+PREVIEW = 1024        # px: the larger side of the label maps kept for the figures
+
+
+def preview_step(shape: tuple[int, int]) -> int:
+    """Every how many pixels the label maps are kept (at most PREVIEW on the larger side)."""
+    return max(1, max(shape) // PREVIEW)
 
 
 @dataclass
@@ -56,7 +61,8 @@ class RowQA:
 
     Attributes:
         name: band name, "stack" or "G".
-        labels: the regions of the row (band: overlap regions, weight classes or one region; stacks: joint regions).
+        labels: the regions of the row (band: overlap regions, weight classes or one region; stacks: joint regions),
+            every PREVIEW-th pixel (preview_step), for the maps.
         before, after: RegionStats per region of z before and after the model (stacks: after only; before None).
         tiles_before, tiles_after: the same per tile.
         wht_region, wht_tile: median weight on the blank pixels of each region and tile (stacks: the mean of the
@@ -125,7 +131,8 @@ def _row(name: str, z_after: np.ndarray, z_before: np.ndarray | None, labels: np
     for key, lab, k in (("regions", labels, min_pixels), ("tiles", tiles, tile_min)):
         e = half_errors(z_after, lab, blank, half, k // 2)             # of half a region: sqrt(2) x that of a region
         stat[key] = {q: None if v is None else round(v / np.sqrt(2), 2 if q == "width_pct" else 4) for q, v in e.items()}
-    return RowQA(stat=stat, name=name, labels=labels, before=before, after=after, tiles_before=t_before, tiles_after=t_after,
+    step = preview_step(labels.shape)
+    return RowQA(stat=stat, name=name, labels=np.ascontiguousarray(labels[::step, ::step]), before=before, after=after, tiles_before=t_before, tiles_after=t_after,
                  wht_region=_medians(weight, labels, blank, after.ids),
                  wht_tile=_medians(weight, tiles, blank, t_after.ids),
                  factor=None if factor is None else _medians(factor, labels, blank, after.ids),
@@ -153,7 +160,16 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
     n_cov = np.zeros(shape, np.int16)
     total = np.zeros(shape, np.float32)
     rel_w = np.zeros(shape, np.float32)
-    labels_b = []
+    joint_code = np.zeros(shape, np.int64)              # a running hash of the bands' labels (int64 arithmetic wraps)
+    no_region = np.zeros(shape, bool)
+
+    def band_labels(i: int, cov: np.ndarray, wht: np.ndarray) -> np.ndarray:
+        nf = noise[i]
+        if nf.region_factors is not None:
+            return bands.region_window(i)
+        if len(nf.thresholds):
+            return np.where(cov, np.digitize(np.where(cov, wht, 0.0), nf.thresholds), -1)
+        return np.where(cov, 0, -1)
 
     def z_after(i: int) -> np.ndarray:
         sci, wht = bands.read_band(i)
@@ -163,24 +179,25 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
 
     for i in range(n):                                   # the stack, without keeping every band's z in memory
         sci, wht = bands.read_band(i)
-        nf = noise[i]
         cov = (wht > 0) & np.isfinite(wht) & np.isfinite(sci)
         cov_any |= cov
         n_cov += cov
         total += np.where(cov, z_after(i), 0.0).astype(np.float32)
         rel_w += np.where(cov, wht / np.median(wht[cov]), 0.0).astype(np.float32)
-        if nf.region_factors is not None:
-            labels_b.append(bands.region_window(i))
-        elif len(nf.thresholds):
-            labels_b.append(np.where(cov, np.digitize(np.where(cov, wht, 0.0), nf.thresholds), -1))
-        else:
-            labels_b.append(np.where(cov, 0, -1))
+        lab = band_labels(i, cov, wht)
+        no_region |= lab < 0
+        with np.errstate(over="ignore"):
+            joint_code *= np.int64(1_000_003)
+            joint_code += np.maximum(lab, 0).astype(np.int64) + 1
+        del lab
     rel_w = np.where(n_cov > 0, rel_w / np.maximum(n_cov, 1), np.nan).astype(np.float32)
     stack = np.where(n_cov > 0, total / np.sqrt(np.maximum(n_cov, 1)), 0.0).astype(np.float32)
     del total
     valid = footprint_inner(cov_any, EDGE)
     sky_mask = blank_sky(stack if g is None else g, valid, high=mask_sigma).mask
-    joint = joint_regions(labels_b)
+    joint = np.full(shape, -1, np.int64)               # one label per distinct combination (noisecheck.joint_regions)
+    joint[~no_region] = np.unique(joint_code[~no_region], return_inverse=True)[1]
+    del joint_code
     rows = []
     for i, name in enumerate(bands.names):
         sci, wht = bands.read_band(i)
@@ -195,7 +212,7 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
         factor = np.where(cov, rms * np.sqrt(np.where(cov, wht, 0.0)), np.nan)
         bg = background_map(nf, reg, shape, wht)
         sky = None if bg is None else smoothed_snr(np.where(cov, bg, 0.0), rms, kernels[i])
-        rows.append(_row(name, z, z0, labels_b[i], blank, tiles, wht, min_pixels, tile_min, factor, sky))
+        rows.append(_row(name, z, z0, band_labels(i, cov, wht), blank, tiles, wht, min_pixels, tile_min, factor, sky))
     stack_valid = sky_mask & (n_cov == n)
     rows.append(_row("stack", stack, None, joint, stack_valid, tiles, rel_w, min_pixels, tile_min))
     if g is not None:
@@ -230,12 +247,11 @@ def maps_figure(qa: NoiseQA, path: str | Path, title: str = "") -> Path:
     rows = qa.rows
     fig, axes = plt.subplots(len(rows), 4, figsize=(13, 3.1 * len(rows)), squeeze=False, constrained_layout=True)
     tl = tile_labels(qa.shape, qa.tile)[::qa.tile, ::qa.tile]
-    step = max(1, max(qa.shape) // 1024)
     for ax_row, r in zip(axes, rows, strict=True):
         for ax in ax_row:
             ax.set_xticks([])
             ax.set_yticks([])
-        lab = r.labels[::step, ::step]
+        lab = r.labels
         if r.factor is not None and len(r.after.ids):
             im = ax_row[0].imshow(r.after.paint(lab, r.factor), origin="lower", cmap=seq, interpolation="nearest")
             fig.colorbar(im, ax=ax_row[0], shrink=0.8, label="rms x sqrt(wht)")
