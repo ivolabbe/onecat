@@ -43,9 +43,13 @@ if [ "$STEP" = download ]; then
   ls $WHEELS | wc -l
 elif [ "$STEP" = build ]; then
   module load gcccore/13.3.0 python/3.12.3
+  # the login profile's modules (python 3.11, hatchling, poetry) leave their site-packages on PYTHONPATH; pip would
+  # count those as installed and leave them out of the venv
+  export PYTHONPATH= PYTHONNOUSERSITE=1
   [ -x $VENV/bin/python ] || python -m venv $VENV
   $VENV/bin/python -m pip install --no-index --find-links $WHEELS --upgrade pip wheel setuptools
   $VENV/bin/python -m pip install --no-index --find-links $WHEELS $PKGS regionmap
+  $VENV/bin/python -m pip check
   $VENV/bin/python -m pip freeze > $VENV/requirements_frozen.txt
-  $VENV/bin/python -c "import numpy, astropy, photutils, sep, regions, sfdmap2, extinction, astroquery, shapely, regionmap; print('imports ok')"
+  $VENV/bin/python -c "import numpy, astropy, photutils, sep, regions, sfdmap2, extinction, astroquery, shapely, regionmap, geopandas, skimage, cv2, alive_progress, sedpy, pyia; print('imports ok')"
 fi

@@ -22,7 +22,7 @@ CONFIG_DIR=${CONFIG_DIR:-$CODE/onecat/examples/uds}
 module purge >/dev/null 2>&1
 module load gcccore/13.3.0 python/3.12.3
 PY=${UDS_VENV:-/fred/oz030/ilabbe/minerva/UDS/venv-onecat}/bin/python
-export PYTHONPATH=$CODE/onecat/src:$CODE/aperpy/src:$CODE/abckron/src
+export PYTHONPATH=$CODE/onecat/src:$CODE/aperpy/src:$CODE/abckron/src PYTHONNOUSERSITE=1   # replaces the login modules' path
 export APERPY=$CODE/aperpy/
 export UDS_VERSION=$(basename $V) UDS_RUNS=$(dirname $(dirname $V))/
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK MKL_NUM_THREADS=$SLURM_CPUS_PER_TASK OPENBLAS_NUM_THREADS=$SLURM_CPUS_PER_TASK
