@@ -45,7 +45,8 @@ def test_detection_qa_writes_figures_and_tables(tmp_path):
     bands = qa_bands(n=256)
     det = DetectionImage.build(bands, default_bank(NAMES), DetectConfig(null_draws=100, region_min_pixels=3000))
     paths = detection_qa(bands, det, tmp_path / "qa", tile=64)
-    assert {p.name for p in paths} == {"noise_qa_maps.png", "noise_qa_wht.png", "noise_qa.ecsv", "noise_qa.json"}
+    assert {p.name for p in paths} == {"noise_qa_maps.png", "noise_qa_wht.png", "noise_qa.ecsv", "noise_qa.json",
+                                       *(f"noise_qa_{n}.png" for n in (*NAMES, "stack", "G"))}
     doc = json.loads((tmp_path / "qa" / "noise_qa.json").read_text())
     assert set(doc["rows"]) == {*NAMES, "stack", "G"}
     from astropy.table import Table

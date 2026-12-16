@@ -17,6 +17,7 @@ noise_qa computes it; write_noise_qa writes:
                         kernel scale) per region, and the residual width and offset per tile
     noise_qa_wht.png    per band and stack (rows): width and offset against the weight (stacks: the mean of the
                         bands' weights over their medians), per region before and after the model and per tile after
+    noise_qa_<name>.png one per band, the stack and G: the same four maps, large enough to show every tile
     noise_qa.ecsv       the numbers: one row per band or stack, kind (region or tile) and id
     noise_qa.json       per band and stack: the spread of width and offset over regions and tiles
 
@@ -259,58 +260,79 @@ def _plt():
     return plt()
 
 
-def maps_figure(qa: NoiseQA, path: str | Path, title: str = "") -> Path:
-    """noise_qa_maps.png: per row the model's factor and sky per region, the residual width and offset per tile."""
+def _map_panels(fig, axs, r: RowQA, qa: NoiseQA, tl: np.ndarray, size: int = 9) -> None:
+    """The four maps of one row: the model's factor (or relative weight) and sky (or offset) per region, the residual
+    width and offset per tile."""
     plt = _plt()
     cmap = plt.get_cmap("RdBu_r").with_extremes(bad="#d9d9d9")
     seq = plt.get_cmap("viridis").with_extremes(bad="#d9d9d9")
+    for ax in axs:
+        ax.set_xticks([])
+        ax.set_yticks([])
+    lab = r.labels
+    if r.factor is not None and len(r.after.ids):
+        im = axs[0].imshow(r.after.paint(lab, r.factor), origin="lower", cmap=seq, interpolation="nearest")
+        fig.colorbar(im, ax=axs[0], shrink=0.8, label="rms x sqrt(wht)")
+        axs[0].set_title(f"{r.name.upper()}: noise factor per region", fontsize=size)
+    else:
+        w = r.after.paint(lab, r.wht_region) if len(r.after.ids) else None
+        if w is not None:
+            im = axs[0].imshow(w, origin="lower", cmap=seq, interpolation="nearest")
+            fig.colorbar(im, ax=axs[0], shrink=0.8, label="mean weight / median")
+        axs[0].set_title(f"{r.name}: relative weight per joint region", fontsize=size)
+    if r.sky is not None and len(r.after.ids):
+        im = axs[1].imshow(r.after.paint(lab, r.sky), origin="lower", cmap=cmap, vmin=-0.3, vmax=0.3,
+                           interpolation="nearest")
+        fig.colorbar(im, ax=axs[1], shrink=0.8, label="sky subtracted (sigma)")
+        axs[1].set_title(f"sky per region: rms {np.nanstd(r.sky):.3f} sigma", fontsize=size)
+    elif len(r.after.ids):
+        im = axs[1].imshow(r.after.paint(lab, r.after.offset), origin="lower", cmap=cmap, vmin=-0.15, vmax=0.15,
+                           interpolation="nearest")
+        fig.colorbar(im, ax=axs[1], shrink=0.8, label="offset (sigma)")
+        s = r.after.summary()
+        axs[1].set_title(f"offset per region: mean {s['offset_mean']:+.3f}, rms {s['offset_rms']:.3f}", fontsize=size)
+    t = r.tiles_after
+    if len(t.ids):
+        s = t.summary()
+        im = axs[2].imshow(100 * t.paint(tl, t.width - 1), origin="lower", cmap=cmap, vmin=-15, vmax=15,
+                           interpolation="nearest")
+        fig.colorbar(im, ax=axs[2], shrink=0.8, label="width - 1 (%)")
+        st = (r.stat or {}).get("tiles", {})
+        axs[2].set_title(f"width per {qa.tile} px tile: median {s['width_median']:.3f},\nrms "
+                         f"{s['width_rms_pct']}% (statistical {st.get('width_pct')}%)", fontsize=size)
+        im = axs[3].imshow(t.paint(tl, t.offset), origin="lower", cmap=cmap, vmin=-0.3, vmax=0.3,
+                           interpolation="nearest")
+        fig.colorbar(im, ax=axs[3], shrink=0.8, label="offset (sigma)")
+        axs[3].set_title(f"offset per tile: mean {s['offset_mean']:+.3f},\nrms {s['offset_rms']:.3f} "
+                         f"(statistical {st.get('offset')})", fontsize=size)
+
+
+def maps_figure(qa: NoiseQA, path: str | Path, title: str = "") -> Path:
+    """noise_qa_maps.png: per row the model's factor and sky per region, the residual width and offset per tile."""
+    plt = _plt()
     rows = qa.rows
     fig, axes = plt.subplots(len(rows), 4, figsize=(13, 3.1 * len(rows)), squeeze=False, constrained_layout=True)
     tl = tile_labels(qa.shape, qa.tile)[::qa.tile, ::qa.tile]
     for ax_row, r in zip(axes, rows, strict=True):
-        for ax in ax_row:
-            ax.set_xticks([])
-            ax.set_yticks([])
-        lab = r.labels
-        if r.factor is not None and len(r.after.ids):
-            im = ax_row[0].imshow(r.after.paint(lab, r.factor), origin="lower", cmap=seq, interpolation="nearest")
-            fig.colorbar(im, ax=ax_row[0], shrink=0.8, label="rms x sqrt(wht)")
-            ax_row[0].set_title(f"{r.name.upper()}: noise factor per region", fontsize=9)
-        else:
-            w = r.after.paint(lab, r.wht_region) if len(r.after.ids) else None
-            if w is not None:
-                im = ax_row[0].imshow(w, origin="lower", cmap=seq, interpolation="nearest")
-                fig.colorbar(im, ax=ax_row[0], shrink=0.8, label="mean weight / median")
-            ax_row[0].set_title(f"{r.name}: relative weight per joint region", fontsize=9)
-        if r.sky is not None and len(r.after.ids):
-            im = ax_row[1].imshow(r.after.paint(lab, r.sky), origin="lower", cmap=cmap, vmin=-0.3, vmax=0.3,
-                                  interpolation="nearest")
-            fig.colorbar(im, ax=ax_row[1], shrink=0.8, label="sky subtracted (sigma)")
-            ax_row[1].set_title(f"sky per region: rms {np.nanstd(r.sky):.3f} sigma", fontsize=9)
-        elif len(r.after.ids):
-            im = ax_row[1].imshow(r.after.paint(lab, r.after.offset), origin="lower", cmap=cmap, vmin=-0.15,
-                                  vmax=0.15, interpolation="nearest")
-            fig.colorbar(im, ax=ax_row[1], shrink=0.8, label="offset (sigma)")
-            s = r.after.summary()
-            ax_row[1].set_title(f"offset per region: mean {s['offset_mean']:+.3f}, rms {s['offset_rms']:.3f}",
-                                fontsize=9)
-        t = r.tiles_after
-        if len(t.ids):
-            s = t.summary()
-            im = ax_row[2].imshow(100 * t.paint(tl, t.width - 1), origin="lower", cmap=cmap, vmin=-15, vmax=15,
-                                  interpolation="nearest")
-            fig.colorbar(im, ax=ax_row[2], shrink=0.8, label="width - 1 (%)")
-            st = (r.stat or {}).get("tiles", {})
-            ax_row[2].set_title(f"width per {qa.tile} px tile: median {s['width_median']:.3f},\nrms "
-                                f"{s['width_rms_pct']}% (statistical {st.get('width_pct')}%)", fontsize=9)
-            im = ax_row[3].imshow(t.paint(tl, t.offset), origin="lower", cmap=cmap, vmin=-0.3, vmax=0.3,
-                                  interpolation="nearest")
-            fig.colorbar(im, ax=ax_row[3], shrink=0.8, label="offset (sigma)")
-            ax_row[3].set_title(f"offset per tile: mean {s['offset_mean']:+.3f},\nrms {s['offset_rms']:.3f} "
-                                f"(statistical {st.get('offset')})", fontsize=9)
+        _map_panels(fig, ax_row, r, qa, tl)
     fig.suptitle(title, fontsize=10)
     path = Path(path)
     fig.savefig(path, dpi=90)
+    plt.close(fig)
+    return path
+
+
+def row_figure(qa: NoiseQA, r: RowQA, path: str | Path, title: str = "") -> Path:
+    """noise_qa_<name>.png: the four maps of one band (or the stack, or G), each large enough to show every tile."""
+    plt = _plt()
+    ny, nx = qa.shape
+    w = 7.0
+    fig, axes = plt.subplots(2, 2, figsize=(2 * w + 1.5, 2 * w * ny / nx + 1.2), constrained_layout=True)
+    tl = tile_labels(qa.shape, qa.tile)[::qa.tile, ::qa.tile]
+    _map_panels(fig, axes.ravel(), r, qa, tl, size=11)
+    fig.suptitle(f"{title}: {r.name}" if title else r.name, fontsize=12)
+    path = Path(path)
+    fig.savefig(path, dpi=110)
     plt.close(fig)
     return path
 
@@ -391,10 +413,12 @@ def qa_table(qa: NoiseQA):
 
 
 def write_noise_qa(qa: NoiseQA, out: str | Path, title: str = "", meta: dict | None = None) -> list[Path]:
-    """Write noise_qa_maps.png, noise_qa_wht.png, noise_qa.ecsv and noise_qa.json into `out`."""
+    """Write noise_qa_maps.png, noise_qa_wht.png, one noise_qa_<name>.png per band (and the stack and G),
+    noise_qa.ecsv and noise_qa.json into `out`."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     paths = [maps_figure(qa, out / "noise_qa_maps.png", title), wht_figure(qa, out / "noise_qa_wht.png", title)]
+    paths += [row_figure(qa, r, out / f"noise_qa_{r.name}.png", title) for r in qa.rows]
     t = qa_table(qa)
     t.write(out / "noise_qa.ecsv", overwrite=True)
     doc = {**(meta or {}), "tile": qa.tile, "rows": {r.name: r.summary() for r in qa.rows}}
