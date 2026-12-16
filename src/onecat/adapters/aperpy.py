@@ -153,7 +153,8 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
         region: (x0, y0, width, height) in mosaic pixels: a section (exact filter), written into its own directory.
         total_image: also write the flux stack F and its error next to G (onecat.totals.write_total_image).
         p_astro: the catalog threshold's probability that the faintest detections are real (cat_cfg.p_astro). None:
-            the group's 'onecat_p_astro' in the config, else cat_cfg's (0.8).
+            the group's 'onecat_p_astro' in the config, else cat_cfg's (0.8). The group's 'onecat_debug_products' =
+            True sets cat_cfg.debug_products (onecat.debug).
         kron_image: also write aperpy's combined Kron image (write_kron_image), PSF-matched to `kernel` (default the
             config's MATCH_BAND); whole mosaics only. None: the group's 'onecat_kron_image' in the config, else False
             (so that an aperpy run, which calls build with the config alone, writes it too).
@@ -211,6 +212,8 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
     p_astro = p_astro if p_astro is not None else group_option(acfg, nickname, "onecat_p_astro", None)
     if cat_cfg is not None and p_astro is not None:
         cat_cfg = replace(cat_cfg, p_astro=float(p_astro))
+    if cat_cfg is not None and group_option(acfg, nickname, "onecat_debug_products", False):
+        cat_cfg = replace(cat_cfg, debug_products=True)
     out.parent.mkdir(parents=True, exist_ok=True)
     if cat_cfg is None:
         det = DetectionImage.build(b, templates, cfg, kernels=kern)

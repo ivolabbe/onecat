@@ -100,3 +100,27 @@ def test_completeness_over_several_stacks():
     assert len(res) == 2 * 2 * 2 and set(res["stack"]) == set(stacks)
     bright = res[res["mag"] == 20.0]
     assert bright["detected"].all()
+
+
+def test_debug_products(tmp_path):
+    """CatalogConfig(debug_products=True) writes the negated G, G's blank sky and per band the S/N, noise factor and
+    sky next to G, each on G's grid."""
+    from astropy.io import fits
+
+    from onecat import DetectConfig, SegmentConfig, default_bank
+    from onecat.pipeline import CatalogConfig, make_catalog
+
+    from conftest import BANDS, mock_bands
+
+    rng = np.random.default_rng(5)
+    bands, _ = mock_bands(rng, (128, 140), sources=[(60, 70, [40.0] * len(BANDS))])
+    run = make_catalog(bands, default_bank(bands.names), DetectConfig(null_draws=100), SegmentConfig(),
+                       CatalogConfig(debug_products=True), path=tmp_path / "g.fits")
+    dbg = tmp_path / "g_debug"
+    names = {p.name for p in dbg.glob("*.fits")}
+    assert {"g_negated.fits", "g_blank_sky.fits"} <= names
+    assert {f"{b}_snr.fits" for b in bands.names} | {f"{b}_noise_factor.fits" for b in bands.names} <= names
+    neg = fits.getdata(dbg / "g_negated.fits")
+    assert neg.shape == run.det.g.shape and not np.array_equal(neg, run.det.g)
+    f = fits.getdata(dbg / f"{bands.names[-1]}_noise_factor.fits")
+    assert np.isfinite(f).any() and np.nanmedian(f) > 0

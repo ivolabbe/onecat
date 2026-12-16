@@ -51,6 +51,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="use the older rule instead: largest negated/data fraction in the faintest x2 of det_snr")
     a.add_argument("--aper-diam", type=float, default=CatalogConfig.aper_diam_pix, help="aperture diameter (px)")
     a.add_argument("--image-only", action="store_true", help="write G only, at --thresh (no purity threshold, no catalog)")
+    a.add_argument("--debug-products", action="store_true",
+                   help="also write the intermediate images into <G>_debug/: G of the negated data, G's blank-sky mask, "
+                        "per band the matched-filter S/N, the noise factor and the sky (onecat.debug)")
     a.add_argument("--noise-qa", choices=("sample", "full", "off"), default=CatalogConfig.noise_qa,
                    help="noise QA next to G: none (default: onecat noise-qa runs it afterwards on its own), two 4096 px "
                         "windows with the most overlap regions, or the whole image (a check; nothing downstream reads it)")
@@ -140,10 +143,10 @@ def main(argv: list[str] | None = None) -> int:
                            combine=args.combine, null="mc" if args.filter == "exact" else "keff")
         build(args.config_dir, args.nickname, args.kernel, cfg,
               None if args.image_only else (
-                  CatalogConfig(aper_diam_pix=args.aper_diam, noise_qa=args.noise_qa)
+                  CatalogConfig(aper_diam_pix=args.aper_diam, noise_qa=args.noise_qa, debug_products=args.debug_products)
                   if args.max_false is None
                   else CatalogConfig(rule="faint_fraction", max_false=args.max_false, aper_diam_pix=args.aper_diam,
-                                     noise_qa=args.noise_qa)),
+                                     noise_qa=args.noise_qa, debug_products=args.debug_products)),
               kernels=args.kernels, re_arcsec=args.re_arcsec, kernel_fwhm=args.kernel_fwhm,
               regions={"none": None, None: "auto"}.get(args.regions, args.regions), bank=args.bank,
               region=tuple(args.region) if args.region else None, total_image=args.total_image,

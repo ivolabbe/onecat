@@ -56,6 +56,8 @@ class CatalogConfig:
         noise_qa: the noise QA written next to G (onecat.noiseqa.detection_qa): "off" (default: run it afterwards on
             its own, onecat noise-qa), "sample" (two 4096 px windows with the most overlap regions; an image no larger
             than that: all of it) or "full".
+        debug_products: also write the intermediate images (onecat.debug: G of the negated data, G's blank-sky mask, per
+            band the matched-filter S/N after the noise model, the noise factor and the sky) into <G>_debug/.
     """
 
     rule: str = "pastro"
@@ -64,6 +66,7 @@ class CatalogConfig:
     scan_sigma: float = 3.0
     aper_diam_pix: float = 8.0
     noise_qa: str = "off"
+    debug_products: bool = False
 
 
 @dataclass
@@ -175,6 +178,11 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
         log.info("wrote %s and its segmap, catalog and purity table", path)
         from onecat.noiseqa import detection_qa
 
+        if cat_cfg.debug_products:
+            from onecat.debug import write_debug_products
+
+            with step(log, "debug products"):
+                write_debug_products(bands, det, sibling(path, "_debug"), header)
         with step(log, f"noise QA ({cat_cfg.noise_qa})"):
             detection_qa(bands, det, sibling(path, "_noise_qa"), mode=cat_cfg.noise_qa)
     return CatalogRun(det=det, segmap=seg.segmap, catalog=cat, purity=pur)

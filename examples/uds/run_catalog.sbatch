@@ -43,6 +43,9 @@ SECTION=${SECTION:-"13500 13500 2048 2048"}
 # NOISE_QA: the detect step's noise QA, off (default), sample (two 4096 px windows) or full; STEPS=qa runs it on its own
 # afterwards (QA_MODE full, the default: the whole mosaic; or sample), e.g. STEPS="detect qa"
 NOISE_QA=${NOISE_QA:-off}
+# DEBUG_PRODUCTS=1: onecat also writes its intermediate images into catalogs/ACS+WEBB_onecat/ACS+WEBB_onecat_debug/
+# (onecat.debug: negated G, G's blank sky, per band the S/N, noise factor and sky; about 12 bytes per pixel per band)
+DEBUG_ARG=${DEBUG_PRODUCTS:+--debug-products}
 QA_MODE=${QA_MODE:-full}
 export MPLBACKEND=Agg
 echo "$(date -u +%FT%TZ) job $SLURM_JOB_ID on $(hostname), steps: $STEPS, config $CONFIG_DIR, bank ${BANK:-config}"
@@ -63,13 +66,13 @@ for s in $STEPS; do
   case $s in
     onecat) # onecat alone: G, threshold, segmentation, objects, flags, catalog and aperpy's Kron image (all in
             # catalogs/ACS+WEBB_onecat/), with onecat's log (INFO lines in this job log, DEBUG in the file)
-            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --strip-rows $STRIP_ROWS $BANK_ARG --noise-qa $NOISE_QA \
+            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --strip-rows $STRIP_ROWS $BANK_ARG --noise-qa $NOISE_QA $DEBUG_ARG \
                  --kron-image --kernel f444w --log $V/onecat_detect_$SLURM_JOB_ID.log ;;
     apdetect) # aperpy's build_detection.py: finds onecat's products (method 'onecat', OVERWRITE False) and builds
             # the rest
             step $APERPY/src/build_detection.py $CONFIG_DIR ACS+WEBB ;;
     detect) # both of the above
-            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --strip-rows $STRIP_ROWS $BANK_ARG --noise-qa $NOISE_QA \
+            step -m onecat.cli aperpy $CONFIG_DIR ACS+WEBB --strip-rows $STRIP_ROWS $BANK_ARG --noise-qa $NOISE_QA $DEBUG_ARG \
                  --kron-image --kernel f444w --log $V/onecat_detect_$SLURM_JOB_ID.log
             step $APERPY/src/build_detection.py $CONFIG_DIR ACS+WEBB ;;
     section) # onecat on a section (SECTION), with the flux stack and the noise QA of the whole section: a check
