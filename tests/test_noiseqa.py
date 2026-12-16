@@ -85,3 +85,18 @@ def test_noise_qa_leaves_out_a_band_without_data():
     qa = noise_qa(empty, noise, [*det.kernels, det.kernels[0]], det.g, tile=64, min_pixels=3000)
     assert [r.name for r in qa.rows] == [*NAMES, "stack", "G"]
     assert qa.row("stack").summary()["regions"]["width_median"] is not None    # joint regions without the empty band
+
+
+def test_joint_regions_where_a_band_covers_part_of_the_image():
+    """A band that covers only part of the image (a medium band) splits the joint regions where it has data and leaves
+    the rest to the other bands, so the stack has per-region statistics everywhere."""
+    bands = qa_bands(n=256)
+    det = DetectionImage.build(bands, default_bank(NAMES), DetectConfig(null_draws=100, region_min_pixels=3000))
+    scis, whts = zip(*(bands.read_band(i) for i in range(len(NAMES))))
+    part = np.zeros_like(whts[0])
+    part[:, :96] = whts[0][:, :96]                     # the third band covers the left 96 columns only
+    sub = Bands.from_arrays(dict(zip(NAMES, scis)), whts={NAMES[0]: whts[0], NAMES[1]: whts[1], NAMES[2]: part},
+                            regions={b: bands.region_window(i) for i, b in enumerate(NAMES)})
+    qa = noise_qa(sub, det.noise, det.kernels, det.g, tile=64, min_pixels=1500)
+    ids = qa.row("stack").after.ids
+    assert len(ids) > 3          # the bands' three regions, split by the third band's edge

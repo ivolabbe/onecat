@@ -174,7 +174,8 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
     def band_labels(i: int, cov: np.ndarray, wht: np.ndarray) -> np.ndarray:
         nf = noise[i]
         if nf.region_factors is not None:
-            return bands.region_window(i)
+            reg = bands.region_window(i)                # a band without a map is one region
+            return np.where(cov, 0 if reg is None else reg, -1)
         if len(nf.thresholds):
             return np.where(cov, np.digitize(np.where(cov, wht, 0.0), nf.thresholds), -1)
         return np.where(cov, 0, -1)
@@ -199,10 +200,10 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
         total += z
         rel_w += rel
         if has[i]:                                      # a band without data does not split the joint regions
-            no_region |= lab < 0
-            with np.errstate(over="ignore"):
-                joint_code *= np.int64(1_000_003)
-                joint_code += np.maximum(lab, 0).astype(np.int64) + 1
+            no_region |= cov & (lab < 0)                # data but no region; outside its coverage a band adds the
+            with np.errstate(over="ignore"):            # code of "no coverage" (lab -1), so joint regions are the
+                joint_code *= np.int64(1_000_003)       # combinations of the bands' regions where they have data
+                joint_code += lab.astype(np.int64) + 2
         del lab
     rel_w = np.where(n_cov > 0, rel_w / np.maximum(n_cov, 1), np.nan).astype(np.float32)
     stack = np.where(n_cov > 0, total / np.sqrt(np.maximum(n_cov, 1)), 0.0).astype(np.float32)
@@ -232,7 +233,7 @@ def noise_qa(bands: Bands, noise: Sequence[NoiseFactors], kernels: Sequence[np.n
     if not has.all():
         log.warning("noise QA: no data in %s: left out", ", ".join(b for b, h in zip(bands.names, has) if not h))
     rows = list(thread_map(band_row, [int(i) for i in np.flatnonzero(has)], n_band_threads(bands.npix)))
-    stack_valid = sky_mask & (n_cov == has.sum())
+    stack_valid = sky_mask & (n_cov > 0)              # the stack is unit normal for any number of bands
     rows.append(_row("stack", stack, None, joint, stack_valid, tiles, rel_w, min_pixels, tile_min))
     if g is not None:
         rows.append(_row("G", g, None, joint, sky_mask, tiles, rel_w, min_pixels, tile_min))
