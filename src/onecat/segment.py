@@ -47,12 +47,18 @@ def segment(image: np.ndarray, thresh: float, cfg: SegmentConfig = SegmentConfig
     """Segmentation of a pre-smoothed image at an absolute threshold; non-finite pixels are masked.
 
     cfg.backend "sep": sep.extract without a filter (the release). "saddle": saddle-point peaks (saddle_peaks) and a
-    watershed of the pixels above the threshold.
+    watershed of the pixels above the threshold. These are the detection segments; cfg.thresh_seg is not applied here
+    (the catalog's segments grow in onecat.pipeline.make_catalog, grow_segmentation).
     """
     if cfg.backend == "saddle":
         return _segment_saddle(image, thresh, cfg)
-    if cfg.backend != "sep":
-        raise ValueError(f"unknown segmentation backend {cfg.backend!r} (sep or saddle)")
+    if cfg.backend == "sep":
+        return _segment_sep(image, thresh, cfg)
+    raise ValueError(f"unknown segmentation backend {cfg.backend!r} (sep or saddle)")
+
+
+def _segment_sep(image: np.ndarray, thresh: float, cfg: SegmentConfig) -> Segmentation:
+    """sep.extract on the pre-smoothed image, no filter."""
     import sep
 
     sep.set_extract_pixstack(max(sep.get_extract_pixstack(), min(image.size, 50_000_000)))
@@ -64,6 +70,36 @@ def segment(image: np.ndarray, thresh: float, cfg: SegmentConfig = SegmentConfig
                                   deblend_cont=cfg.deblend_cont, clean=cfg.clean, clean_param=cfg.clean_param,
                                   segmentation_map=True)
     return Segmentation(segmap=segmap.astype(np.int32), objects=Table(objects))
+
+
+def grow_segmentation(image: np.ndarray, seg: Segmentation, thresh_seg: float, thresh: float,
+                      shape_image: np.ndarray | None = None) -> Segmentation:
+    """Grow every segment down to thresh_seg: a watershed of -image from the segments, over the pixels >= thresh_seg.
+
+    Detection and deblending stay at `thresh`: the labels, their number and their order are unchanged, and a blob
+    above thresh_seg without a segment gets no label. Two neighbors split at the saddle between them. The pixels of
+    the original segments stay in them. x, y, a, b, theta and npix of the objects are measured on the grown segments
+    with the pixel values of shape_image (default `image`; a linear image such as the S/N of the winning template
+    avoids the compression of G at low values), as SEP does; the other columns (flux, peak, ...) stay those of the
+    detection segment.
+    """
+    from skimage.segmentation import watershed
+
+    if not thresh_seg < thresh:
+        raise ValueError(f"thresh_seg {thresh_seg} must be below the detection threshold {thresh}")
+    finite = np.isfinite(image)
+    with np.errstate(invalid="ignore"):
+        mask = (finite & (image >= thresh_seg)) | (seg.segmap > 0)
+    segmap = watershed(-np.where(finite, image, 0.0), seg.segmap, mask=mask, connectivity=2).astype(np.int32)
+    shape = image if shape_image is None else shape_image
+    peaks = np.column_stack([seg.objects["ypeak"], seg.objects["xpeak"]]).astype(np.int64)
+    new = _saddle_objects(np.where(np.isfinite(shape), shape, 0.0), thresh_seg, segmap, peaks)
+    objects = seg.objects.copy()
+    for col in ("x", "y", "a", "b", "theta", "npix"):
+        objects[col] = new[col].astype(objects[col].dtype)
+    log.debug("grown to %.2f sigma: %d segments, %d -> %d pixels", thresh_seg, len(objects),
+              np.count_nonzero(seg.segmap), np.count_nonzero(segmap))
+    return Segmentation(segmap=segmap, objects=objects)
 
 
 def saddle_peaks(image: np.ndarray, thresh: float, saddle_min: float = 2.0, saddle_fraction: float = 0.1) -> np.ndarray:

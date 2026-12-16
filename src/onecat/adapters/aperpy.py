@@ -144,7 +144,8 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
           cat_cfg: CatalogConfig | None = CatalogConfig(), seg_cfg: SegmentConfig = SegmentConfig(),
           kernels: str = "gauss", re_arcsec: float = 0.07, kernel_fwhm: float | None = None,
           regions: str | None = "auto", bank: str | None = None, region: tuple[int, int, int, int] | None = None,
-          total_image: bool = False, kron_image: bool | None = None, p_astro: float | None = None) -> Path:
+          total_image: bool = False, kron_image: bool | None = None, p_astro: float | None = None,
+          thresh_seg: float | None = None) -> Path:
     """Build and write the detection products of an aperpy detection group; returns the path of G.
 
     Args:
@@ -155,6 +156,9 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
         p_astro: the catalog threshold's probability that the faintest detections are real (cat_cfg.p_astro). None:
             the group's 'onecat_p_astro' in the config, else cat_cfg's (0.8). The group's 'onecat_debug_products' =
             True sets cat_cfg.debug_products (onecat.debug).
+        thresh_seg: grow the catalog's segments down to this G (sigma; SegmentConfig.thresh_seg), so that the
+            segmentation map and the shapes aperpy reads depend less on the detection threshold. None: the group's
+            'onecat_thresh_seg' in the config, else seg_cfg's (default None: the detection segments).
         kron_image: also write aperpy's combined Kron image (write_kron_image), PSF-matched to `kernel` (default the
             config's MATCH_BAND); whole mosaics only. None: the group's 'onecat_kron_image' in the config, else False
             (so that an aperpy run, which calls build with the config alone, writes it too).
@@ -214,6 +218,9 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
         cat_cfg = replace(cat_cfg, p_astro=float(p_astro))
     if cat_cfg is not None and group_option(acfg, nickname, "onecat_debug_products", False):
         cat_cfg = replace(cat_cfg, debug_products=True)
+    thresh_seg = thresh_seg if thresh_seg is not None else group_option(acfg, nickname, "onecat_thresh_seg", None)
+    if thresh_seg is not None:
+        seg_cfg = replace(seg_cfg, thresh_seg=float(thresh_seg))
     out.parent.mkdir(parents=True, exist_ok=True)
     if cat_cfg is None:
         det = DetectionImage.build(b, templates, cfg, kernels=kern)

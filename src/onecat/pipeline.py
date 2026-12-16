@@ -34,7 +34,7 @@ from onecat.logs import step
 from onecat.noise import NoiseFactors, rescaled_rms
 from onecat.parallel import describe, n_band_threads, thread_map
 from onecat.purity import negated_snr, purity_table, threshold_for_pastro, threshold_for_purity
-from onecat.segment import segment
+from onecat.segment import grow_segmentation, segment
 from onecat.significance import gaussianize
 from onecat.templates import Template
 
@@ -153,18 +153,31 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
     del scan                                                                           # images before the build
     det = DetectionImage.build(bands, bank, like=like)
     with step(log, "SEP at the threshold"):
-        seg = segment(det.g, det.thresh_sigma, seg_cfg)
+        det_seg = segment(det.g, det.thresh_sigma, seg_cfg)
+    seg = det_seg
+    if seg_cfg.thresh_seg is not None:
+        # the catalog's segments grow down to thresh_seg; detection and the det_* columns stay on det_seg. Shapes on
+        # the S/N of the winning template where the detection image keeps it (exact filter), else on G
+        with step(log, f"segments grown to {seg_cfg.thresh_seg:g} sigma on G"):
+            seg = grow_segmentation(det.g, det_seg, seg_cfg.thresh_seg, det.thresh_sigma, det.smax)
+        log.info("segments grown to %g sigma: %d -> %d pixels (x %.2f); median npix %.0f -> %.0f",
+                 seg_cfg.thresh_seg, np.count_nonzero(det_seg.segmap), np.count_nonzero(seg.segmap),
+                 np.count_nonzero(seg.segmap) / max(np.count_nonzero(det_seg.segmap), 1),
+                 np.median(det_seg.objects["npix"]) if len(det_seg) else 0,
+                 np.median(seg.objects["npix"]) if len(seg) else 0)
     o = seg.objects
     cat = Table({"id": np.arange(1, len(o) + 1, dtype=np.int32), "x": o["x"], "y": o["y"], "a": o["a"], "b": o["b"],
                  "theta": o["theta"], "npix": o["npix"]})
     if bands.wcs is not None and bands.wcs.has_celestial:
         cat["ra"], cat["dec"] = bands.wcs.celestial.all_pix2world(np.asarray(o["x"]), np.asarray(o["y"]), 0)
     with step(log, "detection columns and aperture photometry"):
-        cat = hstack([cat, detection_columns(seg.segmap, det, seg_cfg.minarea, cfg.use_snr),
+        cat = hstack([cat, detection_columns(det_seg.segmap, det, seg_cfg.minarea, cfg.use_snr),
                       aperture_photometry(bands, det.noise, o["x"], o["y"], cat_cfg.aper_diam_pix)], join_type="exact")
     cat.meta.update(THRESH=round(det.thresh_sigma, 4), SNRTHR=round(float(det.thresh_flag), 4), FILTER=det.filter,
                     COMBINE=det.combine, THRRULE=cat_cfg.rule, PASTRO=cat_cfg.p_astro, MAXFALSE=cat_cfg.max_false, APERDIAM=cat_cfg.aper_diam_pix,
                     NTEMPL=len(det.bank), TEMPLS=",".join(det.names))
+    if seg_cfg.thresh_seg is not None:
+        cat.meta["THRSEG"] = round(float(seg_cfg.thresh_seg), 4)   # segments grown to this G; det_* on the detection ones
     if np.isfinite(det.k_eff):                                   # the "mc" null of the exact filter has no K_eff
         cat.meta["KEFF"] = round(det.k_eff, 4)
     log.info("catalog: %d sources at %.3f sigma on G (det_snr %.3f); faint false fraction at the threshold %.3f",

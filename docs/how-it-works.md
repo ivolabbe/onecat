@@ -93,6 +93,16 @@ For each segment onecat measures:
 and one aperture flux per band (8 px diameter). aperpy reads the segmentation map and objects and measures the full
 photometry on them ([onecat with aperpy](aperpy.md)).
 
+Optionally the segments then grow down to a lower level of G (`SegmentConfig.thresh_seg`, `--thresh-seg`, or the
+aperpy group key `onecat_thresh_seg`; off by default): each segment takes the pixels down to that level around it, a
+watershed that splits neighbors at the saddle between them, and x, y, a, b, theta and npix are measured again on it
+(on the S/N of the winning template where the detection image keeps it). The detections, their order and the `det_*`
+columns stay those of the threshold; only the segmentation map and the shapes change. A grown segment no longer
+depends on where detection stopped: on a 1024² UDS section, |a(T)/a(T+1) − 1| has median 0.105 for the detection
+segments and 0.000 grown to 1.5σ (20% of the sources still change by more than 1%, next to a neighbor detected at T
+only; `validation/seg_grow.py`). At 1.5σ faint segments also take connected noise, so their a grows by a median 2.3x
+(det_snr 5–7); check the level against injected sources before using it.
+
 ## 7. Optional products
 
 | product | option |

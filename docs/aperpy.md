@@ -35,6 +35,7 @@ Optional onecat keys in the detection group:
 | `'onecat_p_astro'` | 0.8 | the probability that the faintest detections are real |
 | `'onecat_kron_image'` | `False` | onecat also writes aperpy's Kron image (below) |
 | `'onecat_debug_products'` | `False` | onecat also writes its intermediate images |
+| `'onecat_thresh_seg'` | `None` | grow the segments aperpy reads down to this G (sigma); detections unchanged |
 
 ## Two ways to run them
 

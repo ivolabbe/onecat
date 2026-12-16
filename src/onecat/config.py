@@ -109,6 +109,11 @@ class SegmentConfig:
         saddle_min: saddle backend: a peak is a separate source only if the image drops by at least
             max(saddle_min, saddle_fraction * peak) between it and every brighter source (in sigma of G).
         saddle_fraction: saddle backend: the drop as a fraction of the peak height.
+        thresh_seg: None (default): the catalog's segments are the detection segments. A threshold on G (sigma)
+            below the detection threshold: the catalog's segments grow down to it (segment.grow_segmentation, in
+            pipeline.make_catalog), so that their extent and shape (x, y, a, b, theta, npix) depend less on the
+            detection threshold. Detection, deblending, the det_* columns, the purity threshold and the injections
+            stay at the detection threshold.
     """
 
     minarea: int = 3
@@ -119,3 +124,4 @@ class SegmentConfig:
     backend: str = "sep"
     saddle_min: float = 2.0
     saddle_fraction: float = 0.1
+    thresh_seg: float | None = None
