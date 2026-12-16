@@ -121,7 +121,8 @@ def blank_sky(image: np.ndarray, valid: np.ndarray, low: float = CLIP_LOW, high:
     Args:
         image: The image (e.g. a smoothed S/N); its values outside `valid` are not used.
         valid: Pixels that may be measured (data, away from the edges).
-        low, high: Clips below and above the median, in units of the width.
+        low: Clip below the median, in units of the width.
+        high: Clip above the median, in units of the width.
         grow: Pixels by which both clips grow (scipy binary_dilation, cross-shaped steps).
         max_pass: Passes after pass 0.
         tol: Relative change of the width at which the passes stop.

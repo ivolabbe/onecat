@@ -1,0 +1,23 @@
+# Release notes
+
+## 0.1 (in preparation)
+
+The first release: onecat runs the MINERVA-UDS detection for aperpy.
+
+- **Detection.** Exact filter (per-band matched filters on the native bands, Lang & Hogg 2026) over an SED template
+  bank (`sed`) or one flat f_ν template on the JWST bands (`jwst_flat`); G from the statistic's distribution on
+  Gaussian noise; per-template flag bits.
+- **Noise.** Noise factor and sky per exposure overlap region of every band, at the detection kernel's scale (region
+  maps from regionmap); the sky subtracted for detection only. Other models: depth classes, the weight map, aperpy's.
+- **Threshold.** From the negated data: the faintest catalog entries are real with probability p_astro (0.8).
+- **aperpy.** `onecat aperpy` and aperpy's detection method `'onecat'` (`src/onecat_detection.py` in aperpy); the
+  group keys `onecat_bank`, `onecat_p_astro`, `onecat_kron_image`, `onecat_debug_products`; onecat can write aperpy's
+  Kron image with its noise per region.
+- **Checks.** Noise QA per region and per tile, in the run or afterwards (`onecat noise-qa`); intermediate images
+  (`--debug-products`); sections (`--region`); a leveled log with the code version.
+- **Speed and memory.** Bands, strips, regions and templates in threads; bands at once chosen from the memory limit;
+  32-bit images; strips for the local steps; `onecat bench`.
+- **Examples.** `examples/aperpy` (both ways on a mock, the cost against aperpy), `examples/uds` (the MINERVA-UDS
+  run on a SLURM cluster), `examples/end_to_end`, `examples/noise_maps`, `examples/noise_check`,
+  `examples/detection_strategies`.
+- **Install** from the repository: `pip install git+https://github.com/ivolabbe/onecat.git`.

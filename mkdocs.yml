@@ -1,0 +1,86 @@
+site_name: onecat
+site_description: One catalog is all you need. Multi-band detection with measured purity, for aperpy and beyond.
+repo_url: https://github.com/ivolabbe/onecat
+repo_name: ivolabbe/onecat
+edit_uri: edit/main/docs/
+copyright: onecat, MIT license
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - search.highlight
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: {icon: material/brightness-7, name: Dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: {icon: material/brightness-4, name: Light mode}
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Install: install.md
+      - Quick start: quickstart.md
+  - Guide:
+      - How onecat works: how-it-works.md
+      - onecat with aperpy: aperpy.md
+      - Outputs: outputs.md
+      - Speed and memory: performance.md
+      - Checks, logs and QA: qa.md
+      - Examples: examples.md
+  - Reference:
+      - Command line: cli.md
+      - Configuration: configuration.md
+      - Python API: api.md
+  - Background:
+      - Method and statistics: method.md
+      - Lang & Hogg (2026) notes: lang_hogg_2026.md
+      - Design decisions: DESIGN.md
+      - Requirements: REQUIREMENTS.md
+      - Release notes: release-notes.md
+
+exclude_docs: |
+  *.py
+  __pycache__/
+
+not_in_nav: |
+  /artifact/**
+  /atlas/**
+  /manual/**
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+
+plugins:
+  - search
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            show_source: false
+            show_root_heading: true
+            show_root_full_path: false
+            members_order: source
+            heading_level: 3
+            filters: ["!^_"]
+            merge_init_into_class: true
+            show_signature_annotations: true
+            separate_signature: true
+
+hooks:
+  - docs/hooks.py

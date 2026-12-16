@@ -10,7 +10,8 @@ photometry and total fluxes stay in aperpy and ABC-Kron, which read onecat's pro
 
 ![One catalog, samples selected after the fact by their SED bits, and one simulation per sample](docs/img/select_after_the_fact.png)
 
-Manual with the data flow of onecat, aperpy and ABC-Kron: [docs/manual/index.html](docs/manual/index.html).
+Manual: `docs/` (MkDocs; `pip install -e ".[docs]" && mkdocs serve`, built on Read the Docs from `.readthedocs.yaml`).
+The data flow of onecat, aperpy and ABC-Kron on one page: [docs/manual/index.html](docs/manual/index.html).
 
 ## Install
 
@@ -226,8 +227,7 @@ bands. Outside 22.5-28.5 AB the shares of the nearest bin are used. The table is
 ## Tests
 
 ```bash
-pytest            # 33 tests on mock images
+pytest            # about 265 tests on mock images, a few minutes
 ```
 
-Method: `docs/method.md`. Validation: `docs/validation.md`. Requirements and design: `docs/REQUIREMENTS.md`,
-`docs/DESIGN.md`.
+Method: `docs/method.md`. Requirements and design: `docs/REQUIREMENTS.md`, `docs/DESIGN.md`.
