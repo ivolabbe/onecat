@@ -36,7 +36,8 @@ cd /fred/oz030/ilabbe/minerva/UDS
 sbatch -p datamover --mem=1500M --export=ALL,STEP=download onecat-v01/code/onecat/examples/uds/setup_venv.sbatch
 sbatch -p milan --mem=8G --dependency=afterok:<id> --export=ALL,STEP=build onecat-v01/code/onecat/examples/uds/setup_venv.sbatch
 
-# code: onecat, aperpy and abckron in <version>/code/ (rsync; CODE_VERSIONS.txt records the commits)
+# code: onecat, aperpy and abckron in <version>/code/ (rsync; CODE_VERSIONS.txt records the commits; write the
+# commit to code/onecat/src/CODE_VERSION, which onecat's log header reads in a copy without git)
 cd onecat-v01
 bash code/onecat/examples/uds/prep_uds.sh                   # links (also run by every job)
 ../venv-onecat/bin/python code/onecat/examples/uds/fetch_gaia.py code/onecat/examples/uds   # login node: Gaia for aperpy
