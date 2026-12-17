@@ -1,0 +1,27 @@
+# onecat on its own: 1024 x 1024 px of MINERVA-UDS in F277W, F356W and F444W (make_data.py writes data/).
+# Run:  onecat run examples/uds_lw_1k/onecat.toml        (paths below are relative to this file)
+# Writes work/onecat/uds_lw_1k.fits (G) and next to it _segmap, _objects, _cat, _purity.ecsv, _meta.json and the log.
+# The aperpy route (config/config.py, run.py) uses the same settings and writes the same detection.
+name = "uds_lw_1k"
+out = "work/onecat"
+bank = "sed"                            # the SED template bank over the bands; "flat": one flat f_nu template
+
+[data]
+sci = "data/uds_{band}_sci.fits"        # native 40 mas mosaics (not PSF-matched), cut to the section
+wht = "data/uds_{band}_wht.fits"        # inverse-variance weights
+bands = ["f277w", "f356w", "f444w"]
+regions = "data/regions/{band}_regions.geojson"   # exposure overlap regions (regionmap): noise and sky per region
+
+[detect]                                # onecat.DetectConfig
+kernel_fwhm = 3.5                       # the MINERVA release's detection kernel (aperpy DETECTION_PARAMS kernelfwhm)
+
+[segment]                               # onecat.SegmentConfig (the MINERVA release's SEP settings are the defaults)
+minarea = 3
+deblend_nthresh = 64
+deblend_cont = 1e-5
+clean = false
+ring_snr = 3.0                          # segmentation map grown ring by ring while each ring is significant; "off"
+
+[catalog]                               # onecat.pipeline.CatalogConfig
+p_astro = 0.8                           # the faintest detections are real with probability 0.8 (negated data)
+aper_diam_pix = 8                       # one circular aperture, 0.32"

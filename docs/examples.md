@@ -5,6 +5,7 @@ Each folder under `examples/` in the repository has a README with the commands, 
 | example | what it shows | data |
 |---|---|---|
 | [`examples/aperpy`](https://github.com/ivolabbe/onecat/tree/main/examples/aperpy) | onecat with aperpy, run separately and inside aperpy (identical results), aperpy's chi-mean for comparison, the detection cost against aperpy (`cost.py`) and the overlap-region figure (`region_figure.py`) | a 1024 px mock, made on the first run |
+| [`examples/uds_lw_1k`](https://github.com/ivolabbe/onecat/tree/main/examples/uds_lw_1k) | onecat on its own (`onecat run`, a TOML config) and inside aperpy on 1024 x 1024 px of MINERVA-UDS in F277W, F356W and F444W; the two write the same detection | 30 MB cut from the MINERVA-UDS mosaics (`make_data.py`) |
 | [`examples/end_to_end`](https://github.com/ivolabbe/onecat/tree/main/examples/end_to_end) | the whole chain: onecat detection, aperpy photometry, ABC-Kron totals, catalog checks and completeness | a 512 px MINERVA-UDS cutout or its mock (`make_mock.py --size N`) |
 | [`examples/uds`](https://github.com/ivolabbe/onecat/tree/main/examples/uds) | the MINERVA-UDS catalogs on a SLURM cluster: onecat detection, aperpy photometry, ABC-Kron; the run script, its steps and options | the MINERVA-UDS mosaics (OzStar) |
 | [`examples/noise_maps`](https://github.com/ivolabbe/onecat/tree/main/examples/noise_maps) | onecat's noise model as images for other packages | an aperpy configuration or an onecat TOML file |
