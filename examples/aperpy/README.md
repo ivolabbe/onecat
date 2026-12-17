@@ -24,13 +24,19 @@ APERPY=~/code/aperpy python run.py            # the three ways into work/<way>/,
 python run.py separate                        # one way
 python run.py --data DIR --work OUT           # another cutout (uds_<band>_{sci,wht}.fits, psfs/<band>_psf.fits)
 python run.py --p-astro 0.9                   # onecat's purity of the faintest detections (default 0.8)
+python run.py --sfd DIR                       # SFD dust maps, for an aperpy whose combine step opens them
 python cost.py DATA [--regions DIR]           # time and memory of the detection step alone, aperpy and onecat
 python region_figure.py SECTION GEOJSON BAND OUT.png   # overlap regions and onecat's noise factor per region
 ```
 
 One Python environment needs onecat and aperpy's requirements (the end-to-end environment has them). `APERPY` is an
-aperpy checkout with `src/onecat_detection.py` (ivolabbe/aperpy, branch `feat/onecat-detection-module`; aperpy's
-combine step also needs the SFD dust maps unless the checkout runs without them, as branch `feat/onecat-connector`).
+aperpy checkout with `src/onecat_detection.py`: ivolabbe/aperpy, branch `feat/onecat-detection-module` (the pull
+request to aperpy), or `feat/onecat-connector`. Upstream aperpy's combine step always opens the SFD dust maps: give
+their directory with `--sfd` (`SFD_dust_4096_{ngp,sgp}.fits`; the config applies no Milky Way correction, combine only
+adds the `EBV` column). The config sets `ANBP_USE = False`: the mock's G has no holes, and upstream combine fails on an
+image without any (the connector branch handles it).
+
+The same settings on real data, with onecat's own config for comparison: `examples/uds_lw_1k`.
 
 The same two ways on a full mosaic (`examples/uds/run_catalog.sbatch`):
 

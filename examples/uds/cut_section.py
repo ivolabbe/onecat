@@ -1,7 +1,7 @@
 """Cut a section of a prepared UDS version directory (aperpy layout) into a new version directory, for a quick run of
 the whole chain (onecat, aperpy's detection, photometry and combine step) on real data.
 
-usage: python cut_section.py SRC DST X0 Y0 W H [--workers N]
+usage: python cut_section.py SRC DST X0 Y0 W H [--bands B ...] [--workers N]
 
 SRC is a version directory prepared by prep_uds.sh (e.g. /fred/oz030/ilabbe/minerva/UDS/onecat-v01); DST gets the same
 layout with every image cut to the section (x0, y0, width, height in mosaic pixels, zero-based), its WCS shifted:
@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import re
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -65,6 +66,7 @@ def main() -> None:
     ap.add_argument("dst", type=Path)
     ap.add_argument("region", type=int, nargs=4, metavar=("X0", "Y0", "W", "H"))
     ap.add_argument("--group", default="ACS+WEBB", help="detection group whose region maps are linked")
+    ap.add_argument("--bands", nargs="+", help="only these bands (default: every band of SRC)")
     ap.add_argument("--workers", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", "4")))
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
@@ -75,11 +77,15 @@ def main() -> None:
 
     scis = sorted((src / "external").glob("uds_*_sci.fits"))
     full = fits.getdata(scis[0], memmap=True).shape
+    bands = [b.lower() for b in args.bands] if args.bands else None
+    keep = lambda name: bands is None or not re.search(r"(^|_)f\d{3}[a-z]{1,2}(_|\.)", name) or any(
+        re.search(rf"(^|_){b}(_|\.)", name) for b in bands)          # files of no band (Gaia) always
     jobs = []                                           # (source, destination): every image cut
     for d, pattern in (("external", "uds_*_sci.fits"), ("external", "uds_*_wht.fits"), ("external", "uds_*_exp.fits.gz"),
                        ("output", "uds_*_f444w-matched.fits"), ("output/star_masks", "*_starmask_dilated.fits.gz")):
         for f in sorted((src / d).glob(pattern)):
-            jobs.append((f, dst / d / f.name.replace(f"_{src.name}_", f"_{dst.name}_")))
+            if keep(f.name):
+                jobs.append((f, dst / d / f.name.replace(f"_{src.name}_", f"_{dst.name}_")))
     log.info("cutting %d images of %s (mosaic %d x %d) to x %d, y %d, %d x %d px into %s with %d workers", len(jobs),
              src, full[1], full[0], *region, dst, args.workers)
     with ProcessPoolExecutor(args.workers) as pool:
@@ -90,6 +96,7 @@ def main() -> None:
              for f in sorted((src / d).glob("*"))]
     links += [src / "output" / "gaia.fits", *sorted((src / "output" / "star_masks").glob("*.reg"))]
     links += sorted((src / "catalogs" / f"{args.group}_onecat" / "regions").glob("*_regions.geojson"))
+    links = [f for f in links if keep(f.name)]
     for f in links:
         link(f, dst / f.relative_to(src))
     log.info("linked %d files (PSFs, kernels, PSF star lists, Gaia, region maps)", len(links))
