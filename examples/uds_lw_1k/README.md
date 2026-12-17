@@ -66,3 +66,22 @@ off.
 | `_cat.fits` | one row per segment: position, shape, `det_peak`, `det_snr`, `det_template`, `det_flag`, `use_det`, an 8 px aperture flux per band |
 | `_purity.ecsv` | data and negated detections per bin of `det_snr`: the threshold's purity |
 | `work/aperpy/catalogs/LW_onecat/f444w/` | aperpy's photometry and combined catalog on onecat's segmentation |
+
+## Result
+
+onecat 0.1.1 with aperpy `feat/onecat-detection-module` (054d31b), 2026-12-18, laptop, four threads per step:
+
+| | standalone | inside aperpy |
+|---|---|---|
+| detections | 429 | 429 |
+| threshold on G | 3.977 sigma | 3.977 sigma |
+| time | `onecat run` 5 s | `build_detection.py` 4 s, `source_extract.py` 36 s, combine 4 s |
+
+G, the segmentation map, the object table and the catalog are identical in the two ways. 354 detections have
+`use_det` (`det_snr` >= 5); the median `det_snr` is 8.1. Purity from the negated data: 117 detections and 18 negated
+ones (15%) between 3.98 and 4.73 sigma, 67 and 1 (1.5%) between 4.73 and 5.62, none above. The grown segmentation map
+covers 2.0 times the area of the detection segments. aperpy's combined catalog has the 429 sources and 495 columns,
+with onecat's `det_*` columns.
+
+`ANBP_USE = False` in the config: G of this section has no holes, and upstream aperpy's combine step fails on an
+image without any (an empty list to `wcs.all_pix2world`); aperpy's connector branch `feat/onecat-connector` handles it.

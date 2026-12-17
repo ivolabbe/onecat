@@ -146,7 +146,8 @@ REGMASK_USE, FN_REGMASK, FILTERS_TO_SKIP = False, None, []
 BP_USE, BP_FLUXRATIO, BP_FLUXRATIO_RANGE = True, (0.7, 0.32), (0, 1.1)
 BP_FILT, BP_MAGLIMIT, BP_APERSIZE = {'LW': 'f444w'}, 26., 0.7
 SB_USE, SB_SN_LIMIT, SB_APERSIZE, SB_USE_PHOT = True, 3, 0.2, True
-ANBP_USE, ANBP_XMATCH_RADIUS, ANBP_MIN_NPIX, ANBP_MAX_NPIX = True, 3 * u.arcsec, 10, 10000
+ANBP_USE, ANBP_XMATCH_RADIUS, ANBP_MIN_NPIX, ANBP_MAX_NPIX = False, 3 * u.arcsec, 10, 10000   # G of the section has no
+# holes, and upstream combine fails on an image without any (wcs.all_pix2world of an empty list)
 BK_MINSIZE, BK_SLOPE = 3.5, 250
 BADOBJECT_USE, PATH_BADOBJECT = False, None
 XCAT_FILENAME, XCAT_NAME, XCAT_RAD = None, ('id', 'DR1'), 0.08
