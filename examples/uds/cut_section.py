@@ -69,8 +69,9 @@ def main() -> None:
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     src, dst, region = args.src.resolve(), args.dst.resolve(), tuple(args.region)
-    if dst.exists() and any(dst.iterdir()):
-        raise SystemExit(f"{dst} exists and is not empty: give a new version directory")
+    held = [d for d in ("external", "output", "intermediate", "catalogs") if (dst / d).exists()]
+    if held:                                            # a version directory with code/ only is fine
+        raise SystemExit(f"{dst} already has {held}: give a new version directory")
 
     scis = sorted((src / "external").glob("uds_*_sci.fits"))
     full = fits.getdata(scis[0], memmap=True).shape
