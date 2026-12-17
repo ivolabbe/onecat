@@ -102,9 +102,10 @@ def test_thresh_seg_from_the_aperpy_group_config(tmp_path):
     """DETECTION_GROUPS[...]['onecat_thresh_seg'] grows the written segmap; an explicit thresh_seg wins."""
     from astropy.io import fits
     from astropy.table import Table
-    from test_aperpy import write_aperpy_field
 
     from onecat.adapters.aperpy import build
+
+    from test_aperpy import write_aperpy_field
 
     write_aperpy_field(tmp_path)
     d = tmp_path / "catalogs" / "ALL_onecat"

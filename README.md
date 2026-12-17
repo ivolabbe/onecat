@@ -41,12 +41,39 @@ seg = oc.segment(det.g, det.thresh_sigma)                    # SEP, no filter, M
 cols = oc.detection_columns(seg.segmap, det, minarea=3)      # det_peak, det_snr, det_template, det_flag, use_det
 ```
 
+From the command line, with onecat's own config (a TOML file, one section per settings class; full example with data
+and a check against the aperpy route: `examples/uds_lw_1k`):
+
+```bash
+onecat run examples/uds_lw_1k/onecat.toml      # G, threshold, segmentation map, objects and catalog
+```
+
+```toml
+name = "uds_lw_1k"
+out = "work/onecat"
+bank = "sed"                                    # or "flat": one flat f_nu template
+
+[data]
+sci = "data/uds_{band}_sci.fits"                # native images and inverse-variance weights
+wht = "data/uds_{band}_wht.fits"
+bands = ["f277w", "f356w", "f444w"]
+regions = "data/regions/{band}_regions.geojson" # exposure overlap regions; "auto"; omit: one region per band
+
+[detect]                                        # onecat.DetectConfig
+kernel_fwhm = 3.5
+[segment]                                       # onecat.SegmentConfig ("off" for None)
+ring_snr = 3.0
+[catalog]                                       # onecat.pipeline.CatalogConfig
+p_astro = 0.8
+```
+
 With aperpy (an aperpy with `src/onecat_detection.py`), set `DETECTION_GROUPS[<group>]['method'] = 'onecat'` and run
 aperpy as usual: `build_detection.py` calls `onecat.adapters.aperpy.build`, or run `onecat aperpy <config dir>
 <nickname>` first and `build_detection.py` uses its products. onecat runs SEP once with the config's
 `DETECTION_PARAMS` (its threshold from the negated data replaces `thresh`); `source_extract.py` reads onecat's
 segmentation and objects in place of its own SEP call and adds the `det_*` columns. Both ways, worked on a mock with
-identical results: `examples/aperpy`.
+identical results: `examples/aperpy`; on 1024 x 1024 px of MINERVA-UDS, with the standalone run for comparison:
+`examples/uds_lw_1k`.
 
 Only the noise model, as images for another package (sky-subtracted science, weights or rms at the pixel and the
 kernel scale per exposure region; `examples/noise_maps`):
@@ -187,6 +214,8 @@ Every statistic below is built from z, each band's matched-filter S/N for rms = 
 | `<name>_flags.fits` | flag map: bit k where S_k of template k is above the union's threshold |
 | `<name>_meta.json` | bands, templates and weights, noise factors, σ_k, K_eff, thresholds, kernel; exact filter: combine, kernels, band correlations, null table, flux prior |
 | `<name>_snr.fits` | exact filter: S/N of the winning template per pixel (float32) |
+| `<name>_segmap.fits` | the catalog run (`make_catalog`): segmentation map, SEP's segments grown ring by ring while each ring of G is significant at 3σ (`SegmentConfig.ring_snr`) |
+| `<name>_objects.fits`, `<name>_cat.fits` | SEP's object table of the detection segments (with `npix_seg`, the grown area) and the catalog |
 
 Catalog columns (`detection_columns`): `det_peak` (peak of G, σ), `det_snr` (matched-filter S/N of the best template),
 `det_template`, `det_flag` (bit k: detected by template k alone), `use_det` (`det_snr` ≥ 5); with `annulus=(10, 20)`
@@ -227,7 +256,7 @@ bands. Outside 22.5-28.5 AB the shares of the nearest bin are used. The table is
 ## Tests
 
 ```bash
-pytest            # about 265 tests on mock images, a few minutes
+pytest            # about 290 tests on mock images, a few minutes
 ```
 
 Method: `docs/method.md`. Requirements and design: `docs/REQUIREMENTS.md`, `docs/DESIGN.md`.

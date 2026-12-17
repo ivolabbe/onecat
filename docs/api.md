@@ -5,6 +5,8 @@ The main entry points, from their docstrings. `import onecat as oc` exposes most
 
 ## Run
 
+::: onecat.run.run
+
 ::: onecat.pipeline.make_catalog
 
 ::: onecat.pipeline.CatalogRun

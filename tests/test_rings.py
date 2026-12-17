@@ -162,9 +162,10 @@ def test_ring_options_from_the_aperpy_group_config(tmp_path):
     """'onecat_ring_snr' grows the segments; 'onecat_ring_psf' adds the PSF support (the match band's PSF)."""
     from astropy.io import fits
     from astropy.table import Table
-    from test_aperpy import write_aperpy_field
 
     from onecat.adapters.aperpy import build
+
+    from test_aperpy import write_aperpy_field
 
     write_aperpy_field(tmp_path)
     d = tmp_path / "catalogs" / "ALL_onecat"

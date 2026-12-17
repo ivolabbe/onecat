@@ -52,6 +52,17 @@ cols = oc.detection_columns(seg.segmap, det, minarea=3)        # det_peak, det_s
 oc.write_detection(det, "uds_onecat.fits")                      # G, template map, flag map, meta
 ```
 
+## From the command line, with onecat's own config
+
+A TOML file names the images and holds one section per settings class ([Configuration](configuration.md)):
+
+```bash
+onecat run examples/uds_lw_1k/onecat.toml        # writes <out>/<name>.fits (G) and its segmap, objects, catalog
+```
+
+[`examples/uds_lw_1k`](https://github.com/ivolabbe/onecat/tree/main/examples/uds_lw_1k) runs it on 1024 x 1024 px
+of MINERVA-UDS in F277W, F356W and F444W, and checks that aperpy's call of onecat writes the same detection.
+
 ## From the command line, on an aperpy configuration
 
 onecat reads an aperpy `config.py` (read-only): the bands of a detection group, their science and weight images, the

@@ -1,4 +1,5 @@
-"""Command line: onecat aperpy <config dir> <nickname> [--filter exact|stack] [--combine union|weighted|bayes]
+"""Command line: onecat run <config.toml>: onecat's own catalog run (onecat.run);
+onecat aperpy <config dir> <nickname> [--filter exact|stack] [--combine union|weighted|bayes]
 [--kernels gauss|psf] [--re-arcsec 0.07] [--kernel BAND] [--p-astro 0.8] [--aper-diam 8] [--thresh-seg G] [--ring-snr S|off [--ring-psf]] [--image-only]
 [--noise-qa sample|full|off] [--strip-rows 1024] [--bank sed|jwst_flat];
 onecat bench <config dir> <nickname> [--size 4096] [--nodes NAME:CORES:GB ...] [--threads N ...] [--out DIR]
@@ -106,6 +107,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="full: the whole mosaic (default); sample: two 4096 px windows, as the pipeline's default")
     qa.add_argument("--out", help="output directory (default <G>_noise_qa next to G)")
     qa.add_argument("--regions", help="overlap region maps: auto (default), a GeoJSON pattern with {band}, or none")
+    rn = sub.add_parser("run", parents=[common],
+                        help="onecat's own catalog run from a TOML config: G, purity threshold, segmentation map and "
+                             "catalog from native images and weights (onecat.run)")
+    rn.add_argument("config", help="TOML file (examples/uds_lw_1k/onecat.toml)")
     st = sub.add_parser("strategy", parents=[common],
                         help="detection-strategy test of a section, from a TOML file (onecat.strategy)")
     st.add_argument("config", help="TOML file (examples/detection_strategies/configs)")
@@ -178,6 +183,13 @@ def main(argv: list[str] | None = None) -> int:
 
         noise_qa(args.config_dir, args.nickname, args.mode, {"none": None, None: "auto"}.get(args.regions, args.regions),
                  args.out)
+    if args.cmd == "run":
+        from onecat.run import RunConfig
+        from onecat.run import run as run_catalog
+
+        cfg = RunConfig.load(args.config)
+        setup_logging(args.log or Path(cfg.out) / f"onecat_{cfg.name}.log", args.verbose, args.quiet)
+        run_catalog(cfg)
     if args.cmd == "strategy":
         from onecat.strategy import StrategyConfig, run
 

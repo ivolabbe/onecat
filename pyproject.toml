@@ -43,10 +43,11 @@ line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint.isort]
-known-local-folder = ["conftest"]
+known-local-folder = ["conftest", "test_aperpy"]
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = ["DetectConfig", "SegmentConfig", "InjectConfig", "CatalogConfig", "onecat.pipeline.CatalogConfig", "onecat.config.DetectConfig", "onecat.config.SegmentConfig", "onecat.inject.InjectConfig", "onecat.inject.completeness.InjectConfig"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/onecat/inject/render.py" = ["RUF007"]   # moved unchanged from ABC-Kron
+"examples/uds/config.py" = ["I001", "UP035", "C408", "SIM114"]   # aperpy's config_example.py, kept line for line

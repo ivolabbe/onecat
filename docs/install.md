@@ -34,7 +34,7 @@ pip install -e ".[test,plots]"
 
 ```bash
 onecat --help
-pytest                      # about 265 tests on mock images, a few minutes
+pytest                      # about 290 tests on mock images, a few minutes
 ```
 
 ## With aperpy
