@@ -12,6 +12,7 @@ _spec.loader.exec_module(_base)
 globals().update({k: v for k, v in vars(_base).items() if not k.startswith('_')})
 
 USE_ABCKRON = False
+ANBP_USE = False   # artifacts near bad pixels: the mock's G has none, and upstream combine fails on an image without any
 METHOD = os.environ.get('APERPY_EXAMPLE_METHOD', 'onecat')   # run.py sets it: 'onecat', or 'chi-mean' to compare
 DETECTION_GROUPS = {'ALL': {'filters': tuple(_base.FILTERS), 'method': METHOD}}
 if os.environ.get('APERPY_EXAMPLE_P_ASTRO'):     # run.py --p-astro: onecat's purity of the faintest detections
