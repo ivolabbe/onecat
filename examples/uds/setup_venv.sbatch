@@ -20,7 +20,9 @@ VENV=${UDS_VENV:-$ROOT/venv-onecat}
 PKGS="numpy==2.5.5 scipy==1.18.1 astropy==8.0.3 matplotlib tqdm==4.67.1 alive-progress==3.2.0 astroquery==0.4.9.post1
       photutils==3.0.0 regions==0.10 sep==1.4.1 astro-sedpy==0.3.2 extinction==0.4.7 sfdmap2==0.2.2.post3
       scikit-image==0.25.2 opencv-python-headless==4.10.0.84 shapely==2.2.0 pyia about-time==4.2.1 eazy==0.8.5
-      h5py==3.13.0 geopandas fsspec aiohttp"            # the last three: regionmap's dependencies (fetched --no-deps)
+      h5py==3.13.0 peakutils==1.3.5 dust-extinction==1.7 geopandas fsspec aiohttp"   # the last three: regionmap's
+                                                        # dependencies (fetched --no-deps)
+PURE_SDISTS="eazy==0.8.5 dust-extinction==1.7"          # source only on PyPI: built to py3 wheels in the download step
 # eazy: aperpy's combine_catalogs_kronlike.py takes the filter pivots (Milky Way dust) from eazy's FILTER.RES.latest,
 # in an eazy-photoz checkout ($EAZYCODE in run_catalog.sbatch); the download step clones it at a fixed commit
 EAZYCODE=${EAZYCODE:-$ROOT/eazy-photoz}
@@ -44,6 +46,7 @@ if [ "$STEP" = download ]; then
     python3 -m pip download -q -d $WHEELS --no-deps --no-binary=:all: "$sdist"
   done
   python3 -m pip download -q -d $WHEELS --no-deps "regionmap @ git+https://github.com/ivolabbe/regionmap.git"
+  python3 -m pip wheel -q --no-deps -w $WHEELS $PURE_SDISTS   # pure Python: the build step has no build backends
   ls $WHEELS | wc -l
   [ -d $EAZYCODE ] || git clone -q https://github.com/gbrammer/eazy-photoz.git $EAZYCODE
   git -C $EAZYCODE checkout -q $EAZY_PHOTOZ_COMMIT
