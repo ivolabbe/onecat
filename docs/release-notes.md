@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.1 (in preparation)
+## 0.1.0 (2026-12-18)
 
 The first release: onecat runs the MINERVA-UDS detection for aperpy.
 
@@ -13,7 +13,8 @@ The first release: onecat runs the MINERVA-UDS detection for aperpy.
 - **aperpy.** `onecat aperpy` and aperpy's detection method `'onecat'` (`src/onecat_detection.py` in aperpy); the
   group keys `onecat_bank`, `onecat_p_astro`, `onecat_kron_image`, `onecat_debug_products`; onecat can write aperpy's
   Kron image with its noise per region.
-- **Checks.** Noise QA per region and per tile, in the run or afterwards (`onecat noise-qa`); intermediate images
+- **Checks.** Noise QA per region and per tile, with one figure per band, the stack and G, in the run or afterwards
+  (`onecat noise-qa`); intermediate images
   (`--debug-products`); sections (`--region`); a leveled log with the code version.
 - **Speed and memory.** Bands, strips, regions and templates in threads; bands at once chosen from the memory limit;
   32-bit images; strips for the local steps; `onecat bench`.
