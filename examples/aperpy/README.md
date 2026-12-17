@@ -79,6 +79,14 @@ finds 453 of the 1016 mock sources, 21% more than chi-mean's 373 (29-30 mag: 78%
 raises onecat's threshold to 4.324 sigma (510 detections, 495 found, 30 without a source): on a 1 Mpx field the negated
 image has few detections near the threshold, so the purity curve is coarse.
 
+onecat 0.1.1 (segmentation map grown by rings at 3 sigma) with the pull-request branch of aperpy
+(`feat/onecat-detection-module` 4891f56, `--sfd`), 2026-12-18: the same 519 detections at 4.264 sigma, separate and
+inside again 41 of 41 FITS files identical, chi-mean unchanged (367). Against onecat 0.1.0 the combined catalog keeps
+107 of its 230 columns (positions, shapes, the `det_*` columns); aperpy's masked fluxes change where the grown map
+masks more of a neighbor: on the Kron image (the PSF-matched LW stack), 0.32" apertures for 44 of 519 sources (median +0.9% of those), 0.7" for 233
+(5-95%: -2% to +14%), 1.4" for 338 of 498 (-30% to +16%); the isophotal flux grows with the segments (326 changed,
+median +17%).
+
 Detection step alone (`cost.py`), 4 bands of a 4096 x 4096 px UDS window (F250M, F277W, F356W, F444W, with their
 overlap region maps), laptop, one process per run; the last two columns scale by the pixel count to 200 Mpx per band
 (an 800 MB float32 image):
