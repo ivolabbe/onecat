@@ -102,6 +102,131 @@ def grow_segmentation(image: np.ndarray, seg: Segmentation, thresh_seg: float, t
     return Segmentation(segmap=segmap, objects=objects)
 
 
+def gaussian_acf(kernel_fwhm: float, r: int | None = None) -> np.ndarray:
+    """Noise autocorrelation of white noise smoothed with a Gaussian of FWHM kernel_fwhm (px): exp(-d^2 / (4 sigma^2)),
+    (2r + 1)^2 lags, 1 at lag 0; r defaults to 3 sigma of the autocorrelation (2 sqrt(2) sigma). The model when no
+    measured autocorrelation (noise.pixel_autocorrelation on the map's blank sky) is at hand."""
+    s = kernel_fwhm / 2.3548
+    r = int(np.ceil(3 * np.sqrt(2) * s)) if r is None else int(r)
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    return np.exp(-(xx**2 + yy**2) / (4 * s**2))
+
+
+def sum_variance(mask: np.ndarray, acf: np.ndarray) -> float:
+    """Variance of the sum of a unit-variance noise image over the pixels in mask, for noise with autocorrelation acf
+    (odd square, 1 at its center): sum_ij rho(x_i - x_j) = sum over the mask of (mask correlated with rho)."""
+    from scipy.signal import fftconvolve
+
+    ys, xs = np.nonzero(mask)
+    if len(ys) == 0:
+        return 0.0
+    r = acf.shape[0] // 2
+    box = mask[max(ys.min() - r, 0):ys.max() + r + 1, max(xs.min() - r, 0):xs.max() + r + 1].astype(np.float64)
+    return float((fftconvolve(box, acf, mode="same") * box).sum())
+
+
+def grow_rings(image: np.ndarray, seg: Segmentation, thresh: float, ring_snr: float = 2.0,
+               acf: np.ndarray | None = None, ring_npix: int | None = None, max_dist: float = 200.0,
+               shape_image: np.ndarray | None = None, psf_profile: np.ndarray | None = None,
+               psf_level: float = 1.0) -> Segmentation:
+    """Grow every segment ring by ring while each ring is significant: the source's support.
+
+    `image` is a significance map (unit noise per pixel, e.g. G or a smoothed S/N image). Every finite pixel goes to the
+    basin of one segment (a watershed of -image from the segments over the whole map, so neighbors split at the saddle
+    between them); the segment's own pixels stay in it. Each segment then takes the pixels of its basin in shells of
+    equal distance from the segment (distance_transform_edt), whole shells at a time until a ring holds at least
+    ring_npix pixels: a ring is added while sum(image over the ring) / sqrt(var) >= ring_snr, with var the variance of
+    that sum for noise with autocorrelation acf (sum_variance, so the correlation of the smoothed map's pixels is
+    included); the first ring below it stops the growth. The rings are fixed by geometry, not by the pixel values, so a
+    ring of pure noise sums to zero on average; a ring averages over many pixels, so noise fingers do not pass; and the
+    support grows with the brightness of the source: the curve of growth, read as a significance. Detection and
+    deblending stay at `thresh`: labels, their number and order are unchanged.
+
+    With psf_profile (the PSF convolved with the map's kernel, peak 1, odd square, centered), every segment first takes
+    the pixels of its basin where a point source of its peak value nu would still be above psf_level: nu * P(x - peak)
+    >= psf_level. That is the support its peak alone implies (larger for brighter sources, out to the PSF wings), and
+    the rings start from it and add the resolved light.
+
+    Args:
+        image: significance map, unit noise per pixel.
+        seg: the detection segmentation of image at thresh.
+        thresh: the detection threshold (the segments' own level).
+        ring_snr: the significance a ring must reach (sigma).
+        acf: noise autocorrelation of image (odd square, 1 at the center); default the white-noise model of a 4 px
+            Gaussian kernel (gaussian_acf).
+        ring_npix: pixels per ring at least; default twice the noise correlation area sum(acf) (about two independent
+            elements of the map).
+        max_dist: no growth beyond this distance from the detection segment (px).
+        shape_image: the image x, y, a, b, theta, npix are measured on (default image).
+        psf_profile: PSF convolved with the map's kernel, normalized to peak 1 (see above); None: no PSF support.
+        psf_level: the level of image (sigma) the PSF support reaches down to.
+    """
+    from skimage.segmentation import watershed
+
+    acf = gaussian_acf(4.0) if acf is None else np.asarray(acf, np.float64)
+    if acf.ndim != 2 or acf.shape[0] != acf.shape[1] or acf.shape[0] % 2 != 1:
+        raise ValueError(f"acf must be an odd square array, not {acf.shape}")
+    n_ring = int(ring_npix) if ring_npix else max(4, round(2 * float(acf.sum())))
+    finite = np.isfinite(image)
+    img = np.where(finite, image, 0.0)
+    segmap = seg.segmap.copy()
+    n_rings = np.zeros(len(seg) + 1, np.int64)
+    if len(seg):
+        basins = watershed(-img, seg.segmap, mask=finite, connectivity=2).astype(np.int32)
+        if psf_profile is not None:
+            _add_psf_support(segmap, basins, img, seg.objects, np.asarray(psf_profile, np.float64), psf_level)
+        dist = ndimage.distance_transform_edt(segmap == 0)
+        slices = ndimage.find_objects(basins)
+        for lab, sl in enumerate(slices, start=1):
+            if sl is None:
+                continue
+            b = basins[sl] == lab
+            d = np.where(b & (segmap[sl] == 0), np.ceil(dist[sl]), 0).astype(np.int64)
+            counts = np.bincount(d.ravel(), minlength=2)
+            shell, top = 1, min(int(max_dist), len(counts) - 1)
+            while shell <= top:
+                end, n = shell, counts[shell]
+                while n < n_ring and end < top:                    # whole shells until the ring is large enough
+                    end += 1
+                    n += counts[end]
+                ring = (d >= shell) & (d <= end)
+                if n < n_ring // 2:
+                    break
+                if img[sl][ring].sum() / np.sqrt(sum_variance(ring, acf)) < ring_snr:
+                    break
+                segmap[sl][ring] = lab
+                n_rings[lab] += 1
+                shell = end + 1
+    # moments weighted by the positive part: ring pixels include negative noise, which threshold segments never hold
+    shape = img if shape_image is None else np.where(np.isfinite(shape_image), shape_image, 0.0)
+    peaks = np.column_stack([seg.objects["ypeak"], seg.objects["xpeak"]]).astype(np.int64)
+    new = _saddle_objects(np.clip(shape, 0.0, None), thresh, segmap, peaks)
+    objects = seg.objects.copy()
+    for col in ("x", "y", "a", "b", "theta", "npix"):
+        objects[col] = new[col].astype(objects[col].dtype)
+    objects["n_rings"] = n_rings[1:]
+    log.debug("grown by rings (>= %d px, %.1f sigma): %d segments, %d -> %d pixels", n_ring, ring_snr, len(objects),
+              np.count_nonzero(seg.segmap), np.count_nonzero(segmap))
+    return Segmentation(segmap=segmap, objects=objects)
+
+
+def _add_psf_support(segmap: np.ndarray, basins: np.ndarray, img: np.ndarray, objects: Table, profile: np.ndarray,
+                     level: float) -> None:
+    """In place: every object takes the unlabeled pixels of its basin where its peak times the profile is >= level."""
+    if profile.ndim != 2 or profile.shape[0] != profile.shape[1] or profile.shape[0] % 2 != 1:
+        raise ValueError(f"psf_profile must be an odd square array, not {profile.shape}")
+    profile = profile / profile.max()
+    r = profile.shape[0] // 2
+    ny, nx = img.shape
+    for lab, (py, px) in enumerate(zip(objects["ypeak"], objects["xpeak"], strict=True), start=1):
+        nu = float(img[py, px])
+        y0, y1, x0, x1 = max(py - r, 0), min(py + r + 1, ny), max(px - r, 0), min(px + r + 1, nx)
+        stamp = nu * profile[y0 - py + r:y1 - py + r, x0 - px + r:x1 - px + r] >= level
+        win = (slice(y0, y1), slice(x0, x1))
+        take = stamp & (basins[win] == lab) & (segmap[win] == 0)
+        segmap[win][take] = lab
+
+
 def saddle_peaks(image: np.ndarray, thresh: float, saddle_min: float = 2.0, saddle_fraction: float = 0.1) -> np.ndarray:
     """Peaks above thresh separated from every brighter source by a saddle; (n, 2) int (row, column), brightest first.
 

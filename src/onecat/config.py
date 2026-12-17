@@ -109,11 +109,20 @@ class SegmentConfig:
         saddle_min: saddle backend: a peak is a separate source only if the image drops by at least
             max(saddle_min, saddle_fraction * peak) between it and every brighter source (in sigma of G).
         saddle_fraction: saddle backend: the drop as a fraction of the peak height.
-        thresh_seg: None (default): the catalog's segments are the detection segments. A threshold on G (sigma)
-            below the detection threshold: the catalog's segments grow down to it (segment.grow_segmentation, in
-            pipeline.make_catalog), so that their extent and shape (x, y, a, b, theta, npix) depend less on the
-            detection threshold. Detection, deblending, the det_* columns, the purity threshold and the injections
-            stay at the detection threshold.
+        thresh_seg: None (default): no growth to a fixed level. A threshold on G (sigma) below the detection
+            threshold: the segmentation map grows down to it (segment.grow_segmentation, in pipeline.make_catalog).
+            Needs ring_snr=None. Detection, deblending, the catalog's x, y, a, b, theta, npix, the det_* columns, the
+            purity threshold and the injections stay at the detection threshold; the catalog adds npix_seg.
+        ring_snr: 3.0 (default): the segmentation map grows ring by ring while each ring of G is significant at this
+            level (segment.grow_rings; ring variance from G's noise autocorrelation, measured on its blank sky), the
+            source's support. The written map is what aperpy masks neighbors with and mophongo cuts templates from;
+            the catalog's positions and shapes (and so aperpy's Kron ellipses, from <name>_objects.fits) stay those
+            of the detection segments, which give the best totals and centroids (validation/seg_thresh_kron.py,
+            seg_uses.py). 3 sigma per ring keeps nearly all of the masking gain of 2 sigma and has the smallest
+            template color bias. None: the detection segments.
+        ring_npix: ring_snr: pixels per ring (default: twice G's noise correlation area).
+        psf_level: ring_snr with a PSF profile given to make_catalog (support_profile): each segment first takes the
+            pixels where its peak times the profile stays above this level of G (sigma), then the rings.
     """
 
     minarea: int = 3
@@ -125,3 +134,6 @@ class SegmentConfig:
     saddle_min: float = 2.0
     saddle_fraction: float = 0.1
     thresh_seg: float | None = None
+    ring_snr: float | None = 3.0
+    ring_npix: int | None = None
+    psf_level: float = 1.0

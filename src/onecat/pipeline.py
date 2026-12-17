@@ -12,8 +12,9 @@ catalog (detection columns and one circular aperture per band), written next to 
        (pixel correlations ignored). Totals and the full photometry stay with aperpy.
 
 Products, for G at <name>.fits: <name>.fits, _template.fits, _flags.fits, _meta.json (onecat.io), <name>_segmap.fits
-(labels 1..n = catalog rows), <name>_objects.fits (SEP's object table, unchanged: what aperpy reads instead of running
-SEP), <name>_cat.fits (the catalog) and <name>_purity.ecsv (data and negated counts per det_snr bin).
+(labels 1..n = catalog rows; grown by rings at 3 sigma per ring by default, SegmentConfig.ring_snr), <name>_objects.fits
+(SEP's object table of the detection segments, plus npix_seg and n_rings of the grown map: what aperpy reads instead of
+running SEP), <name>_cat.fits (the catalog) and <name>_purity.ecsv (data and negated counts per det_snr bin).
 """
 from __future__ import annotations
 
@@ -34,7 +35,7 @@ from onecat.logs import step
 from onecat.noise import NoiseFactors, rescaled_rms
 from onecat.parallel import describe, n_band_threads, thread_map
 from onecat.purity import negated_snr, purity_table, threshold_for_pastro, threshold_for_purity
-from onecat.segment import grow_segmentation, segment
+from onecat.segment import grow_rings, grow_segmentation, segment
 from onecat.significance import gaussianize
 from onecat.templates import Template
 
@@ -140,13 +141,27 @@ def aperture_photometry(bands: Bands, noise: list[NoiseFactors], x: np.ndarray, 
     return out
 
 
+def g_autocorrelation(g: np.ndarray, r: int = 12) -> np.ndarray:
+    """Noise autocorrelation of G at lags up to r px, on its blank sky (noise.blank_sky over the finite pixels):
+    the variance of a ring's sum in segment.grow_rings."""
+    from onecat.noise import blank_sky, pixel_autocorrelation
+
+    bs = blank_sky(g, np.isfinite(g))
+    return pixel_autocorrelation(np.where(np.isfinite(g), g, 0.0), bs.mask, r=r)
+
+
 def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectConfig(),
                  seg_cfg: SegmentConfig = SegmentConfig(), cat_cfg: CatalogConfig = CatalogConfig(),
                  path: str | Path | None = None, header: fits.Header | None = None,
-                 kernels: list[np.ndarray] | None = None, corr: np.ndarray | None = None) -> CatalogRun:
+                 kernels: list[np.ndarray] | None = None, corr: np.ndarray | None = None,
+                 support_profile: np.ndarray | None = None) -> CatalogRun:
     """Detection image, purity threshold, SEP once, detection columns and aperture fluxes; written next to `path` (G)
     if given (header: e.g. the WCS), with the noise QA in <name>_noise_qa/ (onecat.noiseqa). kernels, corr: exact
-    filter (DetectionImage.build)."""
+    filter (DetectionImage.build). support_profile: with seg_cfg.ring_snr, the PSF convolved with the detection kernel
+    on G's grid (odd square, peak 1), for the PSF support of each peak (segment.grow_rings)."""
+    if seg_cfg.thresh_seg is not None and seg_cfg.ring_snr is not None:
+        raise ValueError("SegmentConfig: thresh_seg and ring_snr are two ways to grow the segments; set one "
+                         "(ring_snr=None for thresh_seg)")
     log.info("compute: %s", describe(bands.npix, len(bands.names)))
     scan, t_g, pur = purity_threshold(bands, bank, cfg, seg_cfg, cat_cfg, kernels, corr)
     like = replace(scan, thresh_sigma=t_g, g=None, kmax=None, smax=None, bits=None)   # its meta: frees the scan's
@@ -156,8 +171,7 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
         det_seg = segment(det.g, det.thresh_sigma, seg_cfg)
     seg = det_seg
     if seg_cfg.thresh_seg is not None:
-        # the catalog's segments grow down to thresh_seg; detection and the det_* columns stay on det_seg. Shapes on
-        # the S/N of the winning template where the detection image keeps it (exact filter), else on G
+        # the segmentation map grows down to thresh_seg; detection, the shapes and the det_* columns stay on det_seg
         with step(log, f"segments grown to {seg_cfg.thresh_seg:g} sigma on G"):
             seg = grow_segmentation(det.g, det_seg, seg_cfg.thresh_seg, det.thresh_sigma, det.smax)
         log.info("segments grown to %g sigma: %d -> %d pixels (x %.2f); median npix %.0f -> %.0f",
@@ -165,9 +179,29 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
                  np.count_nonzero(seg.segmap) / max(np.count_nonzero(det_seg.segmap), 1),
                  np.median(det_seg.objects["npix"]) if len(det_seg) else 0,
                  np.median(seg.objects["npix"]) if len(seg) else 0)
-    o = seg.objects
+    if seg_cfg.ring_snr is not None:
+        with step(log, f"segments grown by rings at {seg_cfg.ring_snr:g} sigma on G"):
+            acf = g_autocorrelation(det.g)
+            seg = grow_rings(det.g, det_seg, det.thresh_sigma, seg_cfg.ring_snr, acf, seg_cfg.ring_npix,
+                             shape_image=det.smax, psf_profile=support_profile, psf_level=seg_cfg.psf_level)
+        log.info("segments grown by rings (%g sigma%s; G's noise correlation area %.1f px): %d -> %d pixels (x %.2f); "
+                 "median npix %.0f -> %.0f", seg_cfg.ring_snr,
+                 "" if support_profile is None else f", PSF support to {seg_cfg.psf_level:g} sigma", acf.sum(),
+                 np.count_nonzero(det_seg.segmap), np.count_nonzero(seg.segmap),
+                 np.count_nonzero(seg.segmap) / max(np.count_nonzero(det_seg.segmap), 1),
+                 np.median(det_seg.objects["npix"]) if len(det_seg) else 0,
+                 np.median(seg.objects["npix"]) if len(seg) else 0)
+    # positions and shapes from the detection segments (best totals and centroids, validation/seg_thresh_kron.py);
+    # the grown map only adds pixels for masks and template footprints
+    o = det_seg.objects.copy()
+    if seg is not det_seg:
+        o["npix_seg"] = seg.objects["npix"]
+        if "n_rings" in seg.objects.colnames:
+            o["n_rings"] = seg.objects["n_rings"]
     cat = Table({"id": np.arange(1, len(o) + 1, dtype=np.int32), "x": o["x"], "y": o["y"], "a": o["a"], "b": o["b"],
                  "theta": o["theta"], "npix": o["npix"]})
+    if "npix_seg" in o.colnames:
+        cat["npix_seg"] = o["npix_seg"]
     if bands.wcs is not None and bands.wcs.has_celestial:
         cat["ra"], cat["dec"] = bands.wcs.celestial.all_pix2world(np.asarray(o["x"]), np.asarray(o["y"]), 0)
     with step(log, "detection columns and aperture photometry"):
@@ -178,6 +212,10 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
                     NTEMPL=len(det.bank), TEMPLS=",".join(det.names))
     if seg_cfg.thresh_seg is not None:
         cat.meta["THRSEG"] = round(float(seg_cfg.thresh_seg), 4)   # segments grown to this G; det_* on the detection ones
+    if seg_cfg.ring_snr is not None:
+        cat.meta["RINGSNR"] = round(float(seg_cfg.ring_snr), 4)    # segments grown by rings at this significance
+        if support_profile is not None:
+            cat.meta["PSFLEVEL"] = round(float(seg_cfg.psf_level), 4)
     if np.isfinite(det.k_eff):                                   # the "mc" null of the exact filter has no K_eff
         cat.meta["KEFF"] = round(det.k_eff, 4)
     log.info("catalog: %d sources at %.3f sigma on G (det_snr %.3f); faint false fraction at the threshold %.3f",
@@ -185,7 +223,7 @@ def make_catalog(bands: Bands, bank: list[Template], cfg: DetectConfig = DetectC
     if path is not None:
         write_detection(det, path, header=header)
         fits.PrimaryHDU(seg.segmap, header).writeto(sibling(path, "_segmap.fits"), overwrite=True)
-        seg.objects.write(sibling(path, "_objects.fits"), overwrite=True)
+        o.write(sibling(path, "_objects.fits"), overwrite=True)
         cat.write(sibling(path, "_cat.fits"), overwrite=True)
         pur.write(sibling(path, "_purity.ecsv"), overwrite=True)
         log.info("wrote %s and its segmap, catalog and purity table", path)

@@ -35,7 +35,9 @@ Optional onecat keys in the detection group:
 | `'onecat_p_astro'` | 0.8 | the probability that the faintest detections are real |
 | `'onecat_kron_image'` | `False` | onecat also writes aperpy's Kron image (below) |
 | `'onecat_debug_products'` | `False` | onecat also writes its intermediate images |
-| `'onecat_thresh_seg'` | `None` | grow the segments aperpy reads down to this G (sigma); detections unchanged |
+| `'onecat_ring_snr'` | 3.0 | grow the segmentation map ring by ring while each ring of G is significant at this level (the source's support); `'off'`: the detection segments. Positions and the Kron ellipses stay those of the detection segments |
+| `'onecat_thresh_seg'` | `None` | grow the segmentation map down to this G (sigma) in place of the rings; detections and shapes unchanged |
+| `'onecat_ring_psf'` | `False` | with `onecat_ring_snr`: each segment first takes the footprint its peak implies for a point source (the match band's PSF) |
 
 ## Two ways to run them
 

@@ -66,10 +66,14 @@ def test_adapter_writes_g_at_the_aperpy_path_and_sep_reproduces(tmp_path, mode):
     from astropy.table import Table
 
     from onecat.io import sibling
-    assert np.array_equal(fits.getdata(sibling(out, "_segmap.fits")), segmap)
+    written = fits.getdata(sibling(out, "_segmap.fits"))   # grown by rings (default): SEP's labels on SEP's pixels
+    assert np.array_equal(written[segmap > 0], segmap[segmap > 0]) and written.max() == segmap.max()
+    assert np.count_nonzero(written) >= np.count_nonzero(segmap)
     assert len(Table.read(sibling(out, "_cat.fits"))) == segmap.max()
     objs = Table.read(sibling(out, "_objects.fits"))       # aperpy: catalog = Table(objects), FLAG_DEBLEND from 'flag'
     assert {"x", "y", "a", "b", "theta", "flag", "npix"} <= set(objs.colnames) and len(objs) == segmap.max()
+    for col in ("x", "y", "a", "b", "theta", "npix"):      # the Kron ellipses: SEP's detection shapes
+        np.testing.assert_allclose(objs[col], objects[col], rtol=1e-5)
 
 
 def test_adapter_takes_sep_settings_from_the_aperpy_config(tmp_path):

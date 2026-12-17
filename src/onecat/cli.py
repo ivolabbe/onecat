@@ -1,5 +1,5 @@
 """Command line: onecat aperpy <config dir> <nickname> [--filter exact|stack] [--combine union|weighted|bayes]
-[--kernels gauss|psf] [--re-arcsec 0.07] [--kernel BAND] [--p-astro 0.8] [--aper-diam 8] [--thresh-seg G] [--image-only]
+[--kernels gauss|psf] [--re-arcsec 0.07] [--kernel BAND] [--p-astro 0.8] [--aper-diam 8] [--thresh-seg G] [--ring-snr S|off [--ring-psf]] [--image-only]
 [--noise-qa sample|full|off] [--strip-rows 1024] [--bank sed|jwst_flat];
 onecat bench <config dir> <nickname> [--size 4096] [--nodes NAME:CORES:GB ...] [--threads N ...] [--out DIR]
 [--bank sed|jwst_flat];
@@ -51,9 +51,17 @@ def main(argv: list[str] | None = None) -> int:
                    help="use the older rule instead: largest negated/data fraction in the faintest x2 of det_snr")
     a.add_argument("--aper-diam", type=float, default=CatalogConfig.aper_diam_pix, help="aperture diameter (px)")
     a.add_argument("--thresh-seg", type=float, default=None,
-                   help="grow the catalog's segments down to this G (sigma), below the catalog threshold; detection and "
-                        "the det_* columns stay at the threshold (default: the group's 'onecat_thresh_seg' in the "
-                        "config, else no growth)")
+                   help="grow the segmentation map down to this G (sigma), below the catalog threshold, in place of "
+                        "the rings; detection, shapes and the det_* columns stay at the threshold (default: the "
+                        "group's 'onecat_thresh_seg' in the config, else none)")
+    a.add_argument("--ring-snr", default=None,
+                   help="grow the segmentation map ring by ring while each ring of G is significant at this level "
+                        "(sigma; the source's support), or 'off' for the detection segments; default: the group's "
+                        "'onecat_ring_snr', else 3 (off with --thresh-seg). Positions and shapes stay those of the "
+                        "detection segments")
+    a.add_argument("--ring-psf", action="store_true", default=None,
+                   help="with --ring-snr: each segment first takes the support its peak implies for a point source "
+                        "(the match band's PSF convolved with the detection kernel)")
     a.add_argument("--image-only", action="store_true", help="write G only, at --thresh (no purity threshold, no catalog)")
     a.add_argument("--debug-products", action="store_true",
                    help="also write the intermediate images into <G>_debug/: G of the negated data, G's blank-sky mask, "
@@ -154,7 +162,8 @@ def main(argv: list[str] | None = None) -> int:
               kernels=args.kernels, re_arcsec=args.re_arcsec, kernel_fwhm=args.kernel_fwhm,
               regions={"none": None, None: "auto"}.get(args.regions, args.regions), bank=args.bank,
               region=tuple(args.region) if args.region else None, total_image=args.total_image,
-              kron_image=args.kron_image, p_astro=args.p_astro, thresh_seg=args.thresh_seg)
+              kron_image=args.kron_image, p_astro=args.p_astro, thresh_seg=args.thresh_seg,
+              ring_snr=args.ring_snr, ring_psf=args.ring_psf)
     if args.cmd == "bench":
         setup_logging(args.log or Path(args.config_dir) / f"onecat_bench_{args.nickname}.log", args.verbose, args.quiet)
         from onecat.adapters.aperpy import bench

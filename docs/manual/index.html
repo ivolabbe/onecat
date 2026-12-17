@@ -405,8 +405,8 @@ width(z)²     = Σ_d A(d) ρ(d) / A(0) = κ²     (relative to 1/√w; constant
 <tr><td><code>.fits</code></td><td>G, unit-normal; header DETTHR (threshold), KEFF, templates and σ_k</td></tr>
 <tr><td><code>_template.fits</code></td><td>Winning SED per pixel</td></tr>
 <tr><td><code>_flags.fits</code></td><td>Bit k where SED k alone passes its single-template threshold</td></tr>
-<tr><td><code>_segmap.fits</code></td><td>SEP labels 1..n = catalog rows</td></tr>
-<tr><td><code>_objects.fits</code></td><td>SEP's object table, unchanged (aperpy reads it)</td></tr>
+<tr><td><code>_segmap.fits</code></td><td>SEP labels 1..n = catalog rows, grown by rings at 3σ per ring (default)</td></tr>
+<tr><td><code>_objects.fits</code></td><td>SEP's object table of the detection segments, plus npix_seg (aperpy reads it)</td></tr>
 <tr><td><code>_cat.fits</code></td><td>Position, shape, det_snr, det_flag, det_template, one aperture per band (8 px, 0.32″)</td></tr>
 <tr><td><code>_purity.ecsv</code>, <code>_meta.json</code></td><td>Data and negated counts per det_snr bin; bank, noise factors, K_eff</td></tr>
 </tbody></table>

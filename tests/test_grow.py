@@ -72,10 +72,11 @@ def catalogs(tmp_path_factory):
     flux = np.geomspace(6, 60, 25)
     bands, _ = mock_bands(rng, (320, 320), sources=[(x, y, [f] * len(BANDS)) for (x, y), f in zip(pos, flux, strict=True)])
     out = {}
-    for name, ts in (("det", None), ("grown", 1.5)):
+    for name, ts in (("det", None), ("grown", 1.5)):      # ring_snr=None: the fixed level alone
         path = tmp_path_factory.mktemp(name) / "g.fits"
         out[name] = (make_catalog(bands, default_bank(bands.names), DetectConfig(null_draws=100),
-                                  SegmentConfig(thresh_seg=ts), CatalogConfig(noise_qa="off"), path=path), path)
+                                  SegmentConfig(thresh_seg=ts, ring_snr=None), CatalogConfig(noise_qa="off"),
+                                  path=path), path)
     return out
 
 
@@ -87,7 +88,9 @@ def test_make_catalog_grows_the_segments_and_keeps_the_detections(catalogs):
     assert len(grown.catalog) == len(det.catalog) > 10
     for col in ("det_peak", "det_snr", "det_template", "det_flag", "use_det"):       # detection columns unchanged
         np.testing.assert_array_equal(grown.catalog[col], det.catalog[col])
-    assert np.all(grown.catalog["npix"] >= det.catalog["npix"]) and np.sum(grown.segmap > 0) > np.sum(det.segmap > 0)
+    for col in ("x", "y", "a", "b", "theta", "npix"):                                # shapes: the detection segments
+        np.testing.assert_array_equal(grown.catalog[col], det.catalog[col])
+    assert np.all(grown.catalog["npix_seg"] >= det.catalog["npix"]) and np.sum(grown.segmap > 0) > np.sum(det.segmap > 0)
     np.testing.assert_array_equal(grown.segmap[det.segmap > 0], det.segmap[det.segmap > 0])
     on_disk = fits.getdata(path.with_name("g_segmap.fits"))
     np.testing.assert_array_equal(on_disk, grown.segmap)                             # what aperpy reads is grown
@@ -105,12 +108,13 @@ def test_thresh_seg_from_the_aperpy_group_config(tmp_path):
 
     write_aperpy_field(tmp_path)
     d = tmp_path / "catalogs" / "ALL_onecat"
-    build(tmp_path, "ALL")
+    build(tmp_path, "ALL", ring_snr="off")
     n0 = np.count_nonzero(fits.getdata(d / "ALL_onecat_segmap.fits"))
     cfg = (tmp_path / "config.py").read_text().replace("'method': 'onecat'}", "'method': 'onecat', 'onecat_thresh_seg': 1.5}")
     (tmp_path / "config.py").write_text(cfg)
     build(tmp_path, "ALL")
     assert np.count_nonzero(fits.getdata(d / "ALL_onecat_segmap.fits")) > n0
-    assert Table.read(d / "ALL_onecat_cat.fits").meta["THRSEG"] == 1.5
+    meta = Table.read(d / "ALL_onecat_cat.fits").meta
+    assert meta["THRSEG"] == 1.5 and "RINGSNR" not in meta                         # a fixed level replaces the rings
     build(tmp_path, "ALL", thresh_seg=2.0)
     assert Table.read(d / "ALL_onecat_cat.fits").meta["THRSEG"] == 2.0

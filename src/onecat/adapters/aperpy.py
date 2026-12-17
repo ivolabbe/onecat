@@ -140,12 +140,28 @@ def band_kernels(acfg: ModuleType, bands: list[str], re_arcsec: float) -> list:
     return kern
 
 
+def support_profile(acfg: ModuleType, band: str, kernel_fwhm: float) -> np.ndarray:
+    """The PSF of `band` (DIR_PSFS/<band>_psf.fits, odd-sized) convolved with the detection kernel, peak 1: the trace of
+    a point source on G, for the PSF support of segment.grow_rings."""
+    from scipy.signal import fftconvolve
+
+    from onecat.significance import gaussian_kernel
+
+    path = Path(acfg.DIR_PSFS) / f"{band}_psf.fits"
+    if not path.exists():
+        raise FileNotFoundError(f"{path}: the PSF support needs the PSF of the match band (aperpy's make_psfs.py)")
+    psf = fits.getdata(path).astype(float)
+    psf = psf[: psf.shape[0] - 1 + psf.shape[0] % 2, : psf.shape[1] - 1 + psf.shape[1] % 2]
+    prof = fftconvolve(psf / psf.sum(), gaussian_kernel(kernel_fwhm), mode="same")
+    return prof / prof.max()
+
+
 def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg: DetectConfig = DetectConfig(),
           cat_cfg: CatalogConfig | None = CatalogConfig(), seg_cfg: SegmentConfig = SegmentConfig(),
           kernels: str = "gauss", re_arcsec: float = 0.07, kernel_fwhm: float | None = None,
           regions: str | None = "auto", bank: str | None = None, region: tuple[int, int, int, int] | None = None,
           total_image: bool = False, kron_image: bool | None = None, p_astro: float | None = None,
-          thresh_seg: float | None = None) -> Path:
+          thresh_seg: float | None = None, ring_snr: float | str | None = None, ring_psf: bool | None = None) -> Path:
     """Build and write the detection products of an aperpy detection group; returns the path of G.
 
     Args:
@@ -156,9 +172,14 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
         p_astro: the catalog threshold's probability that the faintest detections are real (cat_cfg.p_astro). None:
             the group's 'onecat_p_astro' in the config, else cat_cfg's (0.8). The group's 'onecat_debug_products' =
             True sets cat_cfg.debug_products (onecat.debug).
-        thresh_seg: grow the catalog's segments down to this G (sigma; SegmentConfig.thresh_seg), so that the
-            segmentation map and the shapes aperpy reads depend less on the detection threshold. None: the group's
-            'onecat_thresh_seg' in the config, else seg_cfg's (default None: the detection segments).
+        thresh_seg: grow the segmentation map down to this G (sigma; SegmentConfig.thresh_seg) in place of the
+            rings. None: the group's 'onecat_thresh_seg' in the config, else seg_cfg's (default None).
+        ring_snr: grow the segmentation map ring by ring while each ring of G is significant at this level
+            (SegmentConfig.ring_snr; the source's support); "off": the detection segments. None: the group's
+            'onecat_ring_snr', else seg_cfg's (default 3.0, or off when thresh_seg is set).
+        ring_psf: with ring_snr, each segment first takes the support its peak implies for a point source: the PSF of
+            the match band (DIR_PSFS/<band>_psf.fits) convolved with the detection kernel (support_profile). None:
+            the group's 'onecat_ring_psf', else False.
         kron_image: also write aperpy's combined Kron image (write_kron_image), PSF-matched to `kernel` (default the
             config's MATCH_BAND); whole mosaics only. None: the group's 'onecat_kron_image' in the config, else False
             (so that an aperpy run, which calls build with the config alone, writes it too).
@@ -219,8 +240,16 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
     if cat_cfg is not None and group_option(acfg, nickname, "onecat_debug_products", False):
         cat_cfg = replace(cat_cfg, debug_products=True)
     thresh_seg = thresh_seg if thresh_seg is not None else group_option(acfg, nickname, "onecat_thresh_seg", None)
+    ring_snr = ring_snr if ring_snr is not None else group_option(acfg, nickname, "onecat_ring_snr", None)
     if thresh_seg is not None:
-        seg_cfg = replace(seg_cfg, thresh_seg=float(thresh_seg))
+        seg_cfg = replace(seg_cfg, thresh_seg=float(thresh_seg), ring_snr=None)   # a fixed level replaces the rings
+    if ring_snr is not None:
+        seg_cfg = replace(seg_cfg, ring_snr=None if str(ring_snr).lower() == "off" else float(ring_snr))
+    ring_psf = ring_psf if ring_psf is not None else bool(group_option(acfg, nickname, "onecat_ring_psf", False))
+    profile = None
+    if seg_cfg.ring_snr is not None and ring_psf:
+        band = (kernel or getattr(acfg, "MATCH_BAND", None) or "f444w").lower()
+        profile = support_profile(acfg, band, cfg.kernel_fwhm)
     out.parent.mkdir(parents=True, exist_ok=True)
     if cat_cfg is None:
         det = DetectionImage.build(b, templates, cfg, kernels=kern)
@@ -231,7 +260,8 @@ def build(config_dir: str | Path, nickname: str, kernel: str | None = None, cfg:
         detection_qa(b, det, sibling(out, "_noise_qa"))
     else:
         b.wcs = WCS(header)
-        det = make_catalog(b, templates, cfg, seg_cfg, cat_cfg, path=out, header=header, kernels=kern).det
+        det = make_catalog(b, templates, cfg, seg_cfg, cat_cfg, path=out, header=header, kernels=kern,
+                           support_profile=profile).det
     log.info("wrote %s (%s filter, threshold %.3f sigma)", out, det.filter, det.thresh_sigma)
     if total_image:
         from onecat.io import sibling

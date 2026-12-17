@@ -12,8 +12,8 @@ writes these files. Images are on the grid of the input bands, with its WCS.
 | `<name>_template.fits` | index of the winning template per pixel (int16; −1 without data) |
 | `<name>_flags.fits` | bit k set where template k's S/N is above the union's threshold (int32, or int64 for more than 32 templates) |
 | `<name>_snr.fits` | matched-filter S/N of the winning template per pixel (float32) |
-| `<name>_segmap.fits` | SEP's segmentation map at the threshold (int32; 0 is no source) |
-| `<name>_objects.fits` | SEP's object table, one row per segment, in segment order |
+| `<name>_segmap.fits` | the segmentation map (int32; 0 is no source): SEP's segments at the threshold, grown by rings at 3σ per ring (`SegmentConfig.ring_snr`; header of the catalog `RINGSNR`) |
+| `<name>_objects.fits` | SEP's object table of the detection segments, one row per segment, in segment order; with growth also `npix_seg` (grown area) and `n_rings` |
 | `<name>_cat.fits` | the detection catalog, one row per segment |
 | `<name>_purity.ecsv` | the counts the threshold rests on |
 
@@ -47,7 +47,8 @@ images=False)` reads the meta only. `onecat noise-qa` and the injection tools us
 | column | meaning |
 |---|---|
 | `id` | segment number in the segmentation map |
-| `x`, `y`, `a`, `b`, `theta`, `npix` | SEP's position (0-based pixels), shape and area |
+| `x`, `y`, `a`, `b`, `theta`, `npix` | SEP's position (0-based pixels), shape and area of the detection segment |
+| `npix_seg` | area of the grown segment in the segmentation map (with `ring_snr` or `thresh_seg`) |
 | `ra`, `dec` | position (deg), when the bands have a WCS |
 | `det_peak` | peak of G in the segment (sigma) |
 | `det_snr` | matched-filter S/N of the best template at the peak |
@@ -57,7 +58,7 @@ images=False)` reads the meta only. `onecat noise-qa` and the injection tools us
 | `f_<band>`, `e_<band>` | flux and error in one circular aperture (8 px diameter), in the units of the science image |
 
 The meta of the catalog records the threshold (`THRESH`, `SNRTHR`), the rule (`THRRULE`, `PASTRO`), the filter and
-combination, and the templates.
+combination, the templates, and the growth of the segmentation map (`RINGSNR`, `PSFLEVEL`, or `THRSEG`).
 
 ### `_purity.ecsv`
 

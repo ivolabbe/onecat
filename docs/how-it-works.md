@@ -93,15 +93,30 @@ For each segment onecat measures:
 and one aperture flux per band (8 px diameter). aperpy reads the segmentation map and objects and measures the full
 photometry on them ([onecat with aperpy](aperpy.md)).
 
-Optionally the segments then grow down to a lower level of G (`SegmentConfig.thresh_seg`, `--thresh-seg`, or the
-aperpy group key `onecat_thresh_seg`; off by default): each segment takes the pixels down to that level around it, a
-watershed that splits neighbors at the saddle between them, and x, y, a, b, theta and npix are measured again on it
-(on the S/N of the winning template where the detection image keeps it). The detections, their order and the `det_*`
-columns stay those of the threshold; only the segmentation map and the shapes change. A grown segment no longer
-depends on where detection stopped: on a 1024² UDS section, |a(T)/a(T+1) − 1| has median 0.105 for the detection
-segments and 0.000 grown to 1.5σ (20% of the sources still change by more than 1%, next to a neighbor detected at T
-only; `validation/seg_grow.py`). At 1.5σ faint segments also take connected noise, so their a grows by a median 2.3x
-(det_snr 5–7); check the level against injected sources before using it.
+By default the segmentation map then grows to the source's support (`SegmentConfig.ring_snr` = 3, `--ring-snr`, the
+aperpy group key `onecat_ring_snr`; `--ring-snr off` or `ring_snr=None` for the detection segments;
+`segment.grow_rings`). Every pixel goes to the basin of one segment (neighbors split at the saddle), and each segment
+takes the shells of its basin at increasing distance, a ring of about two noise correlation areas at a time, while the
+ring's summed G is significant at 3σ (the variance of the sum from G's noise autocorrelation measured on its blank sky).
+A ring of pure noise sums to zero on average and many pixels are averaged, so noise fingers do not pass, and bright
+sources get correspondingly larger supports. With a PSF profile (`support_profile` in `make_catalog`, `--ring-psf` or
+`onecat_ring_psf`: the match band's PSF convolved with the detection kernel) each segment first takes the footprint its
+peak implies for a point source down to `psf_level`, and the rings start from it.
+
+Only the segmentation map grows: it is what aperpy masks neighbors with and what mophongo cuts template footprints from.
+The detections, their order, the `det_*` columns and the catalog's x, y, a, b, theta and npix (and so the objects table
+aperpy builds its Kron ellipses from) stay those of the detection segments; the catalog and objects table add
+`npix_seg`, the grown area. On injected Sérsic sources (`validation/seg_thresh_kron.py`, `validation/seg_uses.py`) the
+detection ellipse gives the best Kron totals and the detection centroid the best positions, while the grown map halves
+the neighbor light in Kron fluxes (n = 1: +4.2% with detection masks, +1.9% with rings at 3σ) and removes the color bias
+of template footprints (+4.7–5.8% with detection footprints, −0.6 to −0.8% with rings at 3σ). Rings at 3σ per ring keep
+nearly all of the masking gain of 2σ (+1.7%) with a smaller template bias (−1.5 to −1.9% at 2σ); growth to a fixed
+per-pixel 3σ is worse on both (+2.9%, +1.5–2.2%). Examples on real data: `validation/seg_rings_examples.py`.
+
+Instead of the rings the map can grow down to a fixed level of G (`SegmentConfig.thresh_seg` with `ring_snr=None`,
+`--thresh-seg`, or the aperpy group key `onecat_thresh_seg`, which turns the rings off): each segment takes the pixels
+down to that level around it, a watershed that splits neighbors at the saddle between them. At 1.5σ faint segments also
+take connected noise (their a grows by a median 2.3x at det_snr 5–7; `validation/seg_grow.py`).
 
 ## 7. Optional products
 
