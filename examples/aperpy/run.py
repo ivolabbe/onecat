@@ -10,7 +10,7 @@ Each then runs combine_catalogs_kronlike.py. The script compares separate with i
 segmentation and catalogs are expected) and draws the detections and completeness of onecat and chi-mean against the
 mock's truth (figure.py) into work/detections.png.
 
-usage: python run.py [separate|inside|chi-mean|all] [--work DIR] [--data DIR] [--p-astro P]
+usage: python run.py [separate|inside|chi-mean|all] [--work DIR] [--data DIR] [--p-astro P] [--sfd DIR]
 
 Needs one Python environment with onecat and aperpy's requirements, and an aperpy checkout with src/onecat_detection.py
 in APERPY (default ~/code/aperpy).
@@ -45,7 +45,7 @@ def step(cmd: list[str], env: dict[str, str], logfile: Path) -> None:
     log.info("%s: %.0f s", "onecat aperpy" if cmd[1] == "-m" else Path(cmd[1]).name, time.time() - t)
 
 
-def run(mode: str, data: Path, work: Path, p_astro: float | None = None) -> None:
+def run(mode: str, data: Path, work: Path, p_astro: float | None = None, sfd: Path | None = None) -> None:
     """One way, into work/: PSF-matching kernels and images, detection, photometry, combined catalog."""
     import importlib.util  # the end-to-end example's PSF-matching kernels
 
@@ -57,7 +57,8 @@ def run(mode: str, data: Path, work: Path, p_astro: float | None = None) -> None
         (work / d).mkdir(parents=True, exist_ok=True)
     method = "chi-mean" if mode == "chi-mean" else "onecat"
     env = os.environ | THREADS | {"ONECAT_E2E_DATA": str(data), "ONECAT_E2E_WORK": str(work), "APERPY": str(APERPY),
-                                  "APERPY_EXAMPLE_METHOD": method, "APERPY_EXAMPLE_P_ASTRO": str(p_astro or "")}
+                                  "APERPY_EXAMPLE_METHOD": method, "APERPY_EXAMPLE_P_ASTRO": str(p_astro or ""),
+                                  "APERPY_EXAMPLE_SFD": str(sfd or "")}
     cfg = str(HERE / "config")
     aperpy = lambda script, *args: [sys.executable, str(APERPY / "src" / script), cfg, *args]
     e2e.kernels(data, work, sorted({p.name.split("_")[1] for p in data.glob("uds_*_sci.fits")}))
@@ -102,6 +103,8 @@ def main() -> None:
     ap.add_argument("--work", type=Path, default=HERE / "work", help="output directory (default work/)")
     ap.add_argument("--data", type=Path, default=HERE / "mock_data", help="input cutout (default: the mock, made once)")
     ap.add_argument("--p-astro", type=float, help="onecat's purity of the faintest detections (default 0.8)")
+    ap.add_argument("--sfd", type=Path, help="SFD dust maps (SFD_dust_4096_{ngp,sgp}.fits): needed by an aperpy "
+                    "whose combine step always opens them (upstream); no Milky Way correction is applied")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     if not (APERPY / "src" / "onecat_detection.py").exists():
@@ -111,7 +114,7 @@ def main() -> None:
         subprocess.run([sys.executable, str(E2E / "make_mock.py"), str(data), "--size", "1024"], check=True)
     modes = ("separate", "inside", "chi-mean") if args.mode == "all" else (args.mode,)
     for mode in modes:
-        run(mode, data, work / mode, args.p_astro)
+        run(mode, data, work / mode, args.p_astro, args.sfd.resolve() if args.sfd else None)
     if {"separate", "inside"} <= set(modes):
         differ = compare(work / "separate", work / "inside")
         n = len(list((work / "separate" / "catalogs").rglob("*.fits")))

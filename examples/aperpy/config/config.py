@@ -16,6 +16,8 @@ METHOD = os.environ.get('APERPY_EXAMPLE_METHOD', 'onecat')   # run.py sets it: '
 DETECTION_GROUPS = {'ALL': {'filters': tuple(_base.FILTERS), 'method': METHOD}}
 if os.environ.get('APERPY_EXAMPLE_P_ASTRO'):     # run.py --p-astro: onecat's purity of the faintest detections
     DETECTION_GROUPS['ALL']['onecat_p_astro'] = float(os.environ['APERPY_EXAMPLE_P_ASTRO'])
+if os.environ.get('APERPY_EXAMPLE_SFD'):        # run.py --sfd: SFD dust maps, which upstream combine always opens
+    DIR_SFD = os.environ['APERPY_EXAMPLE_SFD']  # (E(B-V) column only: APPLY_MWDUST stays None, no correction)
 if METHOD == 'chi-mean':                        # aperpy's own detection: two weight classes (the mock has two depths)
     DETECTION_GROUPS['ALL'].update(n_regions=2, positive_only=True)
 # onecat options read from the group (both optional): 'onecat_bank': 'sed' (default: every band, the SED template bank)
