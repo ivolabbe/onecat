@@ -84,7 +84,8 @@ BLOCK_WHT_REPLACE = ('sci', 'wht')
 WHT_REPLACE = ('sci', 'wht')
 DIRWHT_REPLACE = (DIR_OUTPUT, DIR_IMAGES)
 DIR_SFD = os.environ.get('UDS_SFD', f'{UDS_ROOT}/sfddata-master')   # onecat
-ZSPEC = os.environ.get('UDS_ZSPEC', f'{UDS_ROOT}/release/uds_zspec.fits')   # onecat: photo-z comparison only
+ZSPEC = os.environ.get('UDS_ZSPEC', f'{UDS_ROOT}/release_v1.3/uds_zspec_v1.3.fits')   # onecat: v1.3's z_spec
+                                                                                  # (zspec_v1p3.py)
 ZCOL= 'z'
 ZRA = 'ra'
 ZDEC = 'dec'
