@@ -89,7 +89,7 @@ from onecat.templates import (
 )
 from onecat.totals import nircam_1_5um_weights, total_image, write_total_image
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 __all__ = [
                            "BAND_EDGES",

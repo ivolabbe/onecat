@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.2.0 (2026-12-18)
+
+- **Photometry image without detection.** `onecat noise-maps --products phot` (`noisemaps.phot_image`) writes
+  `phot_sci.fits` and `phot_wht.fits`: the inverse-variance flux stack of PSF-matched bands, with each band's noise at
+  the kernel scale per exposure region, and its weight. Band weights from `[maps] phot_weights` (default 1, flat f_ν).
+  No detection image is built. Use: the template (prior) image of a template-fitting code such as mophongo; first used
+  for the UNCOVER A2744 F277W+F356W+F444W template.
+
 ## 0.1.1 (2026-12-18)
 
 - **Segmentation map grown by significant rings, the new default.** Every detection segment takes distance shells of
