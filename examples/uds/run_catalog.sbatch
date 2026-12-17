@@ -58,7 +58,7 @@ case " $STEPS " in *" phot "*|*" combine "*)   # fail now, not after hours of so
   $PY -c "import eazy.filters, sfdmap2, extinction, astroquery; print('combine imports ok')"
   ls $EAZYCODE/filters/FILTER.RES.latest ;;
 esac
-bash $CODE/onecat/examples/uds/prep_uds.sh
+[ "${UDS_PREP:-1}" = 0 ] || bash $CODE/onecat/examples/uds/prep_uds.sh   # UDS_PREP=0: inputs in place (cut_section.py)
 if [ -n "${SHARE_DETECTION:-}" ]; then           # catalog 2: link catalog 1's onecat detection products (files only, so
   src=$SHARE_DETECTION/catalogs/ACS+WEBB_onecat  # that aperpy writes this version's photometry here)
   dst=$V/catalogs/ACS+WEBB_onecat
