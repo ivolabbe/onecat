@@ -9,7 +9,8 @@
 # the aperpy config alone. STEPS (in order): onecat (onecat alone: G, threshold, segmentation, objects, flags,
 # catalog, aperpy's Kron image), apdetect (aperpy's build_detection.py on onecat's products), detect (both), qa
 # (onecat's noise QA, on its own), phot (source_extract.py, combine_catalogs_kronlike.py, make_supercatalog.py),
-# section (onecat on SECTION, a check), bench (onecat bench); default "detect phot".
+# combine (phot after source_extract.py: the last two only), section (onecat on SECTION, a check), bench (onecat
+# bench); default "detect phot".
 # Run from the version directory, e.g. /fred/oz030/ilabbe/minerva/UDS/onecat-v01:
 #   sbatch --export=ALL,STEPS=detect code/onecat/examples/uds/run_catalog.sbatch
 #   sbatch --dependency=afterok:<detect job> --export=ALL,STEPS=phot code/onecat/examples/uds/run_catalog.sbatch
@@ -26,6 +27,8 @@ module load gcccore/13.3.0 python/3.12.3
 PY=${UDS_VENV:-/fred/oz030/ilabbe/minerva/UDS/venv-onecat}/bin/python
 export PYTHONPATH=$CODE/onecat/src:$CODE/aperpy/src:$CODE/abckron/src PYTHONNOUSERSITE=1   # replaces the login modules' path
 export APERPY=$CODE/aperpy/
+# eazy-photoz checkout (setup_venv.sbatch): aperpy's combine step reads the filter pivots from its FILTER.RES.latest
+export EAZYCODE=${EAZYCODE:-/fred/oz030/ilabbe/minerva/UDS/eazy-photoz}
 export UDS_VERSION=$(basename $V) UDS_RUNS=$(dirname $(dirname $V))/
 export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK MKL_NUM_THREADS=$SLURM_CPUS_PER_TASK OPENBLAS_NUM_THREADS=$SLURM_CPUS_PER_TASK
 # onecat's threads (onecat.parallel): ONECAT_THREADS on strips, regions and templates (default the job's CPUs);
@@ -51,6 +54,10 @@ export MPLBACKEND=Agg
 echo "$(date -u +%FT%TZ) job $SLURM_JOB_ID on $(hostname), steps: $STEPS, config $CONFIG_DIR, bank ${BANK:-config}"
 cat $CODE/CODE_VERSIONS.txt
 $PY -c "import numpy, astropy, photutils, sep, onecat; print('numpy', numpy.__version__, 'astropy', astropy.__version__, 'photutils', photutils.__version__, 'sep', sep.__version__, 'onecat', onecat.__file__)"
+case " $STEPS " in *" phot "*|*" combine "*)   # fail now, not after hours of source_extract.py: the combine step's needs
+  $PY -c "import eazy.filters, sfdmap2, extinction, astroquery; print('combine imports ok')"
+  ls $EAZYCODE/filters/FILTER.RES.latest ;;
+esac
 bash $CODE/onecat/examples/uds/prep_uds.sh
 if [ -n "${SHARE_DETECTION:-}" ]; then           # catalog 2: link catalog 1's onecat detection products (files only, so
   src=$SHARE_DETECTION/catalogs/ACS+WEBB_onecat  # that aperpy writes this version's photometry here)
@@ -85,6 +92,9 @@ for s in $STEPS; do
     qa)     # the noise QA of the detection already written (G and its meta), on its own: nothing downstream reads it
             step -m onecat.cli noise-qa $CONFIG_DIR ACS+WEBB --mode $QA_MODE --log $V/onecat_qa_$SLURM_JOB_ID.log ;;
     phot)   step $APERPY/src/source_extract.py $CONFIG_DIR ACS+WEBB f444w
+            step $APERPY/src/combine_catalogs_kronlike.py $CONFIG_DIR ACS+WEBB f444w
+            step $APERPY/src/make_supercatalog.py $CONFIG_DIR ACS+WEBB f444w ;;
+    combine) # phot after a finished source_extract.py
             step $APERPY/src/combine_catalogs_kronlike.py $CONFIG_DIR ACS+WEBB f444w
             step $APERPY/src/make_supercatalog.py $CONFIG_DIR ACS+WEBB f444w ;;
     *) echo "unknown step $s"; exit 1 ;;

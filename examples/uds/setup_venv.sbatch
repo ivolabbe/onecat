@@ -19,8 +19,12 @@ WHEELS=${UDS_WHEELS:-$ROOT/wheels-py312}
 VENV=${UDS_VENV:-$ROOT/venv-onecat}
 PKGS="numpy==2.5.5 scipy==1.18.1 astropy==8.0.3 matplotlib tqdm==4.67.1 alive-progress==3.2.0 astroquery==0.4.9.post1
       photutils==3.0.0 regions==0.10 sep==1.4.1 astro-sedpy==0.3.2 extinction==0.4.7 sfdmap2==0.2.2.post3
-      scikit-image==0.25.2 opencv-python-headless==4.10.0.84 shapely==2.2.0 pyia about-time==4.2.1
-      geopandas fsspec aiohttp"                         # the last three: regionmap's dependencies (fetched --no-deps)
+      scikit-image==0.25.2 opencv-python-headless==4.10.0.84 shapely==2.2.0 pyia about-time==4.2.1 eazy==0.8.5
+      h5py==3.13.0 geopandas fsspec aiohttp"            # the last three: regionmap's dependencies (fetched --no-deps)
+# eazy: aperpy's combine_catalogs_kronlike.py takes the filter pivots (Milky Way dust) from eazy's FILTER.RES.latest,
+# in an eazy-photoz checkout ($EAZYCODE in run_catalog.sbatch); the download step clones it at a fixed commit
+EAZYCODE=${EAZYCODE:-$ROOT/eazy-photoz}
+EAZY_PHOTOZ_COMMIT=0499b4b
 module purge >/dev/null 2>&1
 if [ "$STEP" = download ]; then
   module load gcc/12.3.0 python/3.11.3
@@ -41,6 +45,9 @@ if [ "$STEP" = download ]; then
   done
   python3 -m pip download -q -d $WHEELS --no-deps "regionmap @ git+https://github.com/ivolabbe/regionmap.git"
   ls $WHEELS | wc -l
+  [ -d $EAZYCODE ] || git clone -q https://github.com/gbrammer/eazy-photoz.git $EAZYCODE
+  git -C $EAZYCODE checkout -q $EAZY_PHOTOZ_COMMIT
+  ls -la $EAZYCODE/filters/FILTER.RES.latest
 elif [ "$STEP" = build ]; then
   module load gcccore/13.3.0 python/3.12.3
   # the login profile's modules (python 3.11, hatchling, poetry) leave their site-packages on PYTHONPATH; pip would
@@ -51,5 +58,9 @@ elif [ "$STEP" = build ]; then
   $VENV/bin/python -m pip install --no-index --find-links $WHEELS $PKGS regionmap
   $VENV/bin/python -m pip check
   $VENV/bin/python -m pip freeze > $VENV/requirements_frozen.txt
-  $VENV/bin/python -c "import numpy, astropy, photutils, sep, regions, sfdmap2, extinction, astroquery, shapely, regionmap, geopandas, skimage, cv2, alive_progress, sedpy, pyia; print('imports ok')"
+  $VENV/bin/python -c "import numpy, astropy, photutils, sep, regions, sfdmap2, extinction, astroquery, shapely, regionmap, geopandas, skimage, cv2, alive_progress, sedpy, pyia, eazy.filters; print('imports ok')"
+  # also at eazy's default place (<eazy>/data/eazy-photoz), for jobs without $EAZYCODE
+  EAZYDATA=$($VENV/bin/python -c "import eazy.utils; print('EAZYDATA', eazy.utils.path_to_eazy_data())" | awk '/^EAZYDATA/{print $2}')
+  ln -sfn $EAZYCODE $EAZYDATA/eazy-photoz
+  (cd $EAZYCODE/filters && $VENV/bin/python -c "import eazy.filters; print(len(eazy.filters.FilterFile().filters), 'eazy filters')")
 fi
