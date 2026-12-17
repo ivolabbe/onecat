@@ -104,3 +104,51 @@ def test_cli_with_an_aperpy_config_writes_next_to_the_detection_image(tmp_path):
     doc = json.loads((out / "noise_maps.json").read_text())
     assert doc["nickname"] == "ALL" and doc["kernel_fwhm"] == 3.0 and len(doc["bands"]) == 11
     assert (out / "f444w_sci_skysub.fits").exists() and (out / "f444w_wht_pixel.fits").exists()
+
+
+def test_phot_image_is_the_inverse_variance_flux_stack_of_the_bands(tmp_path):
+    bands, _ = correlated_step_bands(n=200)
+    maps = noise_maps(bands, DetectConfig(region_min_pixels=3000, null_draws=100))
+    write_noise_maps(maps, tmp_path, products=("phot",))
+    ivar = [1 / m.rms_kernel ** 2 for m in maps]
+    expect = sum(m.sci * w for m, w in zip(maps, ivar)) / sum(ivar)
+    assert np.allclose(fits.getdata(tmp_path / "phot_sci.fits"), expect, rtol=1e-5, atol=1e-7)
+    assert np.allclose(fits.getdata(tmp_path / "phot_wht.fits"), sum(ivar), rtol=1e-6)
+    head = fits.getheader(tmp_path / "phot_sci.fits")
+    assert head["ONC_PROD"] == "phot_sci" and head["ONC_BNDS"] == "f277w,f356w,f444w"
+    assert not (tmp_path / "f444w_sci_skysub.fits").exists()          # no per-band images unless asked
+    # band weights: one band alone is that band's science
+    write_noise_maps(maps, tmp_path / "one", products=("phot",), phot_weights={"f444w": 1.0})
+    assert np.allclose(fits.getdata(tmp_path / "one" / "phot_sci.fits"), maps[2].sci, atol=1e-7)
+    with pytest.raises(ValueError, match="no band a positive weight"):
+        write_noise_maps(maps, tmp_path / "none", products=("phot",), phot_weights={"f444w": 0.0})
+
+
+def test_cli_writes_the_phot_image_alone(tmp_path):
+    bands, _ = correlated_step_bands(n=200)
+    for i, b in enumerate(bands.names):
+        sci, wht = bands.read_band(i)
+        fits.PrimaryHDU(sci).writeto(tmp_path / f"{b}_sci.fits")
+        fits.PrimaryHDU(wht).writeto(tmp_path / f"{b}_wht.fits")
+    (tmp_path / "phot.toml").write_text("""name = "test"
+out = "phot"
+[data]
+sci = "{key}_sci.fits"
+wht = "{key}_wht.fits"
+[data.bands]
+f277w = "f277w"
+f356w = "f356w"
+f444w = "f444w"
+[detect]
+region_min_pixels = 3000
+null_draws = 100
+[maps]
+products = ["phot"]
+phot_weights = {f277w = 1, f356w = 1, f444w = 1}
+""")
+    assert main(["noise-maps", str(tmp_path / "phot.toml")]) == 0
+    out = tmp_path / "phot"
+    assert (out / "phot_sci.fits").exists() and (out / "phot_wht.fits").exists()
+    assert not (out / "f356w_wht_kernel.fits").exists()
+    assert json.loads((out / "noise_maps.json").read_text())["phot_weights"] == {"f277w": 1.0, "f356w": 1.0,
+                                                                               "f444w": 1.0}

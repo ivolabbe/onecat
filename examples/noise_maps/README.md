@@ -14,6 +14,7 @@ takes the values of its nearest measured region):
 | `<band>_wht_kernel.fits` | weights for the detection kernel: put through its matched filter, 1/sqrt gives the measured noise at that scale (pixel correlations included) |
 | `<band>_rms_pixel.fits`, `<band>_rms_kernel.fits` | the same as rms (products `rms_pixel`, `rms_kernel`) |
 | `<band>_noise_regions.ecsv` | per exposure region: blank pixels, measured or the region it took its values from, factors at both scales, their ratio kappa, sky |
+| `phot_sci.fits`, `phot_wht.fits` | product `phot`, one pair for all bands: the photometry image, their inverse-variance flux stack with the kernel-scale noise (band weights `[maps] phot_weights`, default 1: flat f_nu), and its weight; e.g. the template image of a template-fitting code (mophongo). No detection image is built or written |
 | `noise_maps.json` | code version, config, kernel FWHM, per band a summary |
 | `onecat.log` | the log at DEBUG |
 

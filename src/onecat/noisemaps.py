@@ -14,6 +14,11 @@ regions from their nearest measured region):
     <band>_rms_pixel.fits, <band>_rms_kernel.fits   the same as rms (products "rms_pixel", "rms_kernel")
     <band>_noise_regions.ecsv   per exposure region: blank pixels, measured or borrowed from which region, factor at
                              the kernel and the pixel scale, their ratio kappa, sky
+    phot_sci.fits            product "phot", one image for all bands: the photometry image, their inverse-variance flux
+                             stack sum_b t_b sci_b / rms_b^2 / sum_b t_b^2 / rms_b^2 (rms at the kernel scale, band
+                             weights t_b from [maps] phot_weights, default 1: flat f_nu), e.g. the high-resolution
+                             template image of a template-fitting code; no detection image is built or written
+    phot_wht.fits            its weight sum_b t_b^2 / rms_kernel_b^2 (1/sqrt: its noise at the kernel scale)
     noise_maps.json          the run: code version, config, kernel, per band the summary
     noise_qa/                the noise QA of every band and their stack (onecat.noiseqa: maps, width and offset
                              against the weight)
@@ -44,6 +49,7 @@ from onecat.noise import NoiseFactors, background_corrected, rescaled_rms
 log = logging.getLogger(__name__)
 
 PRODUCTS = ("sci", "wht_pixel", "wht_kernel", "rms_pixel", "rms_kernel")
+STACK_PRODUCTS = ("phot",)   # one image of all bands (phot_image)
 DEFAULT_PRODUCTS = ("sci", "wht_pixel", "wht_kernel")
 FILE_NAMES = {"sci": "sci_skysub"}
 
@@ -153,20 +159,38 @@ def region_table(kernel, pixel, labels: np.ndarray, sky: np.ndarray | None) -> T
                   "sky": np.zeros(len(ids)) if sky is None else np.asarray(sky)[ids]})
 
 
+def phot_image(maps: Sequence[BandNoiseMaps], weights: Mapping[str, float] | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """The photometry image of the bands and its weight (float32; 0 without data): the inverse-variance flux stack
+    (onecat.stack) of their science with the kernel-scale rms, sum_b t_b sci_b / rms_b^2 / sum_b t_b^2 / rms_b^2, and
+    sum_b t_b^2 / rms_b^2. Band weights t_b from `weights` (a band not named there gets 0); default 1 for every band,
+    flat f_nu in the bands' flux unit. The bands must share one PSF (PSF-matched)."""
+    from onecat.stack import weighted_sums
+
+    t = np.ones(len(maps)) if weights is None else np.array([float(weights.get(m.name, 0.0)) for m in maps])
+    if not np.any(t > 0):
+        raise ValueError(f"phot_weights give no band a positive weight: {dict(weights or {})}")
+    num, den = weighted_sums([m.sci for m in maps], [m.rms_kernel for m in maps], t)
+    good = den > 0
+    sci = np.where(good, num / np.where(good, den, 1.0), 0.0).astype(np.float32)
+    return sci, den.astype(np.float32)
+
+
 def write_noise_maps(maps: Sequence[BandNoiseMaps], out: str | Path, header: fits.Header | None = None,
-                     products: Sequence[str] = DEFAULT_PRODUCTS, meta: Mapping | None = None) -> list[Path]:
-    """Write the products of every band (FITS with the input's WCS header), its region table and noise_maps.json."""
+                     products: Sequence[str] = DEFAULT_PRODUCTS, meta: Mapping | None = None,
+                     phot_weights: Mapping[str, float] | None = None) -> list[Path]:
+    """Write the products of every band (FITS with the input's WCS header), its region table and noise_maps.json;
+    with "phot" in products also the photometry image of all bands (phot_image, band weights phot_weights)."""
     from onecat.strategy import code_version
 
-    unknown = set(products) - set(PRODUCTS)
+    unknown = set(products) - set(PRODUCTS) - set(STACK_PRODUCTS)
     if unknown:
-        raise ValueError(f"unknown products {sorted(unknown)}; known {list(PRODUCTS)}")
+        raise ValueError(f"unknown products {sorted(unknown)}; known {list(PRODUCTS) + list(STACK_PRODUCTS)}")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     version = code_version()
     written = []
     for m in maps:
-        for kind in products:
+        for kind in (k for k in products if k in PRODUCTS):
             hdr = fits.Header() if header is None else header.copy()
             hdr["ONC_BAND"] = (m.name, "band")
             hdr["ONC_PROD"] = (kind, "onecat noise-maps product")
@@ -177,6 +201,19 @@ def write_noise_maps(maps: Sequence[BandNoiseMaps], out: str | Path, header: fit
         path = out / f"{m.name}_noise_regions.ecsv"
         m.table.write(path, overwrite=True)
         written.append(path)
+    if "phot" in products:
+        weights = {m.name: 1.0 for m in maps} if phot_weights is None else dict(phot_weights)
+        images = dict(zip(("sci", "wht"), phot_image(maps, weights)))
+        for kind, image in images.items():
+            hdr = fits.Header() if header is None else header.copy()
+            hdr["ONC_PROD"] = (f"phot_{kind}", "onecat noise-maps product")
+            hdr["ONC_BNDS"] = (",".join(b for b, w in weights.items() if w > 0), "bands in the photometry image")
+            hdr["ONC_WTS"] = (",".join(f"{w:g}" for w in weights.values() if w > 0), "their weights t_b")
+            hdr["ONC_VER"] = (str(version)[:60], "onecat code version")
+            path = out / f"phot_{kind}.fits"
+            fits.PrimaryHDU(image, header=hdr).writeto(path, overwrite=True)
+            written.append(path)
+        meta = {**(meta or {}), "phot_weights": weights}
     doc = {"code_version": version, "products": list(products), **(meta or {}),
            "bands": {m.name: m.summary() for m in maps}}
     (out / "noise_maps.json").write_text(json.dumps(doc, indent=1, default=str))
@@ -197,7 +234,8 @@ class NoiseMapsConfig:
             exposure table next to each science mosaic (<root>_wcs.csv, needs regionmap); None: one region per band.
         region: (x0, y0, width, height) of a section in mosaic pixels; None: the whole mosaics.
         cache: section cache (onecat.section.cut_section; default <out>/section).
-        products: the images to write (PRODUCTS).
+        products: the images to write (PRODUCTS, and "phot" for the photometry image of all bands).
+        phot_weights: {band: t_b} of the photometry image; None: 1 for every band.
         detect: DetectConfig (kernel_fwhm, region_min_pixels, subtract_sky).
     """
 
@@ -210,6 +248,7 @@ class NoiseMapsConfig:
     region: tuple[int, int, int, int] | None = None
     cache: Path | None = None
     products: list[str] = field(default_factory=lambda: list(DEFAULT_PRODUCTS))
+    phot_weights: dict[str, float] | None = None
     detect: DetectConfig = field(default_factory=DetectConfig)
     source: Path | None = None
 
@@ -219,7 +258,7 @@ class NoiseMapsConfig:
         d = tomllib.loads(path.read_text())
         rel = lambda p: (path.parent / p).resolve() if not Path(p).is_absolute() else Path(p)
         data, maps = d["data"], d.get("maps", {})
-        unknown = set(maps) - {"products"}
+        unknown = set(maps) - {"products", "phot_weights"}
         if unknown:
             raise ValueError(f"[maps]: unknown keys {sorted(unknown)}")
         regions = data.get("regions")
@@ -229,6 +268,8 @@ class NoiseMapsConfig:
                    region=tuple(int(v) for v in data["region"]) if "region" in data else None,
                    cache=rel(d["cache"]) if "cache" in d else None, products=list(maps.get("products",
                                                                                            DEFAULT_PRODUCTS)),
+                   phot_weights=({b.lower(): float(w) for b, w in maps["phot_weights"].items()}
+                                 if "phot_weights" in maps else None),
                    detect=DetectConfig(**d.get("detect", {})), source=path)
 
 
@@ -302,7 +343,8 @@ def run(cfg: NoiseMapsConfig) -> list[Path]:
     paths = write_noise_maps(maps, cfg.out, header, cfg.products,
                              meta={"name": cfg.name, "config": str(cfg.source), "region": cfg.region,
                                    "kernel_fwhm": cfg.detect.kernel_fwhm, "subtract_sky": cfg.detect.subtract_sky,
-                                   "regions": cfg.regions})
+                                   "regions": cfg.regions},
+                             phot_weights=cfg.phot_weights)
     return paths + maps_qa(bands, maps, cfg.detect, cfg.out)
 
 

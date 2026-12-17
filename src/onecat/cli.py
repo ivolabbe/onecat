@@ -128,8 +128,10 @@ def main(argv: list[str] | None = None) -> int:
     nm.add_argument("nickname", nargs="?", help="aperpy detection nickname (with an aperpy config)")
     nm.add_argument("--out", help="output directory (aperpy default: DIR_CATALOGS/<nickname>_onecat/noise_maps; onecat "
                                   "config: its out)")
-    nm.add_argument("--products", nargs="+", choices=("sci", "wht_pixel", "wht_kernel", "rms_pixel", "rms_kernel"),
-                    help="images to write (default: sci wht_pixel wht_kernel; the config's [maps] products)")
+    nm.add_argument("--products", nargs="+",
+                    choices=("sci", "wht_pixel", "wht_kernel", "rms_pixel", "rms_kernel", "phot"),
+                    help="images to write (default: sci wht_pixel wht_kernel; the config's [maps] products); phot: "
+                         "the photometry image of all bands (their flux stack) and its weight, no detection image")
     nm.add_argument("--regions", help="aperpy: region maps: auto (from each mosaic's <root>_wcs.csv, needs regionmap; "
                                       "default), a GeoJSON pattern with {band}, or none (one region per band)")
     nm.add_argument("--region", nargs=4, type=int, metavar=("X0", "Y0", "W", "H"),
