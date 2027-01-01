@@ -3,7 +3,7 @@
 A galaxy dimmed by a factor f is shrunk by s = f**-size_slope at fixed flux, so that clones follow a size-luminosity
 relation r ~ L**size_slope (Bouwens, Broadhurst & Silk 1998), then convolved with the kernel that takes the equally
 shrunk PSF to the field's PSF. The pixel operations of ABC-Kron's design T (abckron.inject.templates) and of the
-injections of the ABC deblender (abcdeblend).
+injections of the ABC deblender (abc-deblend).
 """
 from __future__ import annotations
 
